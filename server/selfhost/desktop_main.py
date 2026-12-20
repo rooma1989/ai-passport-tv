@@ -84,6 +84,7 @@ def _run_locked(args, layout, logs_dir, log) -> int:
     from . import bootstrap, config as config_module, desktop
     from .__main__ import _addresses, build_children
     from .control import ControlServer
+    from .mdns import MdnsAdvertiser
     from .network import LOOPBACK, TrustedNetworks
     from .supervisor import Supervisor, watch_stdin
     from .version import VERSION
@@ -134,6 +135,7 @@ def _run_locked(args, layout, logs_dir, log) -> int:
     control = ControlServer(state, layout.run, log)
     control.start()
     log(f"本机控制接口：127.0.0.1:{control.port}（令牌在 run/control.json）")
+    mdns = None
     try:
         if config_error:
             # 只开着控制接口，让托盘能说出哪一项错了；等托盘叫停。
@@ -151,6 +153,10 @@ def _run_locked(args, layout, logs_dir, log) -> int:
         detected, device_address, public_url = _addresses(config, accounts, False)
         accounts.close()
         state.lan_address = detected
+        mdns = MdnsAdvertiser(lan_port, detected, log=log)
+        state.mdns = mdns
+        if state.bind != LOOPBACK:
+            mdns.start()
         addresses = {"device": device_address, "public": public_url}
         image_copy = os.environ.get(bootstrap.IMAGE_FIRMWARE_ENV) or None
         if image_copy is None and datadir.is_frozen():
@@ -160,6 +166,8 @@ def _run_locked(args, layout, logs_dir, log) -> int:
             log(f"还没有管理员：在这台电脑上打开 {state.local_url}setup（托盘的「打开电脑版」会带上设置码）")
         if state.lan_url:
             log(f"家里的手机打开：{state.lan_url}；小电视上的服务器地址填：{device_address or detected}")
+        if state.friendly_url:
+            log(f"局域网友好地址：{state.friendly_url}")
         if firmware is None:
             log("网页刷机还没有固件：把发布里的 xiaozhi-tv-flasher.zip 解压进数据目录的 firmware/")
 
@@ -185,6 +193,15 @@ def _run_locked(args, layout, logs_dir, log) -> int:
         watch = None
         refreshing = threading.Lock()     # 看网络的线程和控制接口的「重启」都会调 refresh
 
+        def sync_mdns() -> None:
+            if mdns is None:
+                return
+            if state.bind == LOOPBACK:
+                mdns.stop()
+            else:
+                mdns.update(port=running["config"].lan_port, lan_ip=state.lan_address)
+                mdns.start()
+
         def refresh(info=None) -> bool:
             """重新算三个地址（info：已经识别好的 netident.LanInfo，None 就现在识别）。返回给子进程的参数
             （设备地址、网站地址）变了没有。"""
@@ -196,6 +213,7 @@ def _run_locked(args, layout, logs_dir, log) -> int:
                 finally:
                     accounts.close()
                 state.lan_address = found
+                sync_mdns()
                 if watch is not None:
                     watch.current = found
                 changed = (device, public) != (addresses["device"], addresses["public"])
@@ -233,6 +251,8 @@ def _run_locked(args, layout, logs_dir, log) -> int:
 
             def network_changed():
                 # 换了网络：家里的地址可能也换了（另一个路由器），重新问一次再按新的 bind 重启子进程。
+                if state.bind == LOOPBACK and mdns is not None:
+                    mdns.stop()
                 try:
                     refresh()
                 except Exception as error:      # noqa: BLE001 —— 地址问不到就用原来的
@@ -269,6 +289,8 @@ def _run_locked(args, layout, logs_dir, log) -> int:
             log("托盘关掉标准输入时停止。")
         return supervisor.run()
     finally:
+        if mdns is not None:
+            mdns.stop()
         if network is not None:
             network.stop()
         control.close()

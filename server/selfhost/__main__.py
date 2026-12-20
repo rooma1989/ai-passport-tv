@@ -371,7 +371,14 @@ def main(argv: list[str] | None = None) -> int:
     for line in banner.flash_lines(config.lan_port, firmware, in_container):
         log(line)
     from .. import edition
+    from .mdns import MdnsAdvertiser
     log(edition.describe())
+    mdns = None
+    if not in_container and config.bind != "127.0.0.1":
+        mdns = MdnsAdvertiser(config.lan_port, detected, log=log)
+        mdns.start()
+        if mdns.friendly_url:
+            log(f"  局域网友好地址：{mdns.friendly_url}")
     children = build_children(layout, config, ffmpeg, device_address, public_url, log, in_container, firmware)
     running = {"config": config}
 
@@ -389,7 +396,11 @@ def main(argv: list[str] | None = None) -> int:
         return build_children(layout, running["config"], ffmpeg, device_address, public_url, log, in_container,
                               firmware)
 
-    return Supervisor(layout, children, config.backup_keep_days, log, pending=rebuild).run()
+    try:
+        return Supervisor(layout, children, config.backup_keep_days, log, pending=rebuild).run()
+    finally:
+        if mdns is not None:
+            mdns.stop()
 
 
 if __name__ == "__main__":

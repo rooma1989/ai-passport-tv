@@ -1,0 +1,468 @@
+import Cocoa
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let client: ControlClient
+    private let coreManager: CoreManager
+    private let mainWindowController: MainWindowController
+    private var phoneQRController: PhoneQRWindowController?
+
+    private var statusItem: NSStatusItem?
+    private let statusHeaderItem = NSMenuItem(title: "小鼠电视 · 正在启动…", action: nil, keyEquivalent: "")
+    private let statusProblemItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private var statusMenu: NSMenu?
+
+    private var pollTimer: Timer?
+    private var lastStatus: CoreStatus?
+    private var isQuitting = false
+    private var didReplyTerminate = false
+    private var isFetchingConsoleLink = false
+    private var lastCoreExitCode: Int32?
+
+    override init() {
+        let args = CommandLine.arguments
+        let env = ProcessInfo.processInfo.environment
+        let devMode = args.contains("--dev") || !(env["ROOTV_DEV_CORE"] ?? "").isEmpty
+        let resolved = CoreManager.resolveDataDir(arguments: args, environment: env)
+
+        self.client = ControlClient(dataDir: resolved.url, explicitDataDir: resolved.explicit)
+        self.coreManager = CoreManager(client: self.client, devMode: devMode)
+        self.mainWindowController = MainWindowController()
+        super.init()
+
+        self.mainWindowController.onOpenPhoneQR = { [weak self] in
+            self?.openPhoneQR(nil)
+        }
+        self.mainWindowController.onRequestReloadOrReconnect = { [weak self] in
+            self?.attemptLoadConsoleLink()
+        }
+        self.coreManager.onUnexpectedExit = { [weak self] code in
+            guard let self = self, !self.isQuitting else { return }
+            self.lastCoreExitCode = code
+            self.updateStatusUI(status: nil)
+            // Code 3 means another core already holds core.lock; otherwise retry after 2s.
+            if code != 3 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                    guard let self = self, !self.isQuitting else { return }
+                    Task {
+                        await self.coreManager.ensureStarted()
+                    }
+                }
+            }
+        }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMainMenu()
+        buildStatusItem()
+        mainWindowController.showAndFocus()
+
+        Task { [weak self] in
+            guard let self = self else { return }
+            await self.coreManager.ensureStarted()
+            await MainActor.run {
+                self.startPolling()
+            }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        mainWindowController.showAndFocus()
+        return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if isQuitting {
+            return .terminateNow
+        }
+        isQuitting = true
+        pollTimer?.invalidate()
+        pollTimer = nil
+
+        // Safety deadline so Cmd+Q can never hang.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+            self?.finishTermination()
+        }
+
+        Task { [weak self] in
+            if let self = self {
+                await self.coreManager.shutdown()
+            }
+            await MainActor.run {
+                self?.finishTermination()
+            }
+        }
+        return .terminateLater
+    }
+
+    @MainActor
+    private func finishTermination() {
+        guard !didReplyTerminate else { return }
+        didReplyTerminate = true
+        NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
+    // MARK: - Polling & Console Loading
+
+    private func startPolling() {
+        pollOnce()
+        pollTimer?.invalidate()
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            self?.pollOnce()
+        }
+    }
+
+    private func pollOnce() {
+        Task { [weak self] in
+            guard let self = self, !self.isQuitting else { return }
+            do {
+                let status = try await self.client.fetchStatus()
+                await MainActor.run {
+                    self.lastCoreExitCode = nil
+                    self.lastStatus = status
+                    self.updateStatusUI(status: status)
+                    if !self.mainWindowController.isConsoleLoaded {
+                        self.attemptLoadConsoleLink()
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self.lastStatus = nil
+                    self.updateStatusUI(status: nil)
+                }
+            }
+        }
+    }
+
+    private func attemptLoadConsoleLink() {
+        guard !isFetchingConsoleLink, !isQuitting else { return }
+        isFetchingConsoleLink = true
+        Task { [weak self] in
+            guard let self = self else { return }
+            defer {
+                Task { @MainActor in
+                    self.isFetchingConsoleLink = false
+                }
+            }
+            do {
+                let url = try await self.client.fetchConsoleLink()
+                await MainActor.run {
+                    if !self.mainWindowController.isConsoleLoaded {
+                        self.mainWindowController.loadConsoleURL(url)
+                    }
+                }
+            } catch {
+                // Core web front might still be starting (503 not_ready); next poll will retry.
+            }
+        }
+    }
+
+    // MARK: - Menu Bar
+
+    private func buildMainMenu() {
+        let mainMenu = NSMenu()
+
+        // 1. App Menu: 小鼠电视
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "关于小鼠电视", action: #selector(showAbout(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "检查更新…", action: #selector(checkForUpdates(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "隐藏小鼠电视", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = NSMenuItem(title: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthers)
+        appMenu.addItem(withTitle: "全部显示", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "退出小鼠电视", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+
+        // 2. File Menu: 文件
+        let fileMenuItem = NSMenuItem()
+        mainMenu.addItem(fileMenuItem)
+        let fileMenu = NSMenu(title: "文件")
+        fileMenu.addItem(withTitle: "打开主窗口", action: #selector(openMainWindow(_:)), keyEquivalent: "n")
+        fileMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileMenuItem.submenu = fileMenu
+
+        // 3. Edit Menu: 编辑 (wired to responder chain so Cmd+C/V/X/A/Z work in WKWebView)
+        let editMenuItem = NSMenuItem()
+        mainMenu.addItem(editMenuItem)
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+
+        // 4. View Menu: 视图
+        let viewMenuItem = NSMenuItem()
+        mainMenu.addItem(viewMenuItem)
+        let viewMenu = NSMenu(title: "视图")
+        viewMenu.addItem(withTitle: "重新加载", action: #selector(reloadPage(_:)), keyEquivalent: "r")
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(withTitle: "实际大小", action: #selector(actualSize(_:)), keyEquivalent: "0")
+        viewMenu.addItem(withTitle: "放大", action: #selector(zoomIn(_:)), keyEquivalent: "=")
+        viewMenu.addItem(withTitle: "缩小", action: #selector(zoomOut(_:)), keyEquivalent: "-")
+        viewMenu.addItem(.separator())
+        let fullScreenItem = NSMenuItem(title: "进入全屏幕", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fullScreenItem.keyEquivalentModifierMask = [.command, .control]
+        viewMenu.addItem(fullScreenItem)
+        viewMenuItem.submenu = viewMenu
+
+        // 5. Remote Menu: 遥控
+        let remoteMenuItem = NSMenuItem()
+        mainMenu.addItem(remoteMenuItem)
+        let remoteMenu = NSMenu(title: "遥控")
+        let qrItem = NSMenuItem(title: "手机遥控二维码…", action: #selector(openPhoneQR(_:)), keyEquivalent: "R")
+        qrItem.keyEquivalentModifierMask = [.command, .shift]
+        remoteMenu.addItem(qrItem)
+        remoteMenu.addItem(withTitle: "刷新设备状态", action: #selector(refreshStatus(_:)), keyEquivalent: "")
+        remoteMenuItem.submenu = remoteMenu
+
+        // 6. Window Menu: 窗口
+        let windowMenuItem = NSMenuItem()
+        mainMenu.addItem(windowMenuItem)
+        let windowMenu = NSMenu(title: "窗口")
+        windowMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: "前置全部窗口", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        windowMenuItem.submenu = windowMenu
+        NSApp.windowsMenu = windowMenu
+
+        // 7. Help Menu: 帮助
+        let helpMenuItem = NSMenuItem()
+        mainMenu.addItem(helpMenuItem)
+        let helpMenu = NSMenu(title: "帮助")
+        helpMenu.addItem(withTitle: "打开日志文件夹", action: #selector(openLogsFolder(_:)), keyEquivalent: "")
+        helpMenu.addItem(withTitle: "导出诊断信息…", action: #selector(exportDiagnostics(_:)), keyEquivalent: "")
+        helpMenuItem.submenu = helpMenu
+        NSApp.helpMenu = helpMenu
+
+        NSApp.mainMenu = mainMenu
+    }
+
+    // MARK: - Status Bar Item
+
+    private func buildStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        self.statusItem = item
+        if let button = item.button {
+            button.image = statusIcon(symbolName: "tv", accessibility: "运行中")
+            button.toolTip = "小鼠电视 · 正在启动…"
+        }
+
+        let menu = NSMenu()
+        statusHeaderItem.isEnabled = false
+        menu.addItem(statusHeaderItem)
+
+        statusProblemItem.isEnabled = false
+        statusProblemItem.isHidden = true
+        menu.addItem(statusProblemItem)
+
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "打开小鼠电视窗口", action: #selector(openMainWindow(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "手机遥控二维码…", action: #selector(openPhoneQR(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "设置一台电视（刷固件）…", action: #selector(openFlasher(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "导出诊断信息…", action: #selector(exportDiagnostics(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "重启服务", action: #selector(restartService(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "退出小鼠电视", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+
+        self.statusMenu = menu
+        item.menu = menu
+    }
+
+    private func statusIcon(symbolName: String, accessibility: String) -> NSImage? {
+        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: accessibility)
+        image?.isTemplate = true
+        return image
+    }
+
+    private func updateStatusUI(status: CoreStatus?) {
+        guard let status = status else {
+            let hasError = lastCoreExitCode != nil && lastCoreExitCode != 3
+            let label = hasError ? "问题" : "运行中"
+            statusHeaderItem.title = hasError ? "小鼠电视 · 问题（服务已退出）" : "小鼠电视 · 正在连接…"
+            statusProblemItem.isHidden = !hasError
+            if hasError, let code = lastCoreExitCode {
+                statusProblemItem.title = "核心进程退出（代码 \(code)），正在尝试重启"
+            }
+            if let button = statusItem?.button {
+                button.image = statusIcon(symbolName: hasError ? "exclamationmark.triangle" : "tv", accessibility: label)
+                button.toolTip = statusHeaderItem.title
+            }
+            return
+        }
+
+        let problems = status.problems
+        let hasProblem = status.state == "error" || !problems.isEmpty
+
+        let statusText: String
+        let symbolName: String
+        let headerText: String
+
+        if hasProblem {
+            statusText = "问题"
+            symbolName = "exclamationmark.triangle"
+            headerText = "小鼠电视 · 问题"
+        } else if status.watchingCount > 0 {
+            statusText = "正在推流"
+            symbolName = "tv.fill"
+            headerText = "小鼠电视 · 正在推流（\(status.watchingCount) 台）"
+        } else {
+            statusText = "运行中"
+            symbolName = "tv"
+            headerText = "小鼠电视 · 运行中"
+        }
+
+        statusHeaderItem.title = headerText
+        if let firstProblem = problems.first {
+            statusProblemItem.title = firstProblem.message
+            statusProblemItem.isHidden = false
+        } else {
+            statusProblemItem.isHidden = true
+        }
+
+        if let button = statusItem?.button {
+            button.image = statusIcon(symbolName: symbolName, accessibility: statusText)
+            button.toolTip = headerText + (problems.first.map { "\n\($0.message)" } ?? "")
+        }
+    }
+
+    // MARK: - Actions
+
+    @objc private func showAbout(_ sender: Any?) {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.0"
+        let options: [NSApplication.AboutPanelOptionKey: Any] = [
+            .applicationName: "小鼠电视 RooTV",
+            .applicationVersion: version
+        ]
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: options)
+    }
+
+    @objc private func checkForUpdates(_ sender: Any?) {
+        Task { [weak self] in
+            guard let self = self else { return }
+            do {
+                try await self.client.checkUpdate()
+                await MainActor.run {
+                    self.showAlert(title: "检查更新", message: "已向电视服务发送检查更新请求。", style: .informational)
+                }
+            } catch {
+                await MainActor.run {
+                    self.showAlert(title: "检查更新", message: error.localizedDescription, style: .informational)
+                }
+            }
+        }
+    }
+
+    @objc private func openMainWindow(_ sender: Any?) {
+        mainWindowController.showAndFocus()
+        if !mainWindowController.isConsoleLoaded {
+            attemptLoadConsoleLink()
+        }
+    }
+
+    @objc private func reloadPage(_ sender: Any?) {
+        mainWindowController.reloadContent()
+    }
+
+    @objc private func actualSize(_ sender: Any?) {
+        mainWindowController.resetZoom()
+    }
+
+    @objc private func zoomIn(_ sender: Any?) {
+        mainWindowController.zoomIn()
+    }
+
+    @objc private func zoomOut(_ sender: Any?) {
+        mainWindowController.zoomOut()
+    }
+
+    @objc private func openPhoneQR(_ sender: Any?) {
+        if phoneQRController == nil {
+            phoneQRController = PhoneQRWindowController(client: client)
+        }
+        phoneQRController?.showAndRefresh()
+    }
+
+    @objc private func refreshStatus(_ sender: Any?) {
+        pollOnce()
+    }
+
+    @objc private func openFlasher(_ sender: Any?) {
+        let base = lastStatus?.consoleBaseURL ?? URL(string: "http://localhost:8080")!
+        let flashURL = base.appendingPathComponent("flash/")
+        MainWindowController.openFlasherURL(flashURL)
+    }
+
+    @objc private func openLogsFolder(_ sender: Any?) {
+        let logsURL: URL
+        if let dir = lastStatus?.logsDir, !dir.isEmpty {
+            logsURL = URL(fileURLWithPath: dir)
+        } else {
+            logsURL = client.defaultLogsDir
+        }
+        try? FileManager.default.createDirectory(at: logsURL, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(logsURL)
+    }
+
+    @objc private func exportDiagnostics(_ sender: Any?) {
+        Task { [weak self] in
+            guard let self = self else { return }
+            do {
+                let result = try await self.client.exportDiagnostics()
+                await MainActor.run {
+                    let fileURL = URL(fileURLWithPath: result.path)
+                    NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                    self.showAlert(
+                        title: "诊断信息已导出",
+                        message: "已生成诊断压缩包：\(fileURL.lastPathComponent)",
+                        style: .informational
+                    )
+                }
+            } catch {
+                await MainActor.run {
+                    self.showAlert(title: "导出诊断信息失败", message: error.localizedDescription, style: .warning)
+                }
+            }
+        }
+    }
+
+    @objc private func restartService(_ sender: Any?) {
+        mainWindowController.showSplash(message: "正在重启电视服务…", detail: "请稍候")
+        Task { [weak self] in
+            guard let self = self else { return }
+            do {
+                try await self.client.restartCore()
+            } catch {
+                await self.coreManager.shutdown()
+                await self.coreManager.ensureStarted()
+            }
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            await MainActor.run {
+                self.pollOnce()
+            }
+        }
+    }
+
+    @MainActor
+    private func showAlert(title: String, message: String, style: NSAlert.Style) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = style
+        alert.addButton(withTitle: "好")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+}

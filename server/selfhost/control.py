@@ -98,7 +98,7 @@ class Actions:
         base = f"http://{desktop.lan_address}:{desktop.lan_port}"
         link = f"{base.upper()}/TV/P/{made['token']}"
         return 200, {"ok": True, "url": link, "svg": qr.svg(link), "code": made["code"], "typed": f"{base}/tv/p",
-                     "expires_in": made["ttl"]}
+                     "friendly_url": getattr(desktop, "friendly_url", ""), "expires_in": made["ttl"]}
 
     def power(self, body: dict) -> tuple[int, dict]:
         value = body.get("keep_awake")

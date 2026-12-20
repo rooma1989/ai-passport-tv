@@ -1,0 +1,639 @@
+import Cocoa
+import WebKit
+
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var delegate: WKScriptMessageHandler?
+
+    init(_ delegate: WKScriptMessageHandler) {
+        self.delegate = delegate
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        delegate?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+final class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    private let webView: WKWebView
+    private var hasLoadedConsole = false
+    private var currentConsoleURL: URL?
+    private var sniffWindowController: WebSniffWindowController?
+    private var isPipActive = false
+    private var pendingPipAspect: Double?
+    private var savedPrePipFrame: NSRect?
+    private var savedPrePipMinSize = NSSize(width: 820, height: 560)
+    private var savedPipFrame: NSRect?
+
+    var onOpenPhoneQR: (() -> Void)?
+    var onRequestReloadOrReconnect: (() -> Void)?
+
+    private static let macOSBridgeScript = """
+    (function() {
+      var docEl = document.documentElement;
+      if (docEl) docEl.classList.add("rootv-macos-app");
+      var interactive = 'a, button, input, select, textarea, label, [role="button"], [tabindex], .ttabs, .tbtns, .tchip, .topqr, .wml, .me, .signin';
+      var pipControls = 'a, button, input, select, textarea, label, [role="button"], [role="slider"], #pcCtl, .pcmenu, .pckeys, .pcparts, .pcend, .pcbanner';
+      var pipSuppressClickUntil = 0;
+      document.addEventListener("click", function(e) {
+        if (Date.now() < pipSuppressClickUntil) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }, true);
+      document.addEventListener("mousedown", function(e) {
+        if (e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey) return;
+        var el = e.target instanceof Element ? e.target : (e.target && e.target.parentElement);
+        if (!el) return;
+        var inPip = docEl && docEl.classList.contains("rootv-macos-pip");
+        if (inPip) {
+          if (el.closest(pipControls)) return;
+          if (el.closest("#pcwin .pchead")) {
+            try {
+              window.webkit.messageHandlers.rootvWindow.postMessage({ action: "drag" });
+              e.preventDefault();
+            } catch (_) {}
+            return;
+          }
+          if (el.closest("#pcwin .pcbox")) {
+            var sx = e.clientX, sy = e.clientY, dragged = false;
+            var onMove = function(me) {
+              if (dragged) return;
+              if (Math.abs(me.clientX - sx) + Math.abs(me.clientY - sy) < 4) return;
+              dragged = true;
+              pipSuppressClickUntil = Date.now() + 300;
+              cleanup();
+              try {
+                window.webkit.messageHandlers.rootvWindow.postMessage({ action: "drag" });
+              } catch (_) {}
+            };
+            var cleanup = function() {
+              document.removeEventListener("mousemove", onMove, true);
+              document.removeEventListener("mouseup", cleanup, true);
+            };
+            document.addEventListener("mousemove", onMove, true);
+            document.addEventListener("mouseup", cleanup, true);
+            return;
+          }
+          return;
+        }
+        if (!el.closest("#top, #login")) return;
+        if (el.closest(interactive)) return;
+        try {
+          window.webkit.messageHandlers.rootvWindow.postMessage({ action: "drag" });
+          e.preventDefault();
+        } catch (_) {}
+      }, false);
+      document.addEventListener("dblclick", function(e) {
+        var el = e.target instanceof Element ? e.target : (e.target && e.target.parentElement);
+        if (!el) return;
+        var inPip = docEl && docEl.classList.contains("rootv-macos-pip");
+        if (inPip && el.closest("#pcwin .pchead") && !el.closest(pipControls)) {
+          try {
+            window.webkit.messageHandlers.rootvWindow.postMessage({ action: "pip", on: false });
+          } catch (_) {}
+          return;
+        }
+        if (!el.closest("#top")) return;
+        if (el.closest(interactive)) return;
+        try {
+          window.webkit.messageHandlers.rootvWindow.postMessage({ action: "zoom" });
+        } catch (_) {}
+      }, false);
+    })();
+    """
+
+    init() {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = WKWebsiteDataStore.default()
+        if #available(macOS 12.3, *) {
+            config.preferences.isElementFullscreenEnabled = true
+        } else {
+            config.preferences.setValue(true, forKey: "fullScreenEnabled")
+        }
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.allowsAirPlayForMediaPlayback = true
+
+        let bridgeScript = WKUserScript(
+            source: Self.macOSBridgeScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        config.userContentController.addUserScript(bridgeScript)
+
+        self.webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800), configuration: config)
+        self.webView.allowsBackForwardNavigationGestures = true
+        self.webView.setValue(false, forKey: "drawsBackground")
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "小鼠电视"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = NSColor(srgbRed: 11.0 / 255.0, green: 11.0 / 255.0, blue: 13.0 / 255.0, alpha: 1.0)
+        window.minSize = NSSize(width: 820, height: 560)
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.setFrameAutosaveName("RooTVMainWindow")
+        window.collectionBehavior.insert(.fullScreenPrimary)
+
+        super.init(window: window)
+        window.delegate = self
+
+        config.userContentController.add(WeakScriptMessageHandler(self), name: "rootvWindow")
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.translatesAutoresizingMaskIntoConstraints = false
+
+        if let contentView = window.contentView {
+            contentView.addSubview(webView)
+            NSLayoutConstraint.activate([
+                webView.topAnchor.constraint(equalTo: contentView.topAnchor),
+                webView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+                webView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+                webView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
+            ])
+        }
+
+        showSplash(message: "正在启动小鼠电视…", detail: "正在连接本地电视服务")
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    // MARK: - Window Lifecycle
+
+    func showAndFocus() {
+        showWindow(nil)
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if isPipActive {
+            setNativePip(false, aspect: 16.0 / 9.0, animate: false)
+        }
+        // Keep rootv-core running in the background when the user closes the window.
+        sender.orderOut(nil)
+        return false
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        updateFullScreenClass(true)
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        updateFullScreenClass(false)
+        if let aspect = pendingPipAspect {
+            pendingPipAspect = nil
+            setNativePip(true, aspect: aspect)
+        }
+    }
+
+    private func updateFullScreenClass(_ isFullScreen: Bool) {
+        let value = isFullScreen ? "true" : "false"
+        webView.evaluateJavaScript(
+            "if(document.documentElement){document.documentElement.classList.toggle('rootv-macos-fullscreen', \(value));window.dispatchEvent(new CustomEvent('rootv-fullscreen',{detail:{on:\(value)}}));}",
+            completionHandler: nil
+        )
+    }
+
+    private func updatePipClass(_ isPip: Bool) {
+        let value = isPip ? "true" : "false"
+        webView.evaluateJavaScript(
+            "if(document.documentElement){document.documentElement.classList.toggle('rootv-macos-pip', \(value));window.dispatchEvent(new CustomEvent('rootv-pip',{detail:{on:\(value)}}));}",
+            completionHandler: nil
+        )
+    }
+
+    private func setNativePip(_ on: Bool, aspect: Double, animate: Bool = true) {
+        guard let win = window else { return }
+        let safeAspect = max(0.4, min(3.0, aspect))
+        if on {
+            if isPipActive { return }
+            if win.styleMask.contains(.fullScreen) {
+                pendingPipAspect = safeAspect
+                win.toggleFullScreen(nil)
+                return
+            }
+            savedPrePipFrame = win.frame
+            savedPrePipMinSize = win.minSize
+
+            let screenFrame = (win.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let targetFrame: NSRect
+            if let prevPip = savedPipFrame, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(prevPip) }) {
+                let w = max(280.0, min(screenFrame.width - 48.0, prevPip.width))
+                let h = max(158.0, min(screenFrame.height - 48.0, (w / safeAspect).rounded()))
+                let x = max(screenFrame.minX, min(prevPip.minX, screenFrame.maxX - w))
+                let y = max(screenFrame.minY, min(prevPip.minY, screenFrame.maxY - h))
+                targetFrame = NSRect(x: x, y: y, width: w, height: h)
+            } else {
+                let w: CGFloat
+                let h: CGFloat
+                if safeAspect >= 1.0 {
+                    w = 480.0
+                    h = (w / safeAspect).rounded()
+                } else {
+                    h = 420.0
+                    w = (h * safeAspect).rounded()
+                }
+                let x = screenFrame.maxX - w - 24.0
+                let y = screenFrame.minY + 24.0
+                targetFrame = NSRect(x: x, y: y, width: w, height: h)
+            }
+
+            win.minSize = NSSize(width: 280, height: 158)
+            win.level = .floating
+            win.collectionBehavior.insert(.canJoinAllSpaces)
+            win.contentAspectRatio = NSSize(width: safeAspect * 100.0, height: 100.0)
+            win.standardWindowButton(.closeButton)?.isHidden = true
+            win.standardWindowButton(.miniaturizeButton)?.isHidden = true
+            win.standardWindowButton(.zoomButton)?.isHidden = true
+            isPipActive = true
+            updatePipClass(true)
+            win.setFrame(targetFrame, display: true, animate: animate)
+        } else {
+            pendingPipAspect = nil
+            if !isPipActive { return }
+            savedPipFrame = win.frame
+            win.level = .normal
+            win.collectionBehavior.remove(.canJoinAllSpaces)
+            win.resizeIncrements = NSSize(width: 1, height: 1)
+            win.standardWindowButton(.closeButton)?.isHidden = false
+            win.standardWindowButton(.miniaturizeButton)?.isHidden = false
+            win.standardWindowButton(.zoomButton)?.isHidden = false
+            win.minSize = savedPrePipMinSize
+            isPipActive = false
+            updatePipClass(false)
+            if let prev = savedPrePipFrame {
+                win.setFrame(prev, display: true, animate: animate)
+            }
+        }
+    }
+
+    // MARK: - Console & Splash Loading
+
+    var isConsoleLoaded: Bool {
+        hasLoadedConsole
+    }
+
+    func showSplash(message: String, detail: String = "") {
+        hasLoadedConsole = false
+        let escapedMsg = escapeHTML(message)
+        let escapedDetail = escapeHTML(detail)
+        let html = """
+        <!doctype html>
+        <html lang="zh-CN">
+        <head>
+        <meta charset="utf-8">
+        <style>
+          :root { color-scheme: dark; }
+          html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background: #0b0b0d;
+            color: #f5f5f7;
+            font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            user-select: none;
+          }
+          .card {
+            text-align: center;
+            padding: 32px 40px;
+          }
+          .spinner {
+            width: 34px;
+            height: 34px;
+            margin: 0 auto 20px;
+            border: 3px solid rgba(255, 107, 61, 0.22);
+            border-top-color: #ff6b3d;
+            border-radius: 50%;
+            animation: spin 0.9s linear infinite;
+          }
+          @keyframes spin {
+            to { transform: rotate(360deg); }
+          }
+          h1 {
+            margin: 0 0 8px;
+            font-size: 20px;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+          }
+          p {
+            margin: 0;
+            font-size: 13px;
+            color: rgba(235, 235, 245, 0.68);
+          }
+        </style>
+        </head>
+        <body>
+          <div class="card">
+            <div class="spinner"></div>
+            <h1>\(escapedMsg)</h1>
+            <p>\(escapedDetail)</p>
+          </div>
+        </body>
+        </html>
+        """
+        webView.loadHTMLString(html, baseURL: nil)
+    }
+
+    func loadConsoleURL(_ url: URL) {
+        hasLoadedConsole = true
+        currentConsoleURL = url
+        webView.load(URLRequest(url: url))
+    }
+
+    func reloadContent() {
+        if hasLoadedConsole, webView.url != nil {
+            webView.reload()
+        } else {
+            onRequestReloadOrReconnect?()
+        }
+    }
+
+    func resetZoom() {
+        webView.pageZoom = 1.0
+    }
+
+    func zoomIn() {
+        webView.pageZoom = min(2.5, webView.pageZoom + 0.1)
+    }
+
+    func zoomOut() {
+        webView.pageZoom = max(0.5, webView.pageZoom - 0.1)
+    }
+
+    // MARK: - WKScriptMessageHandler
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "rootvWindow",
+              let body = message.body as? [String: Any],
+              let action = body["action"] as? String else {
+            return
+        }
+
+        switch action {
+        case "drag":
+            if let win = window, let event = NSApp.currentEvent,
+               event.type == .leftMouseDown || event.type == .leftMouseDragged {
+                win.isMovable = true
+                win.performDrag(with: event)
+            }
+        case "zoom":
+            window?.performZoom(nil)
+        case "show":
+            showAndFocus()
+        case "fullscreen":
+            showAndFocus()
+            guard let win = window else { return }
+            let isFull = win.styleMask.contains(.fullScreen)
+            let want = (body["on"] as? Bool) ?? !isFull
+            if want != isFull {
+                win.toggleFullScreen(nil)
+            }
+        case "pip":
+            let want = (body["on"] as? Bool) ?? !isPipActive
+            let aspect = max(0.4, min(3.0, (body["aspect"] as? Double) ?? (16.0 / 9.0)))
+            setNativePip(want, aspect: aspect)
+        case "theme":
+            let theme = body["theme"] as? String ?? "dark"
+            if theme == "light" {
+                window?.appearance = NSAppearance(named: .aqua)
+                window?.backgroundColor = NSColor(srgbRed: 242.0 / 255.0, green: 242.0 / 255.0, blue: 246.0 / 255.0, alpha: 1.0)
+            } else {
+                window?.appearance = NSAppearance(named: .darkAqua)
+                window?.backgroundColor = NSColor(srgbRed: 11.0 / 255.0, green: 11.0 / 255.0, blue: 13.0 / 255.0, alpha: 1.0)
+            }
+        case "sniff":
+            guard let raw = body["url"] as? String,
+                  let targetURL = URL(string: raw),
+                  let scheme = targetURL.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else {
+                return
+            }
+            openWebSniffWindow(url: targetURL)
+        default:
+            break
+        }
+    }
+
+    private func openWebSniffWindow(url: URL) {
+        if sniffWindowController == nil {
+            let controller = WebSniffWindowController()
+            controller.onCapture = { [weak self] captured in
+                self?.deliverCapturedStream(captured)
+            }
+            sniffWindowController = controller
+        }
+        sniffWindowController?.open(url: url)
+    }
+
+    private func deliverCapturedStream(_ captured: CapturedWebStream) {
+        showAndFocus()
+        guard let data = try? JSONSerialization.data(withJSONObject: captured.toDictionary(), options: []),
+              let jsonText = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let js = "window.dispatchEvent(new CustomEvent('rootv-web-sniff',{detail:\(jsonText)}));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    // MARK: - External & Flasher URL Routing
+
+    static func openFlasherURL(_ url: URL) {
+        let supportedBrowsers = ["com.google.Chrome", "com.microsoft.edgemac"]
+        for bundleID in supportedBrowsers {
+            if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+                let config = NSWorkspace.OpenConfiguration()
+                config.activates = true
+                NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: config, completionHandler: nil)
+                return
+            }
+        }
+
+        let alert = NSAlert()
+        alert.messageText = "需要使用 Chrome 或 Edge 刷固件"
+        alert.informativeText = "当前电脑未检测到 Google Chrome 或 Microsoft Edge。内置窗口不支持 Web Serial 串口连接，将尝试使用系统默认浏览器打开；若无法连接设备，请安装并使用 Chrome 或 Edge。"
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "继续打开")
+        alert.runModal()
+        NSWorkspace.shared.open(url)
+    }
+
+    private func isLocalhostURL(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        return host == "localhost" || host == "127.0.0.1" || host == "::1"
+    }
+
+    private func isFlasherURL(_ url: URL) -> Bool {
+        let path = url.path.lowercased()
+        return path == "/flash" || path.hasPrefix("/flash/")
+    }
+
+    private func isSameOriginTVURL(_ url: URL) -> Bool {
+        guard isLocalhostURL(url) else { return false }
+        if let base = currentConsoleURL, let basePort = base.port, let urlPort = url.port, basePort != urlPort {
+            return false
+        }
+        let path = url.path
+        return path == "/tv" || path.hasPrefix("/tv/")
+    }
+
+    // MARK: - WKNavigationDelegate
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+
+        let scheme = (url.scheme ?? "").lowercased()
+        if scheme == "about" || scheme == "data" || scheme == "blob" {
+            decisionHandler(.allow)
+            return
+        }
+
+        if scheme != "http" && scheme != "https" {
+            NSWorkspace.shared.open(url)
+            decisionHandler(.cancel)
+            return
+        }
+
+        if isLocalhostURL(url) && isFlasherURL(url) {
+            Self.openFlasherURL(url)
+            decisionHandler(.cancel)
+            return
+        }
+
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        if !isLocalhostURL(url) && (isMainFrame || navigationAction.navigationType == .linkActivated) {
+            NSWorkspace.shared.open(url)
+            decisionHandler(.cancel)
+            return
+        }
+
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let win = window {
+            updateFullScreenClass(win.styleMask.contains(.fullScreen))
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        handleLoadFailure(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleLoadFailure(error)
+    }
+
+    private func handleLoadFailure(_ error: Error) {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            return
+        }
+        showSplash(message: "正在重新连接小鼠电视…", detail: error.localizedDescription)
+    }
+
+    // MARK: - WKUIDelegate
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping () -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = "小鼠电视"
+        alert.informativeText = message
+        alert.addButton(withTitle: "确定")
+        alert.runModal()
+        completionHandler()
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = "小鼠电视"
+        alert.informativeText = message
+        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+        let response = alert.runModal()
+        completionHandler(response == .alertFirstButtonReturn)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (String?) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = "小鼠电视"
+        alert.informativeText = prompt
+        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        input.stringValue = defaultText ?? ""
+        alert.accessoryView = input
+        alert.window.initialFirstResponder = input
+
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            completionHandler(input.stringValue)
+        } else {
+            completionHandler(nil)
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let url = navigationAction.request.url {
+            if isLocalhostURL(url) && isFlasherURL(url) {
+                Self.openFlasherURL(url)
+            } else if isSameOriginTVURL(url) {
+                webView.load(URLRequest(url: url))
+            } else {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Helpers
+
+    private func escapeHTML(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+}

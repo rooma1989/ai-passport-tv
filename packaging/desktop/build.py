@@ -184,6 +184,8 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument("--stub-core", action="store_true", help="build and bundle the stand-in core (CI only)")
     parser.add_argument("--release", action="store_true", help="a build meant for users: refuses the stand-in core")
     parser.add_argument("--version", default=__version__)
+    parser.add_argument("--macos-shell", choices=("native", "tray"), default="native",
+                        help="macOS app shell: native Swift WebView app (default) or legacy pystray tray")
     args = parser.parse_args(argv)
     if args.release and args.stub_core:
         fail("--stub-core cannot be released: it is a fake core with made-up state")
@@ -197,7 +199,12 @@ def main(argv: list[str] | None = None) -> int:
     env["XZTV_ICON"] = str(icon["icns"] if sys.platform == "darwin" else icon["ico"])
 
     dist = WORK / "dist"
-    pyinstaller(HERE / "tray.spec", dist, env)
+    dist.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "darwin" and args.macos_shell == "native":
+        run(["bash", str(ROOT / "macos" / "RooTVApp" / "build.sh"), "--out", str(dist),
+             "--version", args.version, "--icon", str(icon["icns"])])
+    else:
+        pyinstaller(HERE / "tray.spec", dist, env)
     if args.stub_core:
         pyinstaller(HERE / "stub-core.spec", dist, env)
         core_dir = dist / CORE

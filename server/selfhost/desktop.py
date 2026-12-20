@@ -405,11 +405,12 @@ class Desktop:
 
     def __init__(self, layout: bootstrap.Layout, logs_dir: Path, log, bind: str, lan_port: int, lan_wanted: int,
                  model_ports: dict, lan_address: str, ffmpeg: Ffmpeg, settings: Settings, clock=time.time,
-                 network=None):
+                 network=None, mdns=None):
         self.layout, self.logs_dir, self.log = layout, logs_dir, log
         self.configured_bind, self.lan_port, self.lan_wanted = bind, lan_port, lan_wanted
         # 受信任的网络（network.TrustedNetworks）：不在家时子进程只听本机；None 时就按设置的 bind。
         self.network = network
+        self.mdns = mdns
         self.model_ports, self.lan_address = model_ports, lan_address
         self.ffmpeg, self.settings, self.clock = ffmpeg, settings, clock
         self.started = clock()
@@ -445,6 +446,18 @@ class Desktop:
     @property
     def local_url(self) -> str:
         return f"http://localhost:{self.lan_port}/tv/"
+
+    @property
+    def mdns_host(self) -> str:
+        if self.bind == "127.0.0.1" or self.mdns is None:
+            return ""
+        return getattr(self.mdns, "host", "") or ""
+
+    @property
+    def friendly_url(self) -> str:
+        if self.bind == "127.0.0.1" or self.mdns is None:
+            return ""
+        return getattr(self.mdns, "friendly_url", "") or ""
 
     def state(self) -> str:
         supervisor = self.supervisor
@@ -525,7 +538,7 @@ class Desktop:
             children = {c.name: {"running": c.running, "restarts": c.restarts} for c in supervisor.children}
         found = devices(self.layout, self.clock)
         ffmpeg = self.ffmpeg.snapshot()
-        return {
+        data = {
             "ok": True, "api": API_VERSION, "version": VERSION, "pid": os.getpid(), "started": self.started,
             "state": self.state(), "problems": self.problems(),
             "data_dir": str(self.layout.root), "logs_dir": str(self.logs_dir), "bind": self.bind,
@@ -542,3 +555,7 @@ class Desktop:
             "update": self.updater.snapshot() if self.updater is not None else {"available": False, "state": "off"},
             "settings": self.settings.snapshot(),
         }
+        if self.mdns is not None:
+            data["friendly_url"] = self.friendly_url
+            data["mdns_host"] = self.mdns_host
+        return data
