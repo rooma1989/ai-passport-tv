@@ -419,9 +419,40 @@ def blocked_page(status: int, location: str, body: bytes) -> bool:
 
 # ---------------------------------------------------------------- 认不认
 
+_TAIL_SEASON = re.compile(r"(?i)(?:\s*(?:第\s*([0-9一二三四五六七八九十百]+)\s*季|Season\s*(\d+)|S0?(\d{1,2})))\s*$")
+_CN_VAL = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _cn_season(raw: str) -> int | None:
+    s = (raw or "").strip()
+    if not s:
+        return None
+    if s.isdigit():
+        return int(s)
+    if s == "十":
+        return 10
+    if "百" in s:
+        return None
+    if "十" in s:
+        left, _, right = s.partition("十")
+        tens = _CN_VAL.get(left, 1) if left else 1
+        ones = _CN_VAL.get(right, 0) if right else 0
+        return tens * 10 + ones
+    return _CN_VAL.get(s)
+
+
+def _strip_season(text: str) -> tuple[str, int | None]:
+    raw = str(text or "")
+    match = _TAIL_SEASON.search(raw)
+    if not match:
+        return raw, None
+    num = _cn_season(match.group(1) or match.group(2) or match.group(3) or "")
+    return raw[:match.start()].strip(), num
+
+
 def pick(candidates: list[dict], names: list[str], year: int | None, want: str | None) -> dict | None:
     """有把握的那一个：片名（或原名）规整以后和 names 里的一个完全一样；want（tv / movie）对得上；year 给了就要一样。
-    这样的有两个以上（不同的条目）就不认。"""
+    这样的有两个以上（不同的条目）就不认。电视剧精确没找到时，兜底剥掉候选末尾的「第N季 / Season N / SN」。"""
     wanted = {norm(n) for n in names if norm(n)}
     good = []
     for c in candidates:
@@ -432,7 +463,33 @@ def pick(candidates: list[dict], names: list[str], year: int | None, want: str |
         if norm(c.get("title")) in wanted or (c.get("sub_title") and norm(c["sub_title"]) in wanted):
             good.append(c)
     ids = {c["id"] for c in good}
-    return good[0] if len(ids) == 1 else None
+    if len(ids) == 1:
+        return good[0]
+    if good or want != "tv" or not wanted:
+        return None
+    # 兜底：剧名不带季数时匹配「良医 第一季 / 良医 第四季」等。
+    by_id: dict[str, tuple[dict, int | None]] = {}
+    for c in candidates:
+        if c.get("type") != "tv":
+            continue
+        if year is not None and c.get("year") != year:
+            continue
+        base_t, s_t = _strip_season(c.get("title") or "")
+        base_sub, s_sub = _strip_season(c.get("sub_title") or "")
+        hit_t = s_t is not None and norm(base_t) in wanted
+        hit_sub = bool(c.get("sub_title")) and s_sub is not None and norm(base_sub) in wanted
+        if hit_t or hit_sub:
+            cid = c["id"]
+            if cid not in by_id:
+                by_id[cid] = (c, s_t if hit_t else s_sub)
+    if len(by_id) == 1:
+        return next(iter(by_id.values()))[0]
+    if year is None and len(by_id) > 1:
+        pairs = list(by_id.values())
+        nums = [n for _, n in pairs]
+        if all(n is not None for n in nums) and len(set(nums)) == len(nums):
+            return min(pairs, key=lambda p: p[1])[0]
+    return None
 
 
 # ---------------------------------------------------------------- 取

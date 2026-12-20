@@ -19,6 +19,7 @@ GET /api/search/local?q=（web.py，要登录）一次回答几段，每段里�
 
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 
@@ -176,6 +177,8 @@ def _library(relay, query: Query) -> list[tuple[int, int, dict]]:
     library = getattr(relay, "library", None)
     if library is None:
         return []
+    from .library import version_folder
+    source_names = {s["id"]: s.get("name") or "" for s in library.sources()} if callable(getattr(library, "sources", None)) else {}
     entries = library.meta.all()
     groups: dict[str, dict] = {}
     for item in library.items():
@@ -187,7 +190,12 @@ def _library(relay, query: Query) -> list[tuple[int, int, dict]]:
         group["added"] = max(group["added"], item.get("added") or 0)
         group["year"] = group["year"] or item.get("year")
         episode = item.get("kind") == "episode"
-        group["names"].update(n for n in ((item.get("show") if episode else item.get("title")), item.get("alt"))
+        path = item.get("path") or ""
+        folder, _, filename = path.rpartition("/")
+        stem = os.path.splitext(filename)[0]
+        src_name = source_names.get(item.get("source") or "", "")
+        extra = [seg for seg in folder.split("/") if seg] + [stem, src_name]
+        group["names"].update(n for n in ((item.get("show") if episode else item.get("title")), item.get("alt"), *extra)
                               if isinstance(n, str) and n)
     found = []
     for key, group in groups.items():
@@ -202,12 +210,19 @@ def _library(relay, query: Query) -> list[tuple[int, int, dict]]:
         episode = item.get("kind") == "episode"
         shown = library.shown(item)
         year = group["year"] or (entry.get("year") if entry.get("state") == "matched" else None)
+        source_id = item.get("source") or ""
+        source_name = source_names.get(source_id, "")
+        folder = (item.get("path") or "").rpartition("/")[0]
         if episode:
+            folder = version_folder(item.get("path") or "", item.get("show") or "") or folder
             row = {"id": f"libs:{key}", "kind": "show", "title": shown["name"], "year": year,
-                   "count": library.logical_count(group["items"]), "art": shown["art"], "open": {"show": library.show_key(item.get("show") or "")}}
+                   "count": library.logical_count(group["items"]), "art": shown["art"],
+                   "source_id": source_id, "source": source_name, "folder": folder,
+                   "open": {"show": library.show_key(item.get("show") or "")}}
         else:
             row = {"id": f"lib:{item['id']}", "kind": item.get("kind") or "video", "title": shown["name"], "year": year,
-                   "art": shown["art"], "open": {"item": item["id"]}}
+                   "art": shown["art"], "source_id": source_id, "source": source_name, "folder": folder,
+                   "open": {"item": item["id"]}}
         found.append((score, -group["added"], row))
     found.sort(key=lambda row: (row[0], row[1], row[2]["title"].casefold()))
     return [(score, n, row) for n, (score, _added, row) in enumerate(found[:LIBRARY_MAX])]

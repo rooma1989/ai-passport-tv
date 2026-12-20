@@ -234,6 +234,22 @@ class ParseTests(unittest.TestCase):
         twins = [dict(cands[0]), dict(cands[0], id="1000009")]
         self.assertIsNone(libmeta.pick(twins, ["苏里南"], 2022, "tv"), "two alike → not sure")
 
+    def test_pick_tv_season_suffix_fallback(self):
+        seasons = [
+            {"id": "gd1", "title": "良医 第一季", "sub_title": "The Good Doctor Season 1", "year": 2017, "type": "tv"},
+            {"id": "gd2", "title": "良医 第二季", "sub_title": "The Good Doctor Season 2", "year": 2018, "type": "tv"},
+            {"id": "gd4", "title": "良医 第四季", "sub_title": "The Good Doctor Season 4", "year": 2020, "type": "tv"},
+        ]
+        self.assertEqual(libmeta.pick(seasons, ["良医"], 2020, "tv")["id"], "gd4")
+        self.assertEqual(libmeta.pick(seasons, ["良医"], None, "tv")["id"], "gd1")
+        self.assertEqual(libmeta.pick(seasons, ["The Good Doctor"], 2018, "tv")["id"], "gd2")
+        self.assertIsNone(libmeta.pick(seasons, ["良医"], 2023, "tv"), "wrong year still rejected")
+        same_s = [
+            {"id": "a1", "title": "某剧 第一季", "sub_title": "", "year": 2017, "type": "tv"},
+            {"id": "a2", "title": "某剧 第一季", "sub_title": "", "year": 2021, "type": "tv"},
+        ]
+        self.assertIsNone(libmeta.pick(same_s, ["某剧"], None, "tv"), "ambiguous same season rejected")
+
 
 class PolitenessTests(unittest.TestCase):
     def setUp(self):

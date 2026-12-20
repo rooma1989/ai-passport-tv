@@ -257,11 +257,17 @@ _YEAR = re.compile(r"(?i)(?<![0-9a-z])[(\[（【]?((?:19|20)\d{2})[)\]）】]?(?
 # 没有年份时，标题到第一个这类标记为止（分辨率、片源、编码、声音、HDR、发布的网站，还有中文的「高码版」「内封」
 # 「字幕」「收藏版」「片源」这些）。中文的前后不看挨着什么（「NF高码版」「内封精修官译简中字幕」）。
 _JUNK = re.compile(r"(?i)(?<![0-9a-z])((?:hd|bd|web|uhd)?(?:tc|ts|cam)?(?:2160p|1080[pi]|720p|480p)|4k|8k|uhd|fhd|hq|blu-?ray|bd|bdrip|brrip|bdremux|remux|"
-                   r"web-?dl|webrip|hdtv|dvdrip|x26[45]|h\.?26[45]|hevc|avc|aac|e?ac3|ddp?(?:\d(?:\.\d)?)?|"
-                   r"dd\+|dts(?:-?hd)?|truehd|atmos|flac|hdr(?:10\+?)?|sdr|dovi|10bit|8bit|60fps|120fps|nf|amzn|"
+                   r"web-?dl|webrip|hdtv|dvdrip|x26[45]|h\.?\s*26[45]|hevc|avc|aac|e?ac3|ddp?(?:\d(?:\.\d)?)?|"
+                   r"dd\+|dts(?:-?hd)?|truehd|atmos|flac|hdr(?:10\+?)?|sdr|dovi|dv|10bit|8bit|24fps|25fps|30fps|50fps|60fps|120fps|fixed|nf|amzn|"
                    r"dsnp|hmax|atvp|itunes)(?![0-9a-z])|"
-                   r"(高码率|高码版|高码|内封|内嵌|外挂|精修|官译|简中|繁中|简繁|中字|中英|双语|国语|粤语|字幕|收藏版|"
-                   r"片源|蓝光|原盘|无删减|未删减|完整版|修复版|特效|杜比视界|杜比|全景声|60帧|高帧率|高清|超清)")
+                   r"(高码率|高码版|高码|内封|内嵌|外挂|精修|官译|简中|繁中|简繁|中字|中英|国粤双语|国语中字|双语字幕|特效字幕|"
+                   r"国粤|国英|双语|国语|粤语|潮汕话|音频|中配|台配|字幕|收藏版|片源|蓝光|原盘|无删减|未删减|完整版|修复版|加长版|导演剪辑版|重制版|特效|"
+                   r"杜比视界|杜比|全景声|臻彩(?:max)?|60帧|高帧率|高清|超清|台版|港版|韩版|日版|美版)")
+# 连续拼在一起、没有分隔符的画质标记（「4KHQHDR60FPS」）。
+_JUNK_COMPOUND = re.compile(
+    r"(?i)(?<![0-9a-z])(?:[248]k|2160p|1080[pi]|720p|480p|hq|uhd|fhd|hdr\d*\+?|sdr|dv|dovi|"
+    r"web-?dl|webrip|blu-?ray|remux|h\.?26[45]|x26[45]|hevc|avc|10bit|8bit|\d{2,3}fps){2,}(?![0-9a-z])"
+)
 # 一段名字里的这些也算「只有标记」：声道（5.1）、单个数字、发布组前的横线、字幕 / 声音的语言（「English.CHS-ENG」）。
 # 语言不放进 _JUNK：片名里也有（「The.English.Patient」），_JUNK 会在那儿截断片名。
 _JUNK_REST = re.compile(r"(?i)(?<![0-9a-z])(?:\d(?:\.\d)?|ma|x|h|english|chinese|mandarin|cantonese|chs|cht|eng|"
@@ -278,20 +284,83 @@ GENERIC_DIRS = {"来自：分享", "来自:分享", "我的资源", "资源", "�
                 "movies", "movie", "films", "film", "tv", "tv shows", "shows", "series", "videos", "video",
                 "downloads", "download", "media", "quark", "baidu"}
 # 解析文件名的写法改了就加一：索引里旧的条目重新解析（探测的结果照旧留着）。
-PARSE_VERSION = 9
+PARSE_VERSION = 11
 # 只有「缩写-集号」的文件名（「MTJBYDD-01.mp4」：夸克上只转存了视频、没带外层写着剧名的文件夹）：字母缩写加一到三位数，
 # 后面至多跟着画质标记。同一个文件夹里同一个缩写、数字各不相同的三个以上才当一部剧的各集，剧名先用缩写、标「待识别」
 # （pending），不往豆瓣查，等管理员指定是哪部剧（Library.assign）。相机、手机自己起的名字（IMG_001）不算。
 _PREFIX_EPISODE = re.compile(r"^([A-Za-z]{2,12})[ ._-]?(\d{1,3})$")
 _CAMERA_PREFIXES = {"img", "vid", "mvi", "dsc", "dji", "gopr", "gp", "mov", "pxl", "clip", "rec", "cam", "video",
-                    "screen", "screenrecording", "capture", "part", "cd", "disc", "track"}
+                    "screen", "screenshot", "screenrecording", "capture", "part", "cd", "disc", "track", "p10"}
 PREFIX_EPISODES_MIN = 3
-# 文件名开头的字幕组标签：[字幕组]、【xxx】。
+# 文件名开头或结尾的字幕组 / 画质标签：[字幕组]、【xxx】、以及末尾的 (更新至24集)/(全40集)。
 _TAG = re.compile(r"^\s*(?:\[[^\]]*\]|【[^】]*】)\s*")
+_TAG_END = re.compile(r"\s*(?:\[[^\]]*\]|【[^】]*】)\s*$")
+_SERIES_TRAIL = re.compile(r"\s*[（(\[【](?:全系列|全集|已?完结|连载中|更新至[^）)\]】]*|全?\d{1,4}集[^）)\]】]*)[）)\]】]\s*$")
+_BRACKET_EP = re.compile(r"(?:\[(\d{1,3})\]|【(\d{1,3})】)")
+_DASH_EP = re.compile(r"(?<=\S)\s*[-–—]\s*(\d{1,3})(?=$|[\s.\-_\[【(])")
+_CODEC_NUMS = {264, 265, 480, 720}
+
+
+_REGION_NOISE = re.compile(r"(?<=\S)\s+(?:韩剧|日剧|美剧|英剧|国剧|国产剧|港剧|台剧|泰剧|短剧)(?=$|\s|[【\[（(])")
+_RADICAL_PAREN = re.compile(r"[（(]([^）)]{2,3})[）)]")
+_RADICAL_MAP = {
+    "亻匕": "化", "木几": "机", "火暴": "爆", "扌丁": "打",
+    "讠舌": "话", "氵查": "渣", "女干": "奸", "尸比": "屁",
+    "口少": "吵", "亻尔": "你", "亻也": "他", "讠兑": "说",
+}
+_FOUR_CJK_SPACED = re.compile(rf"(?<![{_CJK}])([{_CJK}]{{2}})\s+([{_CJK}]{{2}})(?![{_CJK}])")
+_FOUR_CJK_SKIP = {
+    "韩剧", "日剧", "美剧", "英剧", "国剧", "港剧", "台剧", "泰剧", "短剧",
+    "动漫", "动画", "电影", "剧集", "合集", "全集", "前传", "番外", "特别",
+    "上集", "下集", "剧场", "完整", "高清", "超清", "蓝光", "高码", "中字",
+    "国语", "粤语", "双语", "字幕",
+}
+_SIZE_NOTE = re.compile(r"(?i)^\d+(?:\.\d+)?\s*[GMKT]B?$")
+_SEASON_EP_RANGE = re.compile(r"^(?:全|共)?\d{1,3}(?:[-~至]\d{1,3})?[季集]$")
+_SHORT_ASCII_TAG = re.compile(r"^[A-Za-z0-9]{1,2}$")
+_TRAIL_UPLOADER_TAG = re.compile(r"\s*[（(]([A-Za-z]{1,4})[)）]\s*$")
+_KEEP_ASCII_TAGS = {"us", "uk", "tv", "ova", "oad", "sp", "hd", "3d"}
+_BRACKET_ALIAS = re.compile(r"^(.+?)\s*[【\[]([^】\]]+)[】\]]?\s*$")
+
+
+def _is_non_title_tag(seg: str) -> bool:
+    """判断方括号里的内容是不是季数/集数/体积/单字母标号/画质标记。"""
+    s = seg.strip()
+    if not s or junk_only(s):
+        return True
+    if _SIZE_NOTE.match(s) or _SEASON_EP_RANGE.match(s) or _SHORT_ASCII_TAG.match(s):
+        return True
+    if _SEASON_WORD.fullmatch(s):
+        return True
+    if _SERIES_DIR.search(s):
+        stripped = _SERIES_DIR.sub("", s)
+        if not stripped.strip(" 全共第-–—~至季集"):
+            return True
+    return False
+
+
+def _unwrap_bracket_title(text: str) -> str:
+    """如果剥掉全部开头方括号后只剩空或画质标记，取第一个像片名的方括号内容（如「[良医][全1-7季]...」）。"""
+    for m in re.finditer(r"\[([^\]]+)\]|【([^】]+)】", text):
+        seg = (m.group(1) or m.group(2) or "").strip()
+        if not _is_non_title_tag(seg):
+            return clean_title(seg)
+    return ""
+
+
+def _split_bracket_alias(text: str) -> tuple[str, str]:
+    """拆开「信号2 韩剧【第二个信号」这类带（可未闭合）方括号别名的标题。"""
+    match = _BRACKET_ALIAS.match(text.strip())
+    if not match:
+        return text, ""
+    main, alias = match.group(1).strip(), match.group(2).strip()
+    if not main or junk_only(main) or _is_non_title_tag(alias):
+        return text, ""
+    return clean_title(main), clean_title(alias)
 
 
 def clean_title(text: str) -> str:
-    """点、下划线换成空格，去掉开头的字幕组标签、两头的横线和括号，压掉多余的空格。"""
+    """点、下划线换成空格，去掉头尾的字幕组标签、集数说明括号、两头的横线和括号，压掉多余的空格。"""
     text = text.replace("_", " ")
     if " " not in text.strip() and text.count(".") >= 1:
         text = text.replace(".", " ")
@@ -302,9 +371,23 @@ def clean_title(text: str) -> str:
         if trimmed == text:
             break
         text = trimmed
+    while True:
+        trimmed = _SERIES_TRAIL.sub("", text)
+        if trimmed == text:
+            trimmed = _TAG_END.sub("", text)
+        if trimmed == text:
+            break
+        text = trimmed
     text = re.sub(r"[\[(（【]\s*[\])）】]", "", text)
     # 网盘里重复转存出来的副本编号：「神探之痕迹(2)」「什么意思夫妇(2)(1)」。
     text = re.sub(r"(?:\s*[(（]\d{1,2}[)）])+\s*$", "", text)
+    # 中文片名末尾的短字母上传者标记（「生化危机：爆发（Ye）」），保留 (US)/(UK)/(TV) 等常见后缀。
+    if _has_cjk(text):
+        m_tag = _TRAIL_UPLOADER_TAG.search(text)
+        if m_tag and m_tag.group(1).casefold() not in _KEEP_ASCII_TAGS:
+            text = text[:m_tag.start()]
+    # 去掉单独出现的地区剧集标签（「信号2 韩剧」→「信号2」）。
+    text = _REGION_NOISE.sub("", text)
     text = " ".join(text.split()).strip(" -–—·._[(（【")
     return text[:TITLE_MAX]
 
@@ -318,8 +401,20 @@ def _cjk_count(text: str) -> int:
 
 
 def unmask(name: str) -> str:
-    """「苏.里.南」→「苏里南」；「10J间G敢S死D队2026」→「10间敢死队2026」。别的不动。"""
+    """「苏.里.南」→「苏里南」；「10J间G敢S死D队2026」→「10间敢死队2026」；「生（亻匕）危（木几）」→「生化危机」；
+    「蒸蒸 日上」→「蒸蒸日上」。别的不动。"""
+    name = _RADICAL_PAREN.sub(lambda m: _RADICAL_MAP.get(m.group(1), m.group(0)), name)
     name = _SPACED_CJK.sub(lambda m: re.sub(r"[ ._·・]", "", m.group(0)), name)
+
+    def _join_four(m: re.Match) -> str:
+        a, b = m.group(1), m.group(2)
+        if a.startswith("第") or b.startswith("第") or a in _FOUR_CJK_SKIP or b in _FOUR_CJK_SKIP:
+            return m.group(0)
+        if a[0] != a[1] and b[0] != b[1]:
+            return m.group(0)
+        return a + b
+
+    name = _FOUR_CJK_SPACED.sub(_join_four, name)
     if len(_INTERLEAVED.findall(name)) >= 2:
         name = _BESIDE_CJK.sub("", name)
     return name
@@ -327,10 +422,11 @@ def unmask(name: str) -> str:
 
 def junk_only(text: str) -> bool:
     """名字里只有画质、编码、声音这些标记（「4K HQ SDR 高码率 DDP DTS」），没有片名。"""
-    rest = _JUNK.sub(" ", text)
+    rest = _JUNK_COMPOUND.sub(" ", text)
+    rest = _JUNK.sub(" ", rest)
     rest = _YEAR.sub(" ", rest)
     rest = _JUNK_REST.sub(" ", rest)
-    return not re.sub(r"[\s._\-–—+\[\]()（）【】]", "", rest)
+    return not re.sub(r"[\s._\-–—+&\[\]()（）【】]", "", rest)
 
 
 def _title_folder(folder: str) -> bool:
@@ -343,18 +439,42 @@ def _title_folder(folder: str) -> bool:
     return bool(title) and not junk_only(title)
 
 
-def _movie_title(stem: str) -> tuple[str, int | None]:
-    """(标题, 年份)：年份前面的就是标题；没有年份时到第一个画质标记为止。"""
+def _parse_title_and_alt(stem: str) -> tuple[str, int | None, str]:
+    """(标题, 年份, 括号别名)：年份前面的就是标题；没有年份时到第一个画质标记为止。"""
+    def strip_lead_tags(text: str) -> str:
+        cur = text
+        while True:
+            trimmed = _TAG.sub("", cur)
+            if trimmed == cur:
+                break
+            cur = trimmed
+        if not cur.strip(" -–—·._[(（【") or junk_only(cur):
+            unwrapped = _unwrap_bracket_title(text)
+            if unwrapped:
+                return unwrapped
+        return cur
+
     for match in _YEAR.finditer(stem):
         # 年份前面也可能夹着画质标记（「铁拳教育 4K高清完整版.育（2026）」）：到第一个标记为止。
-        head = stem[:match.start()]
+        head = strip_lead_tags(stem[:match.start()])
         junk = _JUNK.search(head)
-        title = clean_title(head[:junk.start()] if junk and junk.start() > 0 else head)
+        raw = head[:junk.start()] if junk and junk.start() > 0 else head
+        main, alias = _split_bracket_alias(raw)
+        title = clean_title(main)
         if title:
-            return title, int(match.group(1))
-    junk = _JUNK.search(stem)
-    title = clean_title(stem[:junk.start()] if junk and junk.start() > 0 else stem)
-    return title or clean_title(stem) or stem[:TITLE_MAX], None
+            return title, int(match.group(1)), alias
+    body = strip_lead_tags(stem)
+    junk = _JUNK.search(body)
+    raw = body[:junk.start()] if junk and junk.start() > 0 else body
+    main, alias = _split_bracket_alias(raw)
+    title = clean_title(main)
+    return title or clean_title(stem) or stem[:TITLE_MAX], None, alias
+
+
+def _movie_title(stem: str) -> tuple[str, int | None]:
+    """(标题, 年份)：年份前面的就是标题；没有年份时到第一个画质标记为止。"""
+    title, year, _ = _parse_title_and_alt(stem)
+    return title, year
 
 
 # 只说是哪个版本、不是片名的文件夹（括号里的「1-7季」「2016」不看）：「电视剧版」「剧集版」「TV版」「全系列」。
@@ -444,6 +564,8 @@ def parse_name(rel: str) -> dict:
     found = {"kind": "video", "title": "", "year": None, "show": "", "season": None, "episode": None, "alt": ""}
     episode = season = None
     cut = -1
+    rest_raw = ""
+    series_hint = bool(_SERIES_DIR.search(parent) or _season_of(parent) is not None)
     for pattern in (_SXXEYY, _DI_JI, _EPISODE):
         match = pattern.search(stem)
         if match is None:
@@ -454,13 +576,30 @@ def parse_name(rel: str) -> dict:
             episode = cn_number(match.group(1))
         if episode is not None:
             cut = match.start()
+            rest_raw = stem[match.end():]
             break
+    if episode is None:
+        for match in _BRACKET_EP.finditer(stem):
+            num_text = match.group(1) or match.group(2)
+            num = int(num_text)
+            if not series_hint and num in _CODEC_NUMS and len(num_text) == 3 and not num_text.startswith("0"):
+                continue
+            after = stem[match.end():]
+            if match.start() > 0 or series_hint or not after.strip(" ._-") or (junk_only(after) and not _YEAR.search(after)):
+                episode, cut, rest_raw = num, match.start(), after
+                break
+    if episode is None and series_hint:
+        match = _DASH_EP.search(stem)
+        if match is not None:
+            num = int(match.group(1))
+            if not (1900 <= num <= 2099):
+                episode, cut, rest_raw = num, match.start(), stem[match.end():]
     lead = _LEAD_NUMBER.match(stem.strip()) if episode is None else None
     if lead:
         rest = stem.strip()[lead.end():]
         # 「01.mp4」「01.4K.mp4」这样只有集数（和画质标记）的放在剧的文件夹里；整部剧的文件夹里后面还可以跟集名。
-        if not rest.strip(" ._-") or (junk_only(rest) and not _YEAR.search(rest)) or _SERIES_DIR.search(parent):
-            episode, cut = int(lead.group(1)), 0
+        if not rest.strip(" ._-") or (junk_only(rest) and not _YEAR.search(rest)) or series_hint:
+            episode, cut, rest_raw = int(lead.group(1)), 0, rest
     if episode is not None:
         show, year = _movie_title(stem[:cut]) if cut > 0 else ("", None)
         show = re.sub(r"(?i)[ ._-]*(?:s\d{1,2}|第[0-9一二三四五六七八九十]+季)$", "", show).strip(" -._")
@@ -481,7 +620,7 @@ def parse_name(rel: str) -> dict:
                 folder = parts[-up]
         if season is None:
             season = folder_season
-        folder_title, folder_year = _movie_title(folder) if _title_folder(folder) else ("", None)
+        folder_title, folder_year, folder_bracket_alt = _parse_title_and_alt(folder) if _title_folder(folder) else ("", None, "")
         # 「绝命毒师S02.Breaking.Bad.2009」：每季一个文件夹、名字里带着季，剧名去掉季（各季合成一部剧）。
         folder_title = clean_title(_SEASON_WORD.sub(" ", folder_title)) or folder_title
         # 「某剧 全36集」：剧名到集数说明为止。
@@ -490,23 +629,24 @@ def parse_name(rel: str) -> dict:
             folder_title = clean_title(re.sub(r"[全共]$", "", folder_title[:marker.start()].rstrip()))
         # 「X医生：外科医生大门未知子／Doctor X」：中文名做剧名，另一种叫法留着查资料。
         folder_title, folder_alt = _split_names(folder_title)
+        folder_alt = folder_alt or folder_bracket_alt
         alt = ""
         if not show:
             show, year, alt = folder_title, year or folder_year, folder_alt
-        elif folder_title and folder_year and _has_cjk(folder_title) and not _has_cjk(show) \
-                and (year is None or year == folder_year):
-            show, alt, year = folder_title, show, folder_year
-        tail = clean_title(_JUNK.split(stem[cut:], 1)[0])
+        elif folder_title and _has_cjk(folder_title) and not _has_cjk(show) \
+                and ((folder_year and (year is None or year == folder_year)) or folder_season is not None):
+            show, alt, year = folder_title, show, year or folder_year
+        tail = clean_title(_JUNK.split(rest_raw, 1)[0])
         found.update(kind="episode", show=show or "未命名的剧", season=season, episode=episode,
                      title=f"第 {episode} 集", year=year, alt=alt)
         # 集数后面跟着的集名（「S01E02 重逢」）。
-        rest = re.sub(r"^(?i:s\d{1,2}[ ._-]?e\d{1,4}|第\s*\S{1,6}?\s*[集话話期]|(?:episode|ep|e)[ ._-]?\d{1,4}|\d{1,3})",
-                      "", tail).strip(" -._")
-        if rest and not _YEAR.fullmatch(rest):
+        rest = tail.lstrip(" -–—._])）】").rstrip(" -–—._[(（【")
+        if rest and not _YEAR.fullmatch(rest) and not junk_only(rest):
             found["title"] = f"第 {episode} 集 · {rest}"[:TITLE_MAX]
         return found
-    title, year = _movie_title(stem)
-    title, alt = _split_scripts(title)
+    title, year, alt = _parse_title_and_alt(stem)
+    if not alt:
+        title, alt = _split_scripts(title)
     from_folder = False
     if junk_only(stem):
         # 文件名只有标记：用最近的像片名的上层文件夹（至多往上看三层）。
@@ -514,21 +654,22 @@ def parse_name(rel: str) -> dict:
         if folder:
             # 年份可能只写在文件名里（「龙/2026.WEB-DL.mp4」）：留着，查豆瓣时靠它分清同名的片子。
             stem_year = _YEAR.search(stem)
-            title, year = _movie_title(folder)
+            title, year, alt = _parse_title_and_alt(folder)
             year = year or (int(stem_year.group(1)) if stem_year else None)
             from_folder = True
     elif parent and _title_folder(parent):
-        folder_title, folder_year = _movie_title(parent)
+        folder_title, folder_year, folder_alt = _parse_title_and_alt(parent)
         if not _has_cjk(title) and folder_year and _has_cjk(folder_title) and (year is None or year == folder_year):
             # 只有英文名、所在的文件夹是带年份的中文名，年份对得上：片名用中文的，英文名留着查。
             title, alt, year = folder_title, title, folder_year
         elif _cjk_count(title) == 1 and _cjk_count(folder_title) >= 2:
             # 文件名是乱的、只夹着一个汉字（「神探之痕迹/SHEN-碳.TC1080P.mp4」），文件夹是正经的中文片名：用文件夹的。
-            title, year = folder_title, folder_year or year
+            title, year, alt = folder_title, folder_year or year, folder_alt or alt
             from_folder = True
         elif year is None and folder_year and _squash(title) and _squash(title) in _squash(folder_title):
             # 年份只写在文件夹上（「街头霸王 Street Fighter (1994)/Street.Fighter.街头霸王.mkv」）。
             year = folder_year
+            alt = alt or folder_alt
     if not alt:
         title, alt = _split_scripts(title)
     # 片名取自它自己的文件夹的（一部片一个文件夹）没有年份也算电影：查豆瓣时按电影找。
@@ -543,28 +684,77 @@ def _number_in(stem: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def _merge_sibling_shows(rows: list[dict]) -> None:
+    """同一个文件夹里的各集剧名：有噪声或扩展写法的合并到更常见（或更干净）的剧名。"""
+    squash = lambda name: "".join(name.casefold().split())
+    core_of = lambda name: squash(clean_title(_YEAR.sub(" ", _SEASON_WORD.sub(" ", name))))
+    names: dict[str, int] = {}
+    for row in rows:
+        if row["kind"] == "episode" and not row.get("nfo_show"):
+            names[row["show"]] = names.get(row["show"], 0) + 1
+    if len(names) < 2:
+        return
+    mapping: dict[str, str] = {}
+    for name in sorted(names, key=lambda n: (-names[n], len(n))):
+        if name in mapping:
+            continue
+        c_name = core_of(name)
+        s_name = squash(name)
+        for other in list(names):
+            if other == name or other in mapping:
+                continue
+            s_other = squash(other)
+            if not s_name or not s_other:
+                continue
+            same_core = bool(c_name) and c_name == core_of(other)
+            contained = (s_name in s_other or s_other in s_name) and min(len(s_name), len(s_other)) >= 2
+            if not same_core and not contained:
+                continue
+            if same_core:
+                winner = max((name, other), key=lambda x: (names[x], -len(x)))
+            elif names[name] != names[other]:
+                winner = max((name, other), key=lambda x: names[x])
+            else:
+                short, long = (name, other) if len(s_name) <= len(s_other) else (other, name)
+                winner = long if (_has_cjk(long) and not _has_cjk(short)) else short
+            loser = other if winner == name else name
+            mapping[loser] = winner
+            if loser == name:
+                break
+    if mapping:
+        # Resolve chained mappings
+        for k in list(mapping):
+            v = mapping[k]
+            while v in mapping and mapping[v] != v:
+                v = mapping[v]
+            mapping[k] = v
+        for row in rows:
+            if row["kind"] == "episode" and not row.get("nfo_show") and row["show"] in mapping:
+                row["show"] = mapping[row["show"]]
+
+
+def _is_movie_version_stem(stem: str) -> bool:
+    """只有画质/字幕标记，或年份后面只剩画质/字幕标记的文件名：是同一部电影的不同清晰度版本，不是散装视频。"""
+    if junk_only(stem):
+        return True
+    m = _YEAR.search(stem)
+    if m is not None:
+        tail = stem[m.end():]
+        return not tail.strip(" ._-") or junk_only(tail)
+    return False
+
+
 def regroup(items: list[dict]) -> None:
     """一个文件夹里的条目合起来看（单看文件名分不清的）：
-    - 同一个文件夹里的各集剧名一个包含另一个（「风S律师 Better Call Saul」和「Better Call Saul」）：用多数的那个；
+    - 同一个文件夹里的各集剧名一个包含另一个（「风S律师 Better Call Saul」和「Better Call Saul」）：用多数或更干净的那个；
     - 同一个文件夹里好几个同名同年份的「电影」：文件夹写着「24集已完结」这类、或者每个文件名里都有不同的数字，
       是一部剧的各集；认不出集数的三个以上放进「其他视频」（不出一排同名的电影卡片）。两个同名的是同一部片的两个版本。
     .nfo 里写了的不动。原地改。"""
     folders: dict[str, list[dict]] = {}
     for item in items:
         folders.setdefault(item["path"].rpartition("/")[0], []).append(item)
-    squash = lambda name: "".join(name.casefold().split())
     for folder, rows in folders.items():
-        names: dict[str, int] = {}
-        for row in rows:
-            if row["kind"] == "episode" and not row.get("nfo_show"):
-                names[row["show"]] = names.get(row["show"], 0) + 1
-        for name in list(names):
-            bigger = [other for other in names if other != name and squash(name) in squash(other)]
-            if bigger:
-                best = max(bigger, key=lambda other: (names[other], len(other)))
-                for row in rows:
-                    if row["kind"] == "episode" and row["show"] == name and not row.get("nfo_show"):
-                        row["show"] = best
+        _merge_sibling_shows(rows)
         same: dict[tuple, list[dict]] = {}
         for row in rows:
             if row["kind"] == "movie" and not row.get("nfo"):
@@ -581,10 +771,12 @@ def regroup(items: list[dict]) -> None:
                 for rank, (row, number) in enumerate(zip(group, numbers), 1):
                     episode = number if distinct else rank
                     row.update(kind="episode", show=title, season=None, episode=episode, title=f"第 {episode} 集")
-            elif len(group) >= 3:
+            elif len(group) >= 3 and not all(_is_movie_version_stem(stem) for stem in stems):
                 for row, stem in zip(group, stems):
                     row.update(kind="video", title=clean_title(stem) or stem)
         _prefix_episodes(rows)
+        _common_prefix_episodes(rows)
+        _merge_sibling_shows(rows)
 
 
 def prefix_of(stem: str) -> tuple[str, int] | None:
@@ -613,6 +805,71 @@ def _prefix_episodes(rows: list[dict]) -> None:
         name = max((written for _, _, written in group), key=lambda w: (w.isupper(), w))
         for row, number, _ in group:
             row.update(kind="episode", show=name, season=None, episode=number, title=f"第 {number} 集", pending=True)
+
+
+_COMMON_EP_TAIL = re.compile(r"^(.*?)(?:[\s.\-_]|[\[【(])?\s*[-–—]?\s*(?<!\d)(\d{1,3})[\]】)]?$")
+
+
+def _common_prefix_of(stem: str) -> tuple[str, int] | None:
+    """提取通用「片名前缀 + 1-3 位集号」（「狂飙01」「剧名 - 02 [1080P]」「My.Show.03」），排除相机/截图前缀。"""
+    text = unmask(stem)
+    while True:
+        trimmed = _TAG.sub("", text)
+        if trimmed == text:
+            break
+        text = trimmed
+    head = _JUNK.split(text, 1)[0]
+    head = _YEAR.sub(" ", head)
+    while True:
+        trimmed = _TAG_END.sub("", head)
+        if trimmed == head:
+            break
+        head = trimmed
+    head = head.replace("_", " ")
+    if " " not in head.strip() and head.count(".") >= 1:
+        head = head.replace(".", " ")
+    else:
+        head = re.sub(r"\.(?=\S)", " ", head)
+    head = " ".join(head.split()).strip(" -–—·._[(（【")
+    match = _COMMON_EP_TAIL.match(head)
+    if match is None:
+        return None
+    raw_prefix = clean_title(match.group(1))
+    if not raw_prefix:
+        return None
+    norm_p = raw_prefix.casefold().strip()
+    if norm_p in _CAMERA_PREFIXES or re.match(r"^p10\d*$", norm_p):
+        return None
+    cjk_n = _cjk_count(raw_prefix)
+    ascii_alnum = sum(c.isascii() and c.isalnum() for c in raw_prefix)
+    has_ascii_alpha = any(c.isascii() and c.isalpha() for c in raw_prefix)
+    if cjk_n < 2 and not (ascii_alnum >= 3 and has_ascii_alpha):
+        return None
+    return raw_prefix, int(match.group(2))
+
+
+def _common_prefix_episodes(rows: list[dict]) -> None:
+    """同一个文件夹里有 >= 3 个松散视频共享同一个中/英文片名前缀和互不相同的 1-3 位集号时，自动归为同一部剧。"""
+    groups: dict[str, list[tuple[dict, int, str]]] = {}
+    for row in rows:
+        if row["kind"] not in ("video", "movie") or row.get("nfo"):
+            continue
+        found = _common_prefix_of(os.path.splitext(row["path"].rpartition("/")[2])[0])
+        if found is not None:
+            key = _squash(found[0])
+            if key:
+                groups.setdefault(key, []).append((row, found[1], found[0]))
+    for group in groups.values():
+        numbers = [number for _, number, _ in group]
+        years = {row.get("year") for row, _, _ in group if row.get("year")}
+        if len(group) < PREFIX_EPISODES_MIN or len(set(numbers)) != len(numbers) or len(years) > 1:
+            continue
+        counts: dict[str, int] = {}
+        for _, _, prefix in group:
+            counts[prefix] = counts.get(prefix, 0) + 1
+        show = max(counts, key=lambda p: (counts[p], len(p)))
+        for row, number, _ in group:
+            row.update(kind="episode", show=show, season=None, episode=number, title=f"第 {number} 集")
 
 
 # ---------------------------------------------------------------- .nfo
@@ -1708,7 +1965,94 @@ class Library:
     def _public_source(src: dict, count: int) -> dict:
         return {"id": src["id"], "name": src.get("name") or "", "kind": src["kind"], "count": count,
                 "last_scan": src.get("last_scan") or 0, "ok": src.get("ok"), "error": src.get("error") or "",
-                "note": src.get("note") or "", "managed": src.get("managed") == MANAGED}
+                "note": src.get("note") or "", "managed": src.get("managed") == MANAGED,
+                "paths": list(src.get("paths") or [])}
+
+    @staticmethod
+    def _normalize_paths(raw) -> list[str] | None:
+        """规范化来源选择的同步子目录列表；不合法返回 None。空列表 = 同步整个根目录。"""
+        if raw is None:
+            return []
+        if not isinstance(raw, list) or len(raw) > 64:
+            return None
+        cleaned: list[str] = []
+        for entry in raw:
+            if not isinstance(entry, str) or "\x00" in entry or "\\" in entry:
+                return None
+            rel = entry.strip().strip("/")
+            if not rel:
+                continue
+            parts = rel.split("/")
+            if len(parts) > DEPTH_MAX or any(p in ("", ".", "..") or _skip(p) for p in parts):
+                return None
+            norm = "/".join(parts)
+            if norm not in cleaned:
+                cleaned.append(norm)
+        # 已经选了父目录的，去掉冗余的子目录
+        cleaned.sort(key=lambda p: (p.count("/"), p.casefold(), p))
+        kept: list[str] = []
+        for p in cleaned:
+            if not any(p == root or p.startswith(root + "/") for root in kept):
+                kept.append(p)
+        return kept
+
+    def list_source_dirs(self, sid: str, rel_dir: str = "") -> dict:
+        """列出来源某个相对目录下的直接子目录（管理员选同步目录用）。"""
+        if not isinstance(sid, str) or not _SOURCE_ID.match(sid):
+            return {"ok": False, "error": "没有这个来源"}
+        if not isinstance(rel_dir, str) or "\x00" in rel_dir or "\\" in rel_dir or rel_dir.startswith("/"):
+            return {"ok": False, "error": "目录路径不合法"}
+        rel = rel_dir.strip("/")
+        if rel:
+            parts = rel.split("/")
+            if len(parts) > DEPTH_MAX or any(p in ("", ".", "..") for p in parts):
+                return {"ok": False, "error": "目录路径不合法"}
+            rel = "/".join(parts)
+        src = next((s for s in self._load_sources() if s["id"] == sid), None)
+        if src is None:
+            return {"ok": False, "error": "没有这个来源"}
+        source = self._source(src)
+        try:
+            listing = source.list_dir(rel)
+        except LibraryError as error:
+            reason = str(error)
+            if src.get("managed") == MANAGED and reason == "网盘出错了（500）":
+                reason = "还没有添加网盘：点「添加网盘」先挂载网盘"
+            return {"ok": False, "error": reason}
+        dirs = sorted((e for e in listing if e.is_dir and not _skip(e.name)), key=lambda e: e.name.casefold())
+        crumbs = []
+        acc = []
+        for part in (rel.split("/") if rel else []):
+            acc.append(part)
+            crumbs.append({"name": part, "path": "/".join(acc)})
+        return {
+            "ok": True,
+            "source_id": sid,
+            "source_name": src.get("name") or "",
+            "dir": rel,
+            "breadcrumbs": crumbs,
+            "paths": list(src.get("paths") or []),
+            "dirs": [{"name": e.name, "path": e.rel} for e in dirs],
+        }
+
+    def set_source_paths(self, sid: str, paths) -> dict:
+        """设置来源只扫描指定的子目录（空列表 = 整个根目录），保存后立即重新扫描。"""
+        if not isinstance(sid, str) or not _SOURCE_ID.match(sid):
+            return {"ok": False, "error": "没有这个来源"}
+        norm = self._normalize_paths(paths)
+        if norm is None:
+            return {"ok": False, "error": "目录路径不合法"}
+        updated = self._update_source(sid, lambda s: s.update(paths=norm) if norm else s.pop("paths", None))
+        if updated is None:
+            return {"ok": False, "error": "没有这个来源"}
+        self.log(f"片库「{updated.get('name') or sid}」" + (f"改成只同步 {len(norm)} 个目录" if norm else "改成全盘同步"))
+        self.scan(sid, again=True)
+        return {"ok": True, "id": sid, "paths": norm, "queued": True}
+
+    def sources(self) -> list[dict]:
+        """公开的来源列表（没有密码和本地路径/WebDAV 地址），带每个来源的条目数。"""
+        counts = self._counts()
+        return [self._public_source(s, counts.get(s["id"], 0)) for s in self._load_sources()]
 
     def _counts(self) -> dict[str, int]:
         counts: dict[str, int] = {}
@@ -1763,7 +2107,7 @@ class Library:
                 "playable": cls.playable(item), "ext": (item.get("ext") or "").lstrip("."),
                 "size": item.get("size") or 0, "plot": (item.get("plot") or "")[:300],
                 "art": f"api/library/art/{item['id']}" if item.get("poster") else "",
-                "source": source_name, "added": item.get("added") or 0,
+                "source": source_name, "source_id": item.get("source") or "", "added": item.get("added") or 0,
                 "file": item["path"].rpartition("/")[2], "folder": item["path"].rpartition("/")[0],
                 "height": (first_video(item.get("media")) or {}).get("h") or 0,
                 "assigned": bool(item.get("assigned")), "pending": bool(item.get("pending"))}
@@ -1887,6 +2231,28 @@ class Library:
                 "count": sum(1 for r in q if r.get("episode") is not None), "items": [entry(r) for r in q],
                 "others": others}
 
+    @staticmethod
+    def _infer_category(kind: str, entry: dict | None, folder: str = "") -> str:
+        """从已匹配的豆瓣/TMDB 类型标签或文件夹路径推断轻量分类：movie | tv | anime | variety | other。"""
+        if entry and entry.get("state") == "matched":
+            labels = " ".join(str(x) for x in list(entry.get("genres") or []) + list(entry.get("tags") or []))
+            low = labels.casefold()
+            if "动画" in labels or "anime" in low or "animation" in low:
+                return "anime"
+            if any(w in labels for w in ("真人秀", "脱口秀", "综艺")) or any(w in low for w in ("variety", "reality", "talk")):
+                return "variety"
+        if folder:
+            low_f = folder.casefold()
+            if any(w in folder for w in ("动漫", "番剧", "动画")) or re.search(r"(?<![a-z])(?:anime|bangumi)(?![a-z])", low_f):
+                return "anime"
+            if any(w in folder for w in ("综艺", "真人秀", "脱口秀")):
+                return "variety"
+        if kind == "movie":
+            return "movie"
+        if kind in ("show", "episode"):
+            return "tv"
+        return "other"
+
     def view(self, recent: dict[str, int] | None = None, recent_ver: dict[str, str] | None = None) -> dict:
         """GET /api/library：来源（没有地址）、扫描状态，电影、剧（带各集）、其他视频。有好几季的剧带 season_rows（每季
         的键、集数、资料、海报）；recent（剧的键 → 看这个页面的人最近看的是第几季）给 now_season，卡片用那一季的海报。"""
@@ -1924,8 +2290,10 @@ class Library:
                 continue
             entry = self._dress(card, item, entries.get("m" + item["id"]))
             if item["kind"] == "movie" or (entry or {}).get("state") == "matched":
+                card["category"] = self._infer_category("movie", entry, card["folder"])
                 movies.append(card)
             else:
+                card["category"] = self._infer_category("video", entry, card["folder"])
                 videos.append(card)
         show_rows = []
         for key, show in shows.items():
@@ -1940,6 +2308,11 @@ class Library:
             if (recent_ver or {}).get(key) in {v["key"] for v in show["versions"]}:
                 show["now_ver"] = recent_ver[key]
             show["episodes"] = self.fold_versions(cards)
+            primary = show["episodes"][0]
+            primary_rel = f"{primary['folder']}/{primary['file']}" if primary["folder"] else primary["file"]
+            show["source_id"] = primary.get("source_id") or ""
+            show["source"] = primary.get("source") or ""
+            show["folder"] = version_folder(primary_rel, show["guess"] or show["title"]) or primary.get("folder") or ""
             numbers = sorted(show["seasons"])
             show["seasons"] = len(numbers)
             if len(numbers) > 1:
@@ -1960,6 +2333,11 @@ class Library:
                 show["year"] = entry.get("year") or show["year"]
                 if not show["art"] and (entry.get("poster") or entry.get("img")):
                     show["art"] = self._meta_art_url("s" + key, entry)
+            cat_entry = entry if (entry and entry.get("state") == "matched") else next(
+                (entries.get(f"s{key}-{n}") for n in numbers if (entries.get(f"s{key}-{n}") or {}).get("state") == "matched"),
+                None,
+            )
+            show["category"] = self._infer_category("show", cat_entry, show["folder"])
             del show["nfo"]
             seen = next((r for r in show.get("season_rows", []) if r["n"] == show.get("now_season") and r["art"]), None)
             if seen is not None:
@@ -1969,9 +2347,13 @@ class Library:
         movies.sort(key=lambda c: (-(c["added"] or 0), c["title"].casefold()))
         videos.sort(key=lambda c: (-(c["added"] or 0), c["title"].casefold()))
         show_rows.sort(key=lambda s: (-(s["added"] or 0), s["title"].casefold()))
+        pending_shows = sum(1 for r in show_rows + movies + videos if r.get("pending"))
+        total_files = sum(counts.values())
         return {"ok": True, "sources": [self._public_source(s, counts.get(s["id"], 0)) for s in sources],
                 "scan": self.status(), "movies": movies, "shows": show_rows, "videos": videos,
-                "total": sum(counts.values()), "more": more, "online": self.online(),
+                "counts": {"movies": len(movies), "shows": len(show_rows), "videos": len(videos),
+                           "pending": pending_shows, "total": total_files},
+                "total": total_files, "more": more, "online": self.online(),
                 "full_gb": self.full_gb(), "full_used": self.full.total(),
                 "pending": len(self.meta_due()) if self._meta_can() else 0}
 
@@ -2115,7 +2497,10 @@ class Library:
                 row = found[key]
             else:
                 row["alt"] = row["alt"] or item.get("alt") or ""
-                row["year"] = row["year"] or item.get("year")
+                if episode and item.get("year"):
+                    row["year"] = min(row["year"], item["year"]) if row["year"] else item["year"]
+                else:
+                    row["year"] = row["year"] or item.get("year")
                 row["added"] = max(row["added"], item.get("added") or 0)
                 row["pending"] = row["pending"] and bool(item.get("pending"))
             # 还没按新写法重新解析（下次扫描时解析）：片名可能不对，先不往外查。
@@ -2778,13 +3163,17 @@ class Library:
         if self.pace and source.pace_s:
             time.sleep(source.pace_s)
 
-    def walk(self, source, refresh: Callable[[str], None] | None = None) -> tuple[list[Entry], bool]:
+    def walk(self, source, refresh: Callable[[str], None] | None = None,
+             roots: list[str] | None = None) -> tuple[list[Entry], bool]:
         """一层一层（广度优先）走一遍：(文件, 是不是到了上限)。根列不出来抛 LibraryError。refresh：列一个目录之前
-        先叫它刷新这个目录（网盘组件的来源，见 refresh_dir）；刷新不了就照旧列。"""
+        先叫它刷新这个目录（网盘组件的来源，见 refresh_dir）；刷新不了就照旧列。roots：只扫指定子目录，空或 None 扫根目录。"""
         files: list[Entry] = []
-        queue: deque[tuple[str, int]] = deque([("", 0)])
+        clean_roots = [r.strip("/") for r in (roots or []) if isinstance(r, str) and r.strip("/")]
+        queue: deque[tuple[str, int]] = deque([(r, 0) for r in clean_roots]) if clean_roots else deque([("", 0)])
         walked = skipped = 0
         truncated = False
+        root_ok = False
+        last_root_error: LibraryError | None = None
         while queue and not truncated:
             rel, depth = queue.popleft()
             if refresh is not None:
@@ -2794,9 +3183,13 @@ class Library:
                     pass
             try:
                 listing = source.list_dir(rel)
-            except LibraryError:
+                if depth == 0:
+                    root_ok = True
+            except LibraryError as error:
                 if not rel:
                     raise
+                if depth == 0 and clean_roots:
+                    last_root_error = error
                 skipped += 1
                 if skipped > SKIPPED_DIRS_MAX:
                     raise
@@ -2814,6 +3207,8 @@ class Library:
             with _LOCK:
                 self._status["walked"] = walked
             self._sleep(source)
+        if clean_roots and not root_ok and last_root_error is not None:
+            raise last_root_error
         return files, truncated
 
     @staticmethod
@@ -2973,7 +3368,8 @@ class Library:
             self._status.update(running=True, source=sid, name=name, walked=0, videos=0, error="")
         source = self._source(src)
         try:
-            files, truncated = self.walk(source, self.refresh_dir if src.get("managed") == MANAGED else None)
+            files, truncated = self.walk(source, self.refresh_dir if src.get("managed") == MANAGED else None,
+                                       roots=src.get("paths") or None)
             with _LOCK:
                 old = {i: dict(item) for i, item in self._items.items() if item["source"] == sid}
             items = self.build(sid, source, files, old)
@@ -4660,10 +5056,18 @@ def home_rows(relay, caller) -> list[dict]:
     for item in library.recent():
         episode = item["kind"] == "episode"
         shown = library.shown(item)
+        folder = item["path"].rpartition("/")[0]
+        if episode:
+            folder = version_folder(item["path"], item.get("show") or "") or folder
+        source_id = item.get("source") or ""
+        open_target = ({"show": library.show_key(item.get("show") or ""), "source_id": source_id, "folder": folder}
+                       if episode else {"item": item["id"], "source_id": source_id, "folder": folder})
         rows.append({"id": f"lib:{item['id']}", "kind": "library", "title": shown["name"],
                      "subtitle": item["title"] if episode else (str(item["year"]) if item.get("year") else "片库"),
-                     "source": "library", "playable": Library.playable(item),
+                     "source": "library", "source_id": source_id, "folder": folder,
+                     "playable": Library.playable(item),
                      "art": {"url": shown["art"], "ratio": "poster"},
+                     "open": open_target,
                      "play": {"kind": "library", "id": item["id"], "playable": Library.playable(item)}})
     return rows
 
