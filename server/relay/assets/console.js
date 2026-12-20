@@ -109,18 +109,18 @@ const IC = {
   remote: '<rect x="7" y="2" width="10" height="20" rx="4"/><circle cx="12" cy="8" r="2"/><path d="M10 14h4M10 17h4"/>',
   set: '<path d="M19.18 9.51 L21.77 9.86 L21.77 14.14 L19.18 14.49 L18.84 15.32 L20.42 17.39 L17.39 20.42 L15.32 18.84 L14.49 19.18 L14.14 21.77 L9.86 21.77 L9.51 19.18 L8.68 18.84 L6.61 20.42 L3.58 17.39 L5.16 15.32 L4.82 14.49 L2.23 14.14 L2.23 9.86 L4.82 9.51 L5.16 8.68 L3.58 6.61 L6.61 3.58 L8.68 5.16 L9.51 4.82 L9.86 2.23 L14.14 2.23 L14.49 4.82 L15.32 5.16 L17.39 3.58 L20.42 6.61 L18.84 8.68Z"/><circle cx="12" cy="12" r="3.2"/>',
   sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>',
-  play: '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" fill="currentColor" stroke="none"/>',
-  pause: '<rect x="6" y="4" width="4.5" height="16" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.5" y="4" width="4.5" height="16" rx="1.2" fill="currentColor" stroke="none"/>',
-  next: '<path d="M4 5.5v13a1 1 0 0 0 1.6.8l9-6.5a1 1 0 0 0 0-1.6l-9-6.5A1 1 0 0 0 4 5.5zM17 5h2.5v14H17z" fill="currentColor" stroke="none"/>',
-  prev: '<path d="M20 5.5v13a1 1 0 0 1-1.6.8l-9-6.5a1 1 0 0 1 0-1.6l9-6.5A1 1 0 0 1 20 5.5zM4.5 5H7v14H4.5z" fill="currentColor" stroke="none"/>',
+  play: '<path d="M7.5 5.2v13.6a1.4 1.4 0 0 0 2.1 1.2l11-6.8a1.4 1.4 0 0 0 0-2.4l-11-6.8A1.4 1.4 0 0 0 7.5 5.2z" fill="currentColor" stroke="none"/>',
+  pause: '<rect x="5.8" y="4.2" width="4.8" height="15.6" rx="2.2" fill="currentColor" stroke="none"/><rect x="13.4" y="4.2" width="4.8" height="15.6" rx="2.2" fill="currentColor" stroke="none"/>',
+  next: '<path d="M4.5 5.8v12.4a1.3 1.3 0 0 0 2 1.1l9.2-6.2a1.3 1.3 0 0 0 0-2.2L6.5 4.7a1.3 1.3 0 0 0-2 1.1z" fill="currentColor" stroke="none"/><rect x="17" y="4.6" width="3" height="14.8" rx="1.5" fill="currentColor" stroke="none"/>',
+  prev: '<path d="M19.5 5.8v12.4a1.3 1.3 0 0 1-2 1.1l-9.2-6.2a1.3 1.3 0 0 1 0-2.2l9.2-6.2a1.3 1.3 0 0 1 2 1.1z" fill="currentColor" stroke="none"/><rect x="4" y="4.6" width="3" height="14.8" rx="1.5" fill="currentColor" stroke="none"/>',
   tv: '<rect x="2" y="5" width="20" height="13" rx="3"/><path d="M8 21h8"/>',
   pc: '<rect x="4" y="4" width="16" height="11" rx="2"/><path d="M2 19h20"/>',
   check: '<path d="M5 12l5 5 9-10"/>',
-  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke-width="2.2"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
   upc: '<path d="M6 15l6-6 6 6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
-  vol: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9a4 4 0 0 1 0 6"/>',
+  vol: '<path d="M4.2 9.4a1.2 1.2 0 0 1 1.2-1.2h2.7l4.2-3.4a.9.9 0 0 1 1.5.7v13a.9.9 0 0 1-1.5.7L8.1 15.8H5.4a1.2 1.2 0 0 1-1.2-1.2z" fill="currentColor" stroke="none"/><path d="M16.5 9.1a3.8 3.8 0 0 1 0 5.8" stroke-width="2.1"/><path d="M19.2 6.8a7.1 7.1 0 0 1 0 10.4" stroke-width="2"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/>',
   moon: '<path d="M20 15A8 8 0 1 1 9 4a7 7 0 0 0 11 11z"/>',
   ear: '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>',
@@ -132,15 +132,15 @@ const IC = {
   f30: '<path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M20 4v5h-5"/>',
   link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1"/><path d="M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>',
   hist: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  expand: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>',
-  shrink: '<path d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7"/>',
-  full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
-  unfull: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+  expand: '<path d="M14 4.5h5.5V10M10 19.5H4.5V14M19.5 4.5l-6 6M4.5 19.5l6-6" stroke-width="2.1"/>',
+  shrink: '<path d="M19.5 10H14V4.5M4.5 14H10v5.5M14 10l6-6M10 14l-6 6" stroke-width="2.1"/>',
+  full: '<path d="M4.5 9V6.2A1.7 1.7 0 0 1 6.2 4.5H9M19.5 9V6.2a1.7 1.7 0 0 0-1.7-1.7H15M4.5 15v2.8a1.7 1.7 0 0 0 1.7 1.7H9M19.5 15v2.8a1.7 1.7 0 0 1-1.7 1.7H15" stroke-width="2.1"/>',
+  unfull: '<path d="M9 4.5v2.8A1.7 1.7 0 0 1 7.3 9H4.5M15 4.5v2.8A1.7 1.7 0 0 0 16.7 9h2.8M9 19.5v-2.8A1.7 1.7 0 0 0 7.3 15H4.5M15 19.5v-2.8a1.7 1.7 0 0 1 1.7-1.7h2.8" stroke-width="2.1"/>',
   pic: '<rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 8"/>',
-  mute: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/>',
-  r10: '<path d="M4.6 14.5A8 8 0 1 0 7 5.8"/><path d="M7.5 2.5 7 5.8l3.3.8"/><text x="12.6" y="15.4" font-size="7.4" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">10</text>',
-  f10: '<path d="M19.4 14.5A8 8 0 1 1 17 5.8"/><path d="M16.5 2.5l.5 3.3-3.3.8"/><text x="11.4" y="15.4" font-size="7.4" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">10</text>',
-  pip: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><rect x="12" y="11" width="7" height="6" rx="1.2" fill="currentColor" stroke="none"/>',
+  mute: '<path d="M4.2 9.4a1.2 1.2 0 0 1 1.2-1.2h2.7l4.2-3.4a.9.9 0 0 1 1.5.7v13a.9.9 0 0 1-1.5.7L8.1 15.8H5.4a1.2 1.2 0 0 1-1.2-1.2z" fill="currentColor" stroke="none"/><path d="M16.8 9.6l4.8 4.8M21.6 9.6l-4.8 4.8" stroke-width="2.2"/>',
+  r10: '<path d="M4.8 14.3a7.8 7.8 0 1 0 2.5-8.4" stroke-width="2"/><path d="M7.8 2.8 7.2 6l3.3.7" stroke-width="2"/><text x="12.5" y="15.3" font-size="7.4" font-weight="800" text-anchor="middle" fill="currentColor" stroke="none">10</text>',
+  f10: '<path d="M19.2 14.3a7.8 7.8 0 1 1-2.5-8.4" stroke-width="2"/><path d="M16.2 2.8l.6 3.2-3.3.7" stroke-width="2"/><text x="11.5" y="15.3" font-size="7.4" font-weight="800" text-anchor="middle" fill="currentColor" stroke="none">10</text>',
+  pip: '<rect x="3" y="4.8" width="18" height="14.4" rx="3.2" stroke-width="2"/><rect x="11.4" y="10.6" width="7.2" height="6.2" rx="1.8" fill="currentColor" stroke="none"/>',
   shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
   chart: '<path d="M4 20V4M4 20h16"/><path d="M7 15l4-5 3 3 5-6"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.3-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.9.8 3.1 2.6 3.5 5.2"/>',
@@ -183,11 +183,16 @@ function iconSVG(size, small, label) {
 <linearGradient id="${u}h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
 <path d="${SQUIRCLE}" fill="url(#${u}b)"/><path d="${SQUIRCLE}" fill="url(#${u}h)"/>${g}</svg>`;
 }
-// 进度条上的滑块：图标 B 的小电视（鼠耳朵、机身、屏幕、眼睛、鼻子），不要后面的圆角方底。视框裁到它自己那么大。
+function brandIconHTML(size, label) {
+  const meta = qs('meta[name="tv-icon-v"]');
+  const v = meta ? meta.content : "";
+  const src = "icon-180.png" + (v ? "?v=" + encodeURIComponent(v) : "");
+  const alt = label ? ` alt="${esc(label)}"` : ' alt="" aria-hidden="true"';
+  return `<img class="wml-ic" src="${src}" width="${size}" height="${size}"${alt}>`;
+}
+// 进度条上的滑块：新毛绒珊瑚橘风格的小鼠电视（鼠耳朵、机身、屏幕、眼睛、鼻子），不要后面的圆角方底。视框裁到它自己那么大。
 function knobSVG() {
-  return `<svg viewBox="100 118 824 800" aria-hidden="true">${ear(282, 300, 176, 100)}${ear(742, 300, 176, 100)}<path d="${rr(112, 300, 800, 610, 200)}" fill="${MC.body}"/>`
-    + `<path d="${rr(204, 404, 616, 416, 132)}" fill="#20264a"/><circle cx="420" cy="592" r="50" fill="#fff3e6"/><circle cx="604" cy="592" r="50" fill="#fff3e6"/>`
-    + `<ellipse cx="512" cy="686" rx="42" ry="32" fill="${MC.nose}"/></svg>`;
+  return '<img src="player/knob.png" alt="" aria-hidden="true" draggable="false">';
 }
 // 字标「RooTV」：圆头粗线条画的几何字母，不依赖字体。
 function wordmarkSVG(h, label) {
@@ -199,41 +204,135 @@ function wordmarkSVG(h, label) {
 // ======================================================================= 占位图：封面、台标、头像
 // 每个图位都有一张由标题决定的占位图（取不到封面、还在加载时），网格不会塌。
 
-let UID = 0;
 function lcg(seed) { let s = seed || 1; return () => (s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296; }
+const ART_PALETTES = [
+  ["#2e1814", "#100b0c", "#ff6b3d", "#ffb088"], // Coral Ember
+  ["#16203a", "#0b0e18", "#5e8bff", "#9ec0ff"], // Midnight Indigo
+  ["#102a2e", "#091114", "#38c9b9", "#8cece0"], // Deep Cinema Teal
+  ["#271736", "#0e0a15", "#b86bff", "#dfadff"], // Velvet Plum
+  ["#2e2114", "#110d0a", "#f5a142", "#ffd28f"], // Amber Noir
+  ["#301620", "#110a0e", "#f05c7a", "#ffa3b8"], // Crimson Velvet
+  ["#192536", "#0b0f16", "#64a8e8", "#a9d4ff"], // Slate Sapphire
+  ["#162b21", "#0a110e", "#4cc786", "#9ae6be"], // Moss Dusk
+];
+function artTitleLines(title, wide) {
+  const chars = [...String(title || "").trim().replace(/\s+/g, " ")];
+  if (!chars.length) return { lines: [], fs: wide ? 17 : 18 };
+  const maxUnits = wide ? 14.5 : 8.5;
+  const cw = (ch) => (ch.length === 1 && ch.charCodeAt(0) < 128 ? 0.56 : 1);
+  const lines = [];
+  let cur = [], w = 0, idx = 0;
+  while (idx < chars.length && lines.length < 2) {
+    const ch = chars[idx], u = cw(ch);
+    if (cur.length && w + u > maxUnits) {
+      if (lines.length === 1) break;
+      lines.push(cur.join("").trimEnd());
+      cur = ch === " " ? [] : [ch];
+      w = ch === " " ? 0 : u;
+    } else {
+      cur.push(ch);
+      w += u;
+    }
+    idx++;
+  }
+  if (idx < chars.length) {
+    while (cur.length && w + 0.8 > maxUnits) { w -= cw(cur.pop()); }
+    lines.push((cur.join("").trimEnd() || chars[0]) + "…");
+  } else if (cur.length) {
+    lines.push(cur.join("").trimEnd());
+  }
+  const firstW = [...(lines[0] || "")].reduce((s, ch) => s + cw(ch), 0);
+  const fs = wide
+    ? (lines.length > 1 ? 15.5 : firstW <= 9.5 ? 19 : 17)
+    : (lines.length > 1 ? 16 : firstW <= 5.5 ? 21 : firstW <= 7.2 ? 18.5 : 16.5);
+  return { lines, fs };
+}
 function art(t, ratio, opt) {
   opt = opt || {};
-  const W = ratio === "p" ? 200 : 320, H = ratio === "p" ? 300 : 180, id = "g" + (UID++), v = hsh(t), rnd = lcg(v);
-  const hue = opt.hue != null ? opt.hue : v % 360;
-  const c1 = `hsl(${hue} 46% 34%)`, c2 = `hsl(${(hue + 35) % 360} 52% 11%)`, c3 = `hsl(${(hue + 15) % 360} 82% 70%)`, c4 = `hsl(${(hue + 190) % 360} 48% 56%)`;
+  const wide = ratio !== "p";
+  const W = wide ? 320 : 200, H = wide ? 180 : 300;
+  const v = hsh(t), u = v >>> 0;
+  const k = opt.motif != null ? ((opt.motif % 5) + 5) % 5 : (u >>> 3) % 5;
+  const id = "ga" + (wide ? "w" : "p") + u.toString(36) + k + (opt.hue != null ? "_" + opt.hue : "");
+  const [bg1, bg2, glow, accent] = opt.hue != null
+    ? (() => {
+        const h = ((opt.hue % 360) + 360) % 360;
+        return [`hsl(${h} 38% 16%)`, `hsl(${(h + 24) % 360} 44% 7%)`, `hsl(${h} 85% 62%)`, `hsl(${(h + 18) % 360} 90% 80%)`];
+      })()
+    : ART_PALETTES[u % ART_PALETTES.length];
+  const cx = wide ? W * 0.68 : W * 0.5, cy = wide ? H * 0.44 : H * 0.36;
+  const rx = wide ? 56 : 50, ry = wide ? 60 : 36;
   let m = "";
-  const k = opt.motif != null ? opt.motif : (v >> 3) % 5;
   if (k === 0) {
-    m = `<circle cx="${W * .7}" cy="${H * .4}" r="${W * .15}" fill="${c3}" opacity=".85"/><path d="M0 ${H * .72}L${W * .28} ${H * .5}L${W * .5} ${H * .63}L${W * .76} ${H * .44}L${W} ${H * .64}V${H}H0Z" fill="${c2}" opacity=".92"/><path d="M0 ${H * .84}L${W * .42} ${H * .68}L${W} ${H * .88}V${H}H0Z" fill="#000" opacity=".45"/>`;
+    // Cinema Aperture：细同心镜头环 + 斜向柔光束
+    m = `<g fill="none" stroke="${accent}">`
+      + `<circle cx="${cx}" cy="${cy}" r="${wide ? 62 : 64}" stroke-opacity=".11" stroke-width="1"/>`
+      + `<circle cx="${cx}" cy="${cy}" r="${wide ? 42 : 44}" stroke-opacity=".19" stroke-width="1.2"/>`
+      + `<circle cx="${cx}" cy="${cy}" r="${wide ? 23 : 24}" stroke-opacity=".28" stroke-width="1.2"/>`
+      + `</g>`
+      + `<polygon points="${cx - 12},${cy - 8} ${W},${wide ? 0 : cy - 95} ${W},${wide ? 68 : cy - 10}" fill="${glow}" opacity=".09"/>`
+      + `<circle cx="${cx}" cy="${cy}" r="5" fill="${accent}" opacity=".55"/>`;
   } else if (k === 1) {
-    for (let i = 0; i < 22; i++) m += `<circle cx="${(rnd() * W).toFixed(1)}" cy="${(rnd() * H * .75).toFixed(1)}" r="${(rnd() * 1.6 + .4).toFixed(1)}" fill="#fff" opacity="${(rnd() * .6 + .3).toFixed(2)}"/>`;
-    m += `<circle cx="${W * .3}" cy="${H * .32}" r="${W * .12}" fill="${c3}"/><circle cx="${W * .35}" cy="${H * .28}" r="${W * .11}" fill="${c1}"/><path d="M0 ${H * .8}Q${W * .5} ${H * .62} ${W} ${H * .82}V${H}H0Z" fill="${c2}"/>`;
+    // RooTV Brand Emblem：柔和毛绒熊电视剪影
+    const s = wide ? 0.62 : 0.72;
+    const tx = cx - 44 * s, ty = cy - 42 * s;
+    m = `<g transform="translate(${tx.toFixed(1)} ${ty.toFixed(1)}) scale(${s})" opacity=".26">`
+      + `<circle cx="18" cy="18" r="16" fill="${glow}"/><circle cx="18" cy="18" r="9" fill="${accent}" opacity=".75"/>`
+      + `<circle cx="70" cy="18" r="16" fill="${glow}"/><circle cx="70" cy="18" r="9" fill="${accent}" opacity=".75"/>`
+      + `<rect x="4" y="18" width="80" height="62" rx="22" fill="${glow}"/>`
+      + `<rect x="14" y="30" width="60" height="39" rx="13" fill="${bg2}" opacity=".88"/>`
+      + `<circle cx="32" cy="48" r="5.5" fill="${accent}"/><circle cx="56" cy="48" r="5.5" fill="${accent}"/>`
+      + `<ellipse cx="44" cy="56" rx="4.5" ry="3" fill="${accent}" opacity=".85"/></g>`;
   } else if (k === 2) {
-    m = `<g transform="rotate(-20 ${W / 2} ${H / 2})" opacity=".6"><rect x="${-W}" y="${H * .3}" width="${W * 3}" height="${H * .09}" fill="${c3}"/><rect x="${-W}" y="${H * .46}" width="${W * 3}" height="${H * .04}" fill="${c4}"/><rect x="${-W}" y="${H * .58}" width="${W * 3}" height="${H * .14}" fill="${c2}"/></g>`;
+    // Broadcast Waves：同心信号波弧 + 发光信标
+    m = `<g fill="none" stroke="${accent}" stroke-linecap="round">`
+      + `<circle cx="${cx}" cy="${cy}" r="18" stroke-opacity=".34" stroke-width="1.5"/>`
+      + `<circle cx="${cx}" cy="${cy}" r="36" stroke-opacity=".22" stroke-width="1.3" stroke-dasharray="14 8"/>`
+      + `<circle cx="${cx}" cy="${cy}" r="56" stroke-opacity=".14" stroke-width="1.1"/>`
+      + `<circle cx="${cx}" cy="${cy}" r="78" stroke-opacity=".08" stroke-width="1"/>`
+      + `</g><circle cx="${cx}" cy="${cy}" r="6" fill="${glow}" opacity=".75"/><circle cx="${cx}" cy="${cy}" r="2.6" fill="#fff" opacity=".85"/>`;
   } else if (k === 3) {
-    for (let i = 0; i < 4; i++) { const y = H * (.5 + i * .12), a = H * .05; m += `<path d="M0 ${y}Q${W * .25} ${y - a} ${W * .5} ${y}T${W} ${y}V${H}H0Z" fill="${i % 2 ? c2 : c4}" opacity="${.35 + i * .15}"/>`; }
-    m += `<circle cx="${W * .78}" cy="${H * .26}" r="${W * .07}" fill="${c3}"/>`;
+    // Frosted Glass Prism：叠层斜切磨砂玻璃片 + 细高光边
+    const pw = wide ? 96 : 92, ph = wide ? 76 : 112;
+    m = `<g transform="translate(${(cx - pw * 0.45).toFixed(1)} ${(cy - ph * 0.45).toFixed(1)}) rotate(-14)">`
+      + `<rect x="-12" y="10" width="${pw}" height="${ph}" rx="18" fill="${glow}" fill-opacity=".12" stroke="${accent}" stroke-opacity=".20" stroke-width="1"/>`
+      + `<rect x="14" y="-8" width="${pw}" height="${ph}" rx="18" fill="#fff" fill-opacity=".06" stroke="#fff" stroke-opacity=".20" stroke-width="1"/></g>`;
   } else {
-    m = `<rect x="${W * .22}" y="${H * .14}" width="${W * .56}" height="${H * .56}" rx="${W * .28}" fill="${c4}" opacity=".3"/><rect x="${W * .32}" y="${H * .24}" width="${W * .36}" height="${H * .46}" rx="${W * .18}" fill="${c3}" opacity=".5"/><rect x="0" y="${H * .7}" width="${W}" height="${H * .3}" fill="${c2}"/>`;
+    // Cinema Filmstrip：右侧齿孔胶片条 + 放映机斜向光锥
+    let ticks = "";
+    const step = wide ? 22 : 24, fx = W - (wide ? 28 : 26);
+    for (let y = 10; y < H - 12; y += step) {
+      ticks += `<rect x="${fx}" y="${y}" width="11" height="10" rx="2.5" fill="${accent}" opacity=".16"/>`;
+    }
+    m = `<polygon points="${wide ? 0 : -10},${wide ? -6 : 18} ${W},${wide ? 42 : 118} ${W},${wide ? 124 : 204} ${wide ? 0 : -10},${wide ? 66 : 94}" fill="${glow}" opacity=".10"/>`
+      + `<rect x="${fx - 6}" y="0" width="23" height="${H}" fill="#fff" fill-opacity=".035"/>`
+      + `<line x1="${fx - 6}" y1="0" x2="${fx - 6}" y2="${H}" stroke="#fff" stroke-opacity=".08" stroke-width="1"/>${ticks}`;
   }
   let txt = "";
+  let scrim = "";
   if (opt.title) {
-    const L = [...opt.title].length;
-    if (ratio === "p") {
-      const fs = Math.min(30, 168 / Math.max(L, 2));
-      txt = `<text x="${W / 2}" y="${H * .86}" text-anchor="middle" font-family="${SANS}" font-weight="800" font-size="${fs}" fill="#fff">${esc(opt.title)}</text>`;
-    } else {
-      const fs = Math.min(24, 250 / Math.max(L, 2));
-      txt = `<text x="18" y="${H - 22}" font-family="${SANS}" font-weight="800" font-size="${fs}" fill="#fff" opacity=".94">${esc(opt.title)}</text>`;
-    }
+    const { lines, fs } = artTitleLines(opt.title, wide);
+    const lh = fs * 1.32;
+    const baseY = H - (wide ? 18 : 22) - (lines.length - 1) * lh;
+    const barY = baseY - fs - 10;
+    scrim = `<rect width="${W}" height="${H}" fill="url(#${id}s)"/>`;
+    txt = `<rect x="16" y="${barY.toFixed(1)}" width="24" height="2.6" rx="1.3" fill="${glow}" opacity=".9"/>`
+      + lines.map((line, i) => `<text x="16" y="${(baseY + i * lh).toFixed(1)}" font-family="${SANS}" font-weight="700" font-size="${fs}" fill="#fff" fill-opacity=".95">${esc(line)}</text>`).join("");
   }
-  if (opt.kick) txt += `<text x="14" y="24" font-family="${SANS}" font-weight="700" font-size="11" fill="#fff" opacity=".8" letter-spacing="1.5">${esc(opt.kick)}</text>`;
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><rect width="${W}" height="${H}" fill="url(#${id})"/>${m}${txt}</svg>`;
+  if (opt.kick) {
+    txt += `<text x="14" y="24" font-family="${SANS}" font-weight="700" font-size="10.5" fill="#fff" opacity=".62" letter-spacing="1.4">${esc(opt.kick)}</text>`;
+  }
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true">`
+    + `<defs>`
+    + `<linearGradient id="${id}b" x1="0" y1="0" x2=".65" y2="1"><stop offset="0" stop-color="${bg1}"/><stop offset="1" stop-color="${bg2}"/></linearGradient>`
+    + `<radialGradient id="${id}r" cx="${(cx / W * 100).toFixed(1)}%" cy="${(cy / H * 100).toFixed(1)}%" r="${Math.max(rx, ry)}%"><stop offset="0" stop-color="${glow}" stop-opacity=".40"/><stop offset="55%" stop-color="${glow}" stop-opacity=".11"/><stop offset="100%" stop-color="${glow}" stop-opacity="0"/></radialGradient>`
+    + `<linearGradient id="${id}s" x1="0" y1=".42" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".82"/></linearGradient>`
+    + `</defs>`
+    + `<rect width="${W}" height="${H}" fill="url(#${id}b)"/>`
+    + `<rect width="${W}" height="${H}" fill="url(#${id}r)"/>`
+    + m + scrim
+    + `<rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" fill="none" stroke="#fff" stroke-opacity=".09"/>`
+    + txt + `</svg>`;
 }
 // 台名 → 台标徽标上的两行字：「CCTV-1 综合」→ CCTV / 1，「湖南卫视」→ 湖南 / 卫视。
 function shortName(name) {
@@ -309,6 +408,7 @@ function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   const meta = qs('meta[name="theme-color"]');
   if (meta) meta.content = theme === "light" ? "#f2f2f6" : "#0b0b0d";
+  try { window.webkit?.messageHandlers?.rootvWindow?.postMessage({ action: "theme", theme }); } catch {}
   for (const b of qsa("[data-theme-pick]")) b.setAttribute("aria-pressed", String(b.dataset.themePick === theme));
 }
 applyTheme(lsGet("rootv.theme", "dark"));
@@ -365,10 +465,23 @@ const PETS = [["diandian", "电电"], ["doudou", "豆豆"], ["mimi", "咪咪"], 
               ["anan", "按按"], ["tietie", "铁铁"], ["piaopiao", "飘飘"], ["jiujiu", "啾啾"], ["cici", "刺刺"]];
 const SLEEP_STEPS = [0, 15, 30, 60, 90];
 const PC = "pc";
+const REMOTE_PC = "remote_pc";
+const REMOTE_PREFIX = "peer:";
+const CLIENT_ID = (() => {
+  if (document.documentElement.classList.contains("rootv-macos-app")) return "pc";
+  let id = lsGet("rootv.clientId", "");
+  if (!id) {
+    id = "c_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+    lsSet("rootv.clientId", id);
+  }
+  return id;
+})();
 let me = null;            // {name, role, kind}
 let data = null;          // /api/state（电脑选的那台）
 let route = "home";
 let chosen = "";          // 遥控面板和屏幕看的那台；空 = 跟着服务器的「自动」
+let remoteTarget = "";    // 遥控面板选中的目标："remote_pc" 或设备 id；空 = 自动
+let targetSessions = null, targetSessionsAt = 0;
 let group = "";
 let pending = null;       // 换台、跳转后到设备真的过去之前
 let adjusting = false;
@@ -412,6 +525,7 @@ function recoveryNotice(notice) {
 
 function showLogin() {
   if (watching) stopWatch();
+  stopLanAuth();
   closeSheets();
   me = null;
   data = null;
@@ -422,7 +536,7 @@ function showLogin() {
   biliCancel();
   $("app").hidden = true;
   $("login").hidden = false;
-  $("loginBrand").innerHTML = iconSVG(44, true) + wordmarkSVG(26) + `<span style="font:600 15px var(--sans);color:rgba(235,235,245,.6)">${esc(BRAND_ZH)} · 电脑版</span>`;
+  $("loginBrand").innerHTML = brandIconHTML(44, false) + wordmarkSVG(26) + `<span style="font:600 15px var(--sans);color:rgba(235,235,245,.6)">${esc(BRAND_ZH)} · 电脑版</span>`;
   document.title = "登录 · " + BRAND_ZH;
   newTicket(0);
 }
@@ -508,17 +622,17 @@ $("logout2").onclick = logout;
 
 // ======================================================================= 外框：路由、顶栏、底栏
 
-const TITLES = { home: "首页", live: "直播", bili: "B 站", yt: "YouTube", web: "网站", series: "剧集与番剧", up: "UP 主", lib: "片库", search: "搜索",
+const TITLES = { home: "首页", live: "直播", movies: "电影", series: "剧集", anime: "动画", videos: "视频", bili: "B 站", yt: "YouTube", up: "UP 主", web: "网址片源", lib: "私人片库", search: "搜索",
                  devices: "设备与遥控", settings: "设置", remote: "遥控", me: "我的", admin: "管理" };
 const GUEST_ROUTES = ["home", "live", "search", "settings", "remote", "me"];
-// 搜索不在中间的标签里：是右上角那组按钮的第一个（放大镜），窗口窄的时候中间的标签也不会被挤掉。
-const TOPT = [["home", "首页"], ["live", "直播"], ["bili", "B 站"], ["yt", "YouTube"], ["web", "网站"], ["series", "剧集"], ["up", "UP 主"], ["lib", "片库"]];
-const TABS = [["home", "首页", "home"], ["live", "直播", "live"], ["search", "搜索", "search"], ["remote", "遥控", "remote"], ["me", "我的", "set"]];
+// 顶栏按内容频道划分：首页 / 直播 / 电影 / 剧集 / 动画 / 视频 / 片库；B 站 / YouTube / UP 主归在「视频」里，网站片源归在「片库」里。
+const TOPT = [["home", "首页"], ["live", "直播"], ["movies", "电影"], ["series", "剧集"], ["anime", "动画"], ["videos", "视频"], ["lib", "片库"]];
+const TABS = [["home", "首页", "home"], ["live", "直播", "live"], ["lib", "片库", "lib"], ["remote", "遥控", "remote"], ["me", "我的", "set"]];
 // ---- 精简版导航的纯函数（tests/console_lite_test.mjs 单独取出来测）
 // 精简版（/api/login/status 的 edition，server/edition.py）不显示的页和分区；管理里的「频道表」换成「频道」（频道包）。
 const LITE_HIDE = Object.freeze({
-  top: ["series", "lib", "yt", "web"], tabs: [], settings: ["youtube", "web", "history"], admin: ["users", "audit"],
-  routes: ["series", "lib", "yt", "web"],
+  top: ["series", "lib", "yt", "web", "movies", "anime"], tabs: ["lib"], settings: ["youtube", "web", "history"], admin: ["users", "audit"],
+  routes: ["series", "lib", "yt", "web", "movies", "anime"],
   // 关掉的功能，页面上也不提：pc 在电脑上看（服务端也不列「这台电脑」、/api/state 没有 watch），cast 直播页的
   // 「我的投屏」组，youtube 设置 → YouTube 的接口和搜索的「B 站 / YouTube」切换，invites 设置里的「家人和邀请」，
   // phoneLink「让手机登录」（/api/phone-link），pets 遥控里的宠物（/api/pet），guests 访客码和说访客的话，
@@ -585,11 +699,21 @@ function showApp() {
     bsSay(BS_HELLO);
   }
   chosen = lsGet("console.device", "");
+  remoteTarget = lsGet("console.remoteTarget", "");
   targetPref = lsGet("rootv.target:" + me.name, "");
+  if (new URLSearchParams(location.search).get("home") === "1" && !isPcReceiver() && targetPref === PC) {
+    targetPref = "";
+    lsSet("rootv.target:" + me.name, "");
+  }
   remember = lsGet("rootv.remember", "1") !== "0";
   $("rememberSw").setAttribute("aria-checked", String(remember));
-  $("aboutIcon").innerHTML = iconSVG(30, true);
+  $("aboutIcon").innerHTML = brandIconHTML(30, false);
   applyLayout(true);
+  {
+    const qs = new URLSearchParams(location.search);
+    const standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+    $("homeHint").hidden = !(qs.get("home") === "1" && isM() && !standalone && lsGet("rootv.homeHintDone", "") !== "1");
+  }
   if (!location.hash || location.hash === "#") {
     const saved = lsGet("rootv.route", "home");
     history.replaceState(null, "", "#/" + (TITLES[saved] ? saved : "home"));
@@ -599,33 +723,77 @@ function showApp() {
   loadHome(true);
   loadTargets();
   schedule(5000);
+  startLanAuth();
 }
 
 let shownPath = "";
+let videoPlat = lsGet("rootv.videoPlat", "bili");
+let libBackRoute = "";
+const ROUTE_ORDER = ["home", "live", "movies", "series", "anime", "videos", "bili", "yt", "up", "lib", "web", "search", "devices", "admin", "settings"];
+let lastTabInd = null;
 function routeParts() {
   const h = decodeURIComponent(location.hash.slice(1)) || "/home";
   return h.split("?")[0].split("/").filter(Boolean);
 }
 function parseRoute() { return routeParts()[0] || "home"; }
+function renderVideoPlatBar(active) {
+  const bar = $("videoPlatBar");
+  if (!bar) return;
+  const show = ["bili", "yt", "up"].includes(active) && !isGuest();
+  bar.hidden = !show;
+  if (!show) return;
+  const tabs = [["bili", "B 站推荐"], ["yt", "YouTube 推荐"], ["up", "UP 主与关注"]]
+    .filter(([id]) => fpTab(id) && liteRoute(id, EDITION) === id);
+  bar.innerHTML = tabs.map(([id, t]) => `<a href="#/${id}"${id === active ? ' aria-current="page"' : ""}>${t}</a>`).join("");
+}
 
 function showRoute() {
   if (!me) return;
   let name = parseRoute();
   if (!TITLES[name]) name = "home";
   name = liteRoute(name, EDITION);
+  if (name === "web") {
+    history.replaceState(null, "", "#/lib/web");
+    lastHash = location.hash;
+    name = "lib";
+  }
+  if (name === "videos") {
+    const pick = [videoPlat, "bili", "up", "yt"].find((id) => id && fpTab(id) && liteRoute(id, EDITION) === id) || "up";
+    history.replaceState(null, "", "#/" + pick);
+    lastHash = location.hash;
+    name = pick;
+  }
   if (isGuest() && !GUEST_ROUTES.includes(name)) name = "home";
   if (name === "admin" && !isAdmin()) name = "home";
   // 进不去的地址（访客、不是管理员打开 #/admin）：地址栏也改成真正显示的那一页。
-  if (name !== parseRoute()) { history.replaceState(null, "", "#/" + name); lastHash = location.hash; }
+  if (name !== parseRoute() && !(parseRoute() === "lib" && name === "lib")) { history.replaceState(null, "", "#/" + name); lastHash = location.hash; }
   const was = route, wasPath = shownPath;
   shownPath = routeParts().join("/");
   route = name;
+  if (["bili", "yt", "up"].includes(name)) { videoPlat = name; lsSet("rootv.videoPlat", name); }
+  if (name !== "lib" && was === "lib") libBackRoute = "";
   lsSet("rootv.route", name === "remote" || name === "me" ? "home" : name);
-  for (const p of qsa(".page")) p.classList.toggle("on", p.dataset.route === name);
+  for (const p of qsa(".page")) {
+    const on = p.dataset.route === name;
+    p.classList.toggle("on", on);
+    if (!on) p.classList.remove("enter-r", "enter-l", "enter-u");
+  }
+  if (was && was !== name) {
+    const prevIdx = ROUTE_ORDER.indexOf(was), nextIdx = ROUTE_ORDER.indexOf(name);
+    const enterCls = (prevIdx >= 0 && nextIdx >= 0 && prevIdx < 10 && nextIdx < 10)
+      ? (nextIdx > prevIdx ? "enter-r" : "enter-l") : "enter-u";
+    const activePg = qs(`.page[data-route="${name}"]`);
+    if (activePg) {
+      activePg.classList.remove("enter-r", "enter-l", "enter-u");
+      void activePg.offsetWidth;
+      activePg.classList.add(enterCls);
+    }
+  }
   $("app").classList.toggle("onremote", name === "remote");
   placeRemote();
   renderTop();
   renderTabs();
+  renderVideoPlatBar(name);
   $("view").classList.toggle("bleed", name === "home" && !!(homeData && homeData.hero && homeData.hero.length));
   document.title = TITLES[name] + " · " + BRAND_ZH;
   // 列表 → 资料页（同一页、地址不同）：记下列表滚到哪儿，资料页从顶上看；回到列表时回到原处（showDetailRoute）。
@@ -649,13 +817,14 @@ function showRoute() {
   if (name !== "settings") biliCancel();
   if (name === "me") renderMe();
   if (name === "lib") libNav();
+  if (name === "movies") { renderMovies(); loadLib(false); loadWebLib(false); }
+  if (name === "anime") { renderAnime(); loadLib(false); loadSeriesWall(); loadWebLib(false); }
   if (name === "bili" || name === "yt") fpOpen(name);
-  if (name === "web") webOpen();
   if (name === "settings" && isAdmin() && webOn()) webSettingsLoad();
   if (name === "up") { renderUpLatest(); renderFollows(); loadFollows(); }
-  if (name === "home") loadFeeds();
+  if (name === "home") { loadFeeds(); loadWebLib(false); }
   if (name === "up" || name === "series") loadHome();
-  if (name === "series") loadSeriesWall();
+  if (name === "series") { renderSeriesGrid(); loadSeriesWall(); loadLib(false); loadWebLib(false); }
   if (data) render();
 }
 // 「管理」的脚本（console-admin.js，约 100 KB）只有管理员打开「管理」时才取：别人的首屏不用下载它。地址带内容散列，
@@ -685,32 +854,146 @@ let lastHash = location.hash;
 addEventListener("hashchange", () => {
   if (typeof adminCanLeave === "function" && !adminCanLeave(location.hash)) { history.replaceState(null, "", lastHash); return; }
   lastHash = location.hash;
+  closeTopMore();
   closeSheets(true);
   closeGuidePop(false);
+  pcShrinkForNav();
   showRoute();
 });
 
-function tabOf(name) { return name; }
+function tabOf(name) {
+  if (name === "bili" || name === "yt" || name === "up" || name === "videos") return "videos";
+  if (name === "web") return "lib";
+  return name;
+}
+function ensureTopMoreMenu() {
+  let m = $("topMoreMenu");
+  if (!m) {
+    m = el("div", "tmore-menu");
+    m.id = "topMoreMenu";
+    m.setAttribute("role", "menu");
+    m.hidden = true;
+    $("app").appendChild(m);
+  }
+  return m;
+}
+function closeTopMore() {
+  const btn = $("topMoreBtn"), m = $("topMoreMenu");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+  if (m) m.hidden = true;
+}
+function toggleTopMore() {
+  const btn = $("topMoreBtn"), m = ensureTopMoreMenu();
+  if (!btn || btn.hidden || !m.childElementCount) return;
+  if (!m.hidden) { closeTopMore(); return; }
+  const r = btn.getBoundingClientRect();
+  m.style.top = Math.round(r.bottom + 8) + "px";
+  m.style.right = Math.max(12, Math.round(innerWidth - Math.min(innerWidth - 12, r.right))) + "px";
+  m.style.left = "auto";
+  m.hidden = false;
+  btn.setAttribute("aria-expanded", "true");
+}
+function syncTabInd(animate) {
+  const nav = qs("#top .ttabs"), ind = qs("#top .ttabs .tind");
+  if (!nav || !ind) return;
+  const cur = qs("#top .ttabs a[aria-current=page]:not([hidden]), #top .ttabs button[aria-current=page]:not([hidden])");
+  if (!cur || cur.offsetWidth <= 0) {
+    nav.classList.remove("has-ind");
+    ind.style.opacity = "0";
+    lastTabInd = null;
+    return;
+  }
+  nav.classList.add("has-ind");
+  const next = { left: cur.offsetLeft, width: cur.offsetWidth };
+  if (animate && lastTabInd && (lastTabInd.left !== next.left || lastTabInd.width !== next.width)) {
+    ind.style.transition = "none";
+    ind.style.transform = `translateX(${lastTabInd.left}px)`;
+    ind.style.width = `${lastTabInd.width}px`;
+    ind.style.opacity = "1";
+    void ind.offsetWidth;
+    ind.style.transition = "";
+  }
+  ind.style.transform = `translateX(${next.left}px)`;
+  ind.style.width = `${next.width}px`;
+  ind.style.opacity = "1";
+  lastTabInd = next;
+}
+function layoutTopTabs(animate) {
+  closeTopMore();
+  const top = $("top"), tl = qs("#top .tl"), nav = qs("#top .ttabs"), tr = qs("#top .tr"), moreBtn = $("topMoreBtn");
+  const menu = ensureTopMoreMenu();
+  if (!top || !nav || !moreBtn || isM()) { if (menu) menu.hidden = true; return; }
+  const links = qsa("a", nav);
+  for (const a of links) a.hidden = false;
+  moreBtn.hidden = true;
+  moreBtn.removeAttribute("aria-current");
+  moreBtn.querySelector("span").textContent = "更多";
+  menu.replaceChildren();
+  const cs = getComputedStyle(top);
+  const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+  const gap = parseFloat(cs.columnGap || cs.gap) || 12;
+  const avail = Math.floor(top.clientWidth - padX - (tl ? tl.offsetWidth : 0) - (tr ? tr.offsetWidth : 0) - gap * 2 - 4);
+  if (avail > 0 && nav.scrollWidth > avail && links.length > 2) {
+    moreBtn.hidden = false;
+    const folded = [];
+    for (let i = links.length - 1; i >= 2 && nav.scrollWidth > avail; i--) {
+      links[i].hidden = true;
+      folded.unshift(links[i]);
+    }
+    const activeFolded = folded.find((a) => a.getAttribute("aria-current") === "page");
+    if (activeFolded) {
+      moreBtn.querySelector("span").textContent = activeFolded.textContent;
+      moreBtn.setAttribute("aria-current", "page");
+      let i = links.length - folded.length - 1;
+      while (i >= 2 && nav.scrollWidth > avail) {
+        links[i].hidden = true;
+        folded.unshift(links[i]);
+        i--;
+      }
+    }
+    menu.innerHTML = folded.map((a) => {
+      const cur = a.getAttribute("aria-current") === "page";
+      return `<a role="menuitem" href="${esc(a.getAttribute("href"))}"${cur ? ' aria-current="page"' : ""}><span>${esc(a.textContent)}</span>${cur ? '<span class="dot"></span>' : ""}</a>`;
+    }).join("");
+  }
+  syncTabInd(animate);
+}
 function renderTop() {
+  const prevCur = qs("#top .ttabs a[aria-current=page]:not([hidden]), #top .ttabs button[aria-current=page]:not([hidden])");
+  if (prevCur && prevCur.offsetWidth > 0) lastTabInd = { left: prevCur.offsetLeft, width: prevCur.offsetWidth };
   const cur = tabOf(route);
   const cr = (id) => (cur === id ? 'aria-current="page"' : "");
   const tabs = liteNav(TOPT, EDITION, "top").filter(([id]) => (!isGuest() || GUEST_ROUTES.includes(id)) && fpTab(id));
   const initial = me ? [...me.name][0] || "?" : "?";
   const role = me ? (me.role === "admin" ? "管理员" : me.role === "guest" ? "访客 · 只能遥控一台" : "家人") : "";
-  $("top").innerHTML = `<div class="tl"><a class="wml" href="#/home" aria-label="${BRAND} ${BRAND_ZH} 首页">${iconSVG(40, true)}${wordmarkSVG(28, false)}</a></div>
-    <nav class="ttabs" aria-label="主导航">${tabs.map(([id, t, i]) => `<a href="#/${id}" ${cr(id)}>${i ? ic(i, 17) : ""}${t}</a>`).join("")}</nav>
-    <div class="tr">${chipHTML()}<div class="tbtns"><a class="iconbtn" id="topSearch" href="#/search" aria-label="搜索" title="搜索（按 / 键）" ${cr("search")}>${ic("search", 20)}</a>${isGuest() ? "" : `<a class="iconbtn" href="#/devices" aria-label="设备与遥控" title="设备与遥控" ${cr("devices")}>${ic("tv", 20)}</a>`}${isAdmin() ? `<a class="iconbtn" href="#/admin" aria-label="管理" title="管理：用户、设备、频道表" ${cr("admin")}>${ic("sliders", 20)}</a>` : ""}<a class="iconbtn${ytAlert() ? " alert" : ""}" href="#/settings" aria-label="${ytAlert() ? "设置（YouTube 要求重新登录）" : "设置"}" title="${ytAlert() ? "设置：YouTube 要求重新登录" : "设置"}" ${cr("settings")}>${ic("set", 20)}</a></div><a class="me" href="#/settings" title="${esc((me ? me.name : "") + " · " + role)}" aria-label="当前用户：${esc(me ? me.name : "")}，${role}">${esc(initial)}</a></div>
+  $("top").innerHTML = `<div class="tl"><a class="wml" href="#/home" aria-label="${BRAND} ${BRAND_ZH} 首页">${brandIconHTML(36, false)}${wordmarkSVG(24, false)}</a></div>
+    <nav class="ttabs" aria-label="主导航"><i class="tind" aria-hidden="true"></i>${tabs.map(([id, t, i]) => `<a href="#/${id}" ${cr(id)}>${i ? ic(i, 17) : ""}${t}</a>`).join("")}<button type="button" class="tmore" id="topMoreBtn" aria-haspopup="menu" aria-expanded="false" hidden><span>更多</span>${ic("down", 14)}</button></nav>
+    <div class="tr">${!isGuest() && !liteOff("phoneLink", EDITION) ? `<button type="button" class="topqr" id="topPhoneQr" title="手机扫码当遥控器" aria-label="手机遥控">${ic("remote", 17)}<span>手机遥控</span></button>` : ""}${chipHTML()}<div class="tbtns"><a class="iconbtn" id="topSearch" href="#/search" aria-label="搜索" title="搜索（按 / 键）" ${cr("search")}>${ic("search", 20)}</a>${isGuest() ? "" : `<a class="iconbtn" href="#/devices" aria-label="设备与遥控" title="设备与遥控" ${cr("devices")}>${ic("tv", 20)}</a>`}${isAdmin() ? `<a class="iconbtn" href="#/admin" aria-label="管理" title="管理：用户、设备、频道表" ${cr("admin")}>${ic("sliders", 20)}</a>` : ""}<a class="iconbtn${ytAlert() ? " alert" : ""}" href="#/settings" aria-label="${ytAlert() ? "设置（YouTube 要求重新登录）" : "设置"}" title="${ytAlert() ? "设置：YouTube 要求重新登录" : "设置"}" ${cr("settings")}>${ic("set", 20)}</a></div><a class="me" href="#/settings" title="${esc((me ? me.name : "") + " · " + role)}" aria-label="当前用户：${esc(me ? me.name : "")}，${role}">${esc(initial)}</a></div>
     <span class="ntitle" aria-hidden="true">${esc(TITLES[route])}</span>`;
   $("top").classList.toggle("home", route === "home");
+  layoutTopTabs(true);
+  const topQr = $("topPhoneQr");
+  if (topQr) topQr.onclick = phoneLink;
+  const moreBtn = $("topMoreBtn");
+  if (moreBtn) moreBtn.onclick = toggleTopMore;
   // 点放大镜和按 / 一样：进搜索页、光标放进搜索框，可以直接打字。
   $("topSearch").onclick = () => {
     const focus = () => setTimeout(() => $("bsQuery").focus(), 60);
     if (route === "search") focus(); else addEventListener("hashchange", focus, { once: true });
   };
 }
+document.addEventListener("click", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return;
+  if (target.closest('#top a[href^="#/"], #topMoreMenu a[href^="#/"], #tabs a[href^="#/"], #topSearch, #topBrand, [data-route-go]')) {
+    pcShrinkForNav();
+  }
+}, true);
 function renderTabs() {
-  const cur = ["series", "up", "lib", "devices", "settings", "admin"].includes(route) ? "me" : route;
-  $("tabs").innerHTML = liteNav(TABS, EDITION, "tabs").map(([id, t, i]) => `<a href="#/${id}" ${id === cur ? 'aria-current="page"' : ""}>${ic(i, 24)}${t}</a>`).join("");
+  const cur = ["movies", "series", "anime", "videos", "up", "bili", "yt", "web", "devices", "settings", "admin"].includes(route) ? "me" : route;
+  $("tabs").innerHTML = liteNav(TABS, EDITION, "tabs")
+    .filter(([id]) => !isGuest() || GUEST_ROUTES.includes(id))
+    .map(([id, t, i]) => `<a href="#/${id}" ${id === cur ? 'aria-current="page"' : ""}>${ic(i, 24)}${t}</a>`).join("");
 }
 // 滚动时：顶栏从透明变成毛玻璃；手机上大标题滚走后，导航栏中间出现小标题。
 function updateTop() {
@@ -728,14 +1011,17 @@ function applyLayout(force) {
   $("app").classList.toggle("d", !m);
   if (force || was !== m) { if (me) { renderTop(); renderTabs(); placeRemote(); } }
 }
-addEventListener("resize", () => applyLayout(false));
+addEventListener("resize", () => { applyLayout(false); layoutTopTabs(false); });
 
 function renderMe() {
-  const rows = [["bili", "B 站推荐", "up"], ["yt", "YouTube 推荐", "play"], ["series", "剧集与番剧", "series"], ["up", "UP 主", "up"], ["lib", "片库", "lib"], ["live", "直播和分组", "live"],
+  const rows = [["movies", "电影", "series"], ["series", "剧集", "series"], ["anime", "动画", "star"],
+                ["bili", "B 站推荐", "up"], ["yt", "YouTube 推荐", "play"], ["up", "UP 主与关注", "up"],
+                ["lib", "私人片库", "lib"], ["live", "直播和分组", "live"],
                 ["devices", "设备", "tv"], ["settings", "设置", "set"], ["admin", "管理", "sliders"]]
     .filter(([id]) => (!isGuest() || GUEST_ROUTES.includes(id)) && (id !== "admin" || isAdmin()) && fpTab(id)
       && liteRoute(id, EDITION) === id);   // 精简版：剧集、片库不显示
   $("meList").innerHTML = rows.map(([id, t, i]) => `<a class="li" href="#/${id === "settings" && ytAlert() ? "settings/youtube" : id}"><span class="ico">${ic(i, 18)}</span><span class="tx">${t}</span>${id === "settings" && ytAlert() ? '<i class="adot" title="YouTube 要求重新登录"></i>' : ""}<em>›</em></a>`).join("")
+    + (isGuest() ? "" : `<a class="li" href="/tv/?classic=1"><span class="ico">${ic("remote", 18)}</span><span class="tx">精简遥控版<small>只保留遥控器和直播台的轻量界面</small></span><em>›</em></a>`)
     + `<div class="li"><span class="me">${esc(me ? [...me.name][0] : "?")}</span><span class="tx">${esc(me ? me.name : "")}<small>${me && me.role === "admin" ? "管理员" : isGuest() ? "访客" : "家人"}</small></span></div>`;
 }
 // ---- 电脑客户端的更新（管理员；核心查和下，托盘装，server/relay/updates.py）----
@@ -866,10 +1152,11 @@ function schedule(delay) {
       if (route === "home" && ticks % 12 === 0) loadFeeds();
       if (ticks % 24 === 0 || (upd && (upd.state === "checking" || upd.state === "downloading") && ticks % 2 === 0)) loadUpdate(true);
     }
-    schedule(pending || listenPending ? 1000 : 5000);
+    const pcRemoteFast = route === "remote" && remotePcSelected() && remotePcInfo()?.online && remotePcInfo()?.state?.playing;
+    schedule(pending || listenPending ? 1000 : pcRemoteFast ? 2000 : 5000);
   }, delay);
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("app").hidden) { refresh(); loadTargets(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("app").hidden) { refresh(); loadTargets(); pcRemotePush(true); } });
 
 // 首页「直播 · 正在播」里有节目到点了（正在播的结束了）：马上再问，不等半分钟。
 function homeDue() {
@@ -1041,6 +1328,8 @@ function render() {
   applyWallSetting();
   if (route === "home" && homeData && !wallAsked && wallOn()) loadWall();
   ytPrefetchView();
+  if (data.watch && !isGuest()) startPcRemote();
+  if (!$("sheet").hidden) renderTargetRows();
 }
 
 // YouTube 要求登录（cookies 失效、没导入）：管理员才能去「设置 → YouTube」处理，给他的设置按钮和标签带个小黄点。
@@ -1110,26 +1399,84 @@ function canPc() {
   if (liteOff("pc", EDITION)) return false;   // 精简版没有在电脑上看：播放到小电视，没有小电视时去绑定
   return !!(data && data.watch) || !!(targetsData && targetsData.targets.some((t) => t.id === PC));
 }
+function shortText(s, max = 22) {
+  const arr = [...String(s || "")];
+  return arr.length > max ? arr.slice(0, max - 1).join("") + "…" : arr.join("");
+}
+function isPcReceiver() {
+  return document.documentElement.classList.contains("rootv-macos-app")
+    || (!isM() && !/iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent));
+}
+function clientKind() { return isPcReceiver() ? "pc" : "phone"; }
+function localDeviceName() { return isM() ? "这台手机" : "这台电脑"; }
+function remotePcInfo() { return (!isPcReceiver() && data && data.pc) ? data.pc : null; }
+function peerClients() {
+  return ((data && data.pc && Array.isArray(data.pc.clients)) ? data.pc.clients : [])
+    .filter((c) => c.id !== CLIENT_ID && c.online);
+}
+function peerIdFromTarget(to) {
+  if (to === REMOTE_PC) {
+    const pc = peerClients().find((c) => c.kind === "pc");
+    return pc ? pc.id : "pc";
+  }
+  return to && to.startsWith(REMOTE_PREFIX) ? to.slice(REMOTE_PREFIX.length) : "";
+}
+function remotePcSelected() {
+  const pc = remotePcInfo();
+  if (!pc) return false;
+  if (remoteTarget === REMOTE_PC) return true;
+  if (remoteTarget && tvRows().some((d) => d.id === remoteTarget)) return false;
+  return !hasTv() || (!tvOnline() && !!pc.online);
+}
 function tvRows() {
   if (targetsData) return targetsData.targets.filter((t) => t.kind === "tv");
   return ((data && data.devices) || []).map((d) => ({ id: d.id, kind: "tv", name: d.name, online: d.online, auto: d.target }));
 }
-// 现在点「播放」会播到哪：记住的那个（还在的话），否则服务器的「自动」那台，没有小电视时是这台电脑。
+// 现在点「播放」会播到哪：记住的那个（还在的话），否则服务器的「自动」那台，没有小电视时是这台电脑/手机。
 function currentTarget() {
   const tvs = tvRows();
+  const rPc = remotePcInfo();
   if (targetPref === PC && canPc()) return PC;
-  if (targetPref && targetPref !== PC && tvs.some((d) => d.id === targetPref)) return targetPref;
+  if (targetPref === REMOTE_PC && rPc) return REMOTE_PC;
+  if (targetPref && targetPref.startsWith(REMOTE_PREFIX) && peerClients().some((c) => REMOTE_PREFIX + c.id === targetPref)) return targetPref;
+  if (targetPref && targetPref !== PC && targetPref !== REMOTE_PC && !targetPref.startsWith(REMOTE_PREFIX) && tvs.some((d) => d.id === targetPref)) return targetPref;
+  if (!isPcReceiver()) {
+    const autoOn = tvs.find((d) => d.auto && d.online) || tvs.find((d) => d.online);
+    if (autoOn) return autoOn.id;
+    if (rPc && rPc.online) return REMOTE_PC;
+    if (canPc()) return PC;
+    return tvs[0] ? tvs[0].id : "";
+  }
   const auto = tvs.find((d) => d.auto) || tvs[0];
   if (auto) return auto.id;
   return canPc() ? PC : "";
 }
-function targetRow(id) { return id === PC ? { id: PC, kind: "pc", name: "这台电脑", online: true } : tvRows().find((d) => d.id === id) || null; }
+function targetRow(id) {
+  if (id === PC) return { id: PC, kind: "pc", name: localDeviceName(), online: true };
+  if (id === REMOTE_PC) {
+    const pc = remotePcInfo();
+    return pc ? { id: REMOTE_PC, kind: "remote_pc", name: pc.name || "这台电脑", online: !!pc.online, state: pc.state || {} } : null;
+  }
+  if (id && id.startsWith(REMOTE_PREFIX)) {
+    const cid = id.slice(REMOTE_PREFIX.length);
+    const c = peerClients().find((x) => x.id === cid);
+    return c ? { id, kind: "peer_" + c.kind, peerKind: c.kind, name: c.name, online: !!c.online, state: c.state || {} } : null;
+  }
+  return tvRows().find((d) => d.id === id) || null;
+}
 function targetName(id) { const r = targetRow(id); return r ? r.name : "小电视"; }
 function targetOnline(id) { const r = targetRow(id); return !!(r && r.online); }
 function setTarget(id, quiet) {
   targetPref = id;
   if (me) lsSet("rootv.target:" + me.name, id);
-  if (id && id !== PC && id !== chosen) pick(id);
+  if (id === REMOTE_PC) {
+    remoteTarget = REMOTE_PC;
+    lsSet("console.remoteTarget", REMOTE_PC);
+  } else if (id && id !== PC && !id.startsWith(REMOTE_PREFIX) && id !== chosen) {
+    remoteTarget = id;
+    lsSet("console.remoteTarget", id);
+    pick(id);
+  }
   renderChips();
   renderLib();      // 片库详情的播放按钮写着播到哪（renderLib 只在片库页才画）
   if (!quiet) toast("以后播放到「" + targetName(id) + "」");
@@ -1138,19 +1485,22 @@ function chipHTML() {
   const id = currentTarget();
   if (!id) return isGuest() ? "" : `<a class="tchip" data-k="chip" href="#/devices"><span class="dot off"></span><small>播放到</small><span class="nm">还没有小电视</span></a>`;
   const r = targetRow(id) || { name: "小电视", online: false };
-  const short = isM() ? (id === PC ? "电脑" : r.name) : r.name;
+  const short = isM() ? (id === PC ? "本机" : id === REMOTE_PC ? (r.name || "电脑") : r.name) : r.name;
   return `<button class="tchip" data-k="chip" data-sheet="target" aria-haspopup="dialog" aria-label="播放到：${esc(r.name)}，点一下换">
     <span class="dot ${r.online ? "" : "off"}"></span><small>播放到</small><span class="nm">${esc(short)}</span>${ic("down", 15)}</button>`;
 }
 function renderChips() {
   const html = chipHTML();
+  let changed = false;
   for (const c of qsa("#top .tchip, #mini .tchip")) {
     if (c.dataset.sig === html) continue;
+    changed = true;
     const had = document.activeElement === c;
     c.outerHTML = html;
     const fresh = qsa("#top .tchip, #mini .tchip").find((x) => !x.dataset.sig);
     if (fresh) { fresh.dataset.sig = html; if (had) fresh.focus({ preventScroll: true }); }
   }
+  if (changed) layoutTopTabs(false);
 }
 
 // 点了「播放」：卡片（封面上）或按钮上马上转圈，直到 play 有了结果——播到小电视时要等中转取好片源才回答，
@@ -1178,8 +1528,33 @@ async function play(item, to, label, poster) {
   }
   if (remember && to !== targetPref) setTarget(to, true);
   if (to === PC) return playOnPc(item, label, poster);
+  const peerCid = peerIdFromTarget(to);
+  if (peerCid) {
+    const tname = targetName(to), slabel = shortText(label, 22);
+    toast("正在发给「" + tname + "」" + (slabel ? "：「" + slabel + "」" : "") + "…", false, 10000);
+    let answer;
+    try { answer = await call("POST", "api/pc/command", { client: peerCid, action: "play", item, label: label || "", poster: poster || "" }); }
+    catch (error) { untoast(); if (error instanceof SignedOut) signedOut(); else toast("网络不通", true); return null; }
+    untoast();
+    if (!answer || !answer.ok) {
+      if (!answer || answer.reason === "offline") {
+        openTarget(item, (answer && answer.error) || tname + "没在线，换一个地方", label, poster);
+        return answer;
+      }
+      toast(answer.error || "指令没发出去", true);
+      return answer;
+    }
+    if (to === REMOTE_PC) {
+      remoteTarget = REMOTE_PC;
+      lsSet("console.remoteTarget", REMOTE_PC);
+    }
+    const what = shortText(label || item.title || "", 22);
+    toast("正在让「" + tname + "」播放" + (what ? "「" + what + "」" : ""));
+    setTimeout(() => { refresh(); loadTargets(); }, 700);
+    return answer;
+  }
   // 中转要先取好片源才回答（YouTube 要几秒到十几秒）：先说一声在做，回答到了换成结果。
-  toast("正在发给「" + targetName(to) + "」" + (label ? "：「" + label + "」" : "") + "…", false, 20000);
+  toast("正在发给「" + targetName(to) + "」" + (label ? "：「" + shortText(label, 22) + "」" : "") + "…", false, 20000);
   let answer;
   try { answer = await call("POST", "api/play", { target: to, item }); }
   catch (error) { untoast(); if (error instanceof SignedOut) signedOut(); else toast("网络不通", true); return null; }
@@ -1191,7 +1566,7 @@ async function play(item, to, label, poster) {
   }
   miniWho = "tv";
   if (to !== chosen) { chosen = to; lsSet("console.device", to); }
-  const what = label || answer.title || answer.name || "";
+  const what = shortText(label || answer.title || answer.name || "", 22);
   toast(answer.note || ("正在让「" + (answer.target_name || targetName(to)) + "」播放" + (what ? "「" + what + "」" : "")));
   if (answer.at) {
     startPending(answer.channel || "", answer.name || what || answer.channel, answer.at, true,
@@ -1229,12 +1604,23 @@ async function playOnPc(item, label, poster) {
     return answer;
   }
   miniWho = "pc";
-  openDirect(answer, { group: groupOf(answer.channel), item });
-  if (label) toast("在这台电脑上播放「" + label + "」");
+  openDirect(answer, { group: groupOf(answer.channel), item, poster: poster || "" });
   return answer;
 }
 
-// 「播放到」面板：每台小电视（在线、在播什么）+ 这台电脑；item 给了就是「选一个地方马上播」。
+async function loadTargetSessions() {
+  if (isGuest() || Date.now() - targetSessionsAt < 15000) return;
+  targetSessionsAt = Date.now();
+  try {
+    const ans = await call("GET", "api/sessions");
+    if (ans && ans.ok && Array.isArray(ans.sessions)) {
+      targetSessions = ans.sessions;
+      if (!$("sheet").hidden) renderTargetRows();
+    }
+  } catch (error) { /* ignore */ }
+}
+
+// 「播放到」面板：每台小电视（在线、在播什么）+ 这台电脑/手机；item 给了就是「选一个地方马上播」。
 let pendingItem = null, pendingLabel = "", pendingPoster = "";
 function openTarget(item, message, label, poster) {
   pendingItem = item || null;
@@ -1246,10 +1632,23 @@ function openTarget(item, message, label, poster) {
   renderTargetRows();
   openSheet($("sheet"));
   if (!targetsData || Date.now() - targetsAt > 3000) loadTargets();
+  loadTargetSessions();
 }
 function targetSub(t) {
   if (t.kind === "pc") {
+    if (isM()) return watching ? "正在手机里播放 " + (watching.title || watching.name || "") : "直接在手机里看，不用开小电视";
     return watching ? "窗口里正在放 " + (watching.title || watching.name || "") : "在电脑上看，不需要小电视";
+  }
+  if (t.kind === "remote_pc") {
+    const st = t.state || {};
+    if (!t.online) return "电脑客户端没打开 · 在电脑打开小鼠电视后可用";
+    if (st.playing) return (st.paused ? "已暂停 " : "正在播 ") + (st.title || st.name || "");
+    return "在线 · 投屏到电脑播放并全屏遥控";
+  }
+  if (t.kind === "peer_phone" || t.kind === "peer_pc") {
+    const st = t.state || {};
+    if (st.playing) return (st.paused ? "已暂停 " : "正在播 ") + (st.title || st.name || "");
+    return t.peerKind === "phone" ? "在线 · 点一下投屏到这台手机" : "在线 · 投屏到这台设备";
   }
   if (!t.online) return "离线" + (t.last_seen ? " · 最后在线 " + ago(t.last_seen) : "") + "，看看电源和 Wi-Fi";
   const n = t.now;
@@ -1259,24 +1658,51 @@ function targetSub(t) {
 function renderTargetRows() {
   const body = $("tgBody");
   const cur = currentTarget();
-  const rows = targetsData ? targetsData.targets : tvRows().concat(canPc() ? [{ id: PC, kind: "pc", name: "这台电脑", online: true }] : []);
+  const rows = targetsData
+    ? targetsData.targets.map((t) => (t.id === PC ? Object.assign({}, t, { name: localDeviceName() }) : t))
+    : tvRows().concat(canPc() ? [{ id: PC, kind: "pc", name: localDeviceName(), online: true }] : []);
+  const rPc = remotePcInfo();
+  const pcIdx = rows.findIndex((t) => t.id === PC);
+  let insertAt = pcIdx >= 0 ? pcIdx + 1 : rows.length;
+  if (rPc && !rows.some((t) => t.id === REMOTE_PC)) {
+    const pcRow = { id: REMOTE_PC, kind: "remote_pc", name: rPc.name || "这台电脑", online: !!rPc.online, state: rPc.state || {} };
+    rows.splice(insertAt++, 0, pcRow);
+  }
+  const peers = peerClients();
+  for (const c of peers) {
+    if (c.kind === "pc" && rPc) continue;
+    rows.splice(insertAt++, 0, { id: REMOTE_PREFIX + c.id, kind: "peer_" + c.kind, peerKind: c.kind, name: c.name, online: true, state: c.state || {} });
+  }
   const msg = body.dataset.msg;
   let pend = "";
   if (pendingItem) {
     const t = pendingLabel || pendingItem.title || "";
     pend = `<div class="pending"><span class="mart">${art(t || "节目", "w")}</span><span><b>${esc(t || "这个节目")}</b><span>${esc(pendingItem.subtitle || "")}</span></span></div>`;
   }
+  const iconOf = (t) => (t.kind === "peer_phone" ? "remote" : (t.kind === "pc" || t.kind === "remote_pc" || t.kind === "peer_pc") ? "pc" : "tv");
   const list = rows.map((t) => {
     const on = t.online, picked = t.id === cur;
     return `<button class="tg ${on ? "" : "off"}" role="radio" aria-checked="${picked}" data-tg="${esc(t.id)}" ${on ? "" : 'aria-disabled="true"'}>
-      <span class="ic">${ic(t.kind === "pc" ? "pc" : "tv", 24)}</span><span><b><span class="dot ${on ? "" : "off"}"></span>${esc(t.name)}${t.id === targetPref ? ' <span class="last">上次用的</span>' : ""}</b><span class="sub">${esc(targetSub(t))}</span></span>
+      <span class="ic">${ic(iconOf(t), 24)}</span><span><b><span class="dot ${on ? "" : "off"}"></span>${esc(t.name)}${t.id === targetPref ? ' <span class="last">上次用的</span>' : ""}</b><span class="sub">${esc(targetSub(t))}</span></span>
       <span class="chk">${picked ? ic("check") : ""}</span></button>`;
   }).join("");
   const none = !rows.length ? `<div class="offbox">${ic("tv", 48)}<b>还没有小电视</b><p>${isGuest() ? "" : "到「设备」页输入小电视屏幕上的绑定码，所有「播放」就能播到它。"}</p>${isGuest() || EDITION !== "lite" ? "" : '<a class="btn pri sm" href="#/devices">绑定小电视</a>'}</div>` : "";
   const bind = !isGuest() && !rows.some((t) => t.kind === "tv") && rows.length ? `<p class="hint">还没有小电视。<a href="#/devices" class="linkbtn">绑定一台 ›</a></p>` : "";
+  const onlinePhones = peers.filter((c) => c.kind === "phone");
+  const savedPhones = (targetSessions || []).filter((s) => s.kind === "phone");
+  let phonesSec = "";
+  if (!isGuest() && !pendingItem && isPcReceiver()) {
+    const idleRows = savedPhones.slice(onlinePhones.length, 4).map((s) => `<div class="tg-phone-idle"><span class="ic">${ic("remote", 16)}</span><span class="tx"><b>${esc(s.browser || "手机")}</b><small>已登录 · 上次活跃 ${esc(s.last_seen ? ago(s.last_seen) : "刚刚")}（页面切到后台或锁屏中）</small></span></div>`).join("");
+    const summaryText = onlinePhones.length
+      ? `${onlinePhones.length} 台手机在线，可直接在上方点选投屏`
+      : savedPhones.length ? `已登录 ${savedPhones.length} 台手机（打开手机端页面即可出现在上方直接投屏）` : "还没连过手机，扫码后即可互投和遥控";
+    phonesSec = `<div class="tg-sec"><span>已连接的手机</span>${!liteOff("phoneLink", EDITION) ? `<button type="button" class="linkbtn" data-tg-addphone>扫码加手机</button>` : ""}</div>`
+      + (idleRows ? `<div class="tg-phones">${idleRows}</div>` : `<p class="hint" style="margin-top:0">${esc(summaryText)}</p>`);
+  }
   body.innerHTML = (msg ? `<p class="pmsg">${esc(msg)}</p>` : "") + pend + `<div role="radiogroup" aria-label="播放到">${list}</div>` + none + bind
     + `<div class="opt"><span>记住这次的选择<small>下次点「播放」直接播到这里，不再问</small></span><button class="sw" role="switch" aria-checked="${remember}" data-remember aria-label="记住这次的选择"></button></div>`
-    + (pendingItem ? "" : `<p class="hint">换了以后，所有「播放」按钮都播到新选的地方；正在播的不会被打断。</p>`);
+    + (pendingItem ? "" : `<p class="hint">换了以后，所有「播放」按钮都播到新选的地方；正在播的不会被打断。</p>`)
+    + phonesSec;
 }
 function setRemember(on) {
   remember = on;
@@ -1284,6 +1710,15 @@ function setRemember(on) {
   for (const s of qsa("[data-remember], #rememberSw")) s.setAttribute("aria-checked", String(on));
 }
 $("rememberSw").onclick = () => setRemember(!remember);
+$("homeHintOk").onclick = () => {
+  $("homeHint").hidden = true;
+  lsSet("rootv.homeHintDone", "1");
+  if (location.search.includes("home=1")) {
+    const u = new URL(location.href);
+    u.searchParams.delete("home");
+    history.replaceState(null, "", u.pathname + u.search + u.hash);
+  }
+};
 
 // ======================================================================= 抽屉、弹窗
 
@@ -1340,9 +1775,12 @@ function placeRemote() {
 }
 function renderRemoteDevs() {
   const box = $("rdevs");
-  const list = data.devices || [];
+  const tvs = (data.devices || []).map((d) => ({ id: d.id, name: d.name, online: !!d.online }));
+  const rPc = remotePcInfo();
+  const list = (rPc ? [{ id: REMOTE_PC, name: rPc.name || "电脑", online: !!rPc.online }] : []).concat(tvs);
   box.hidden = list.length < 2;
-  const current = deviceId();
+  const pcSel = remotePcSelected();
+  const current = pcSel ? REMOTE_PC : deviceId();
   const html = list.map((d) => `<button data-rdev="${esc(d.id)}" data-k="rd-${esc(d.id)}" aria-pressed="${d.id === current}"><span class="dot ${d.online ? "" : "off"}"></span>${esc(d.name)}</button>`).join("");
   if (box.dataset.sig !== html) {
     const k = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : "";
@@ -1355,7 +1793,7 @@ function renderRemoteDevs() {
   $("rnone").hidden = !none;
   $("rbody").hidden = none;
   if (none) {
-    $("rnone").innerHTML = `${ic("tv", 48)}<b>还没有小电视</b><p>遥控是给小电视用的。${data.watch ? "在这台电脑上看，选「播放到 → 这台电脑」就行。" : ""}</p>${isGuest() ? "" : '<a class="btn pri sm" href="#/devices">绑定小电视</a>'}`;
+    $("rnone").innerHTML = `${ic("tv", 48)}<b>还没有小电视</b><p>遥控是给小电视用的。${data.watch ? "在" + localDeviceName() + "上看，选「播放到 → " + localDeviceName() + "」就行。" : ""}</p>${isGuest() ? "" : '<a class="btn pri sm" href="#/devices">绑定小电视</a>'}`;
   }
 }
 
@@ -1384,7 +1822,36 @@ function nowTitle(now) {
 }
 
 function renderScreen() {
-  const now = data.now, screen = $("screen");
+  const screen = $("screen");
+  if (remotePcSelected()) {
+    const pc = remotePcInfo(), st = pc.state || {};
+    let cls = "rscreen", ch = st.n ? "CH " + pad(st.n) : "PC", grp = st.group || (pc.online ? "电脑播放" : "电脑"), nm = "", ti = "";
+    if (!pc.online) {
+      cls += " off"; ch = "— —";
+      nm = (pc.name || "这台电脑") + "没在线";
+      ti = "请先在电脑上打开小鼠电视客户端";
+    } else if (!st.playing) {
+      cls += " off"; ch = "PC"; grp = "已连接";
+      nm = pc.name || "这台电脑";
+      ti = "去「首页」「直播」或「片库」点内容，选择播放到电脑";
+    } else {
+      nm = st.title || st.name || "正在播放";
+      const tags = [];
+      if (st.paused) tags.push("已暂停");
+      if (st.fullscreen) tags.push("全屏");
+      else if (st.big) tags.push("放大");
+      if (st.rate && Math.abs(st.rate - 1) > 0.05) tags.push(rateLabel(st.rate));
+      const detail = st.subtitle || (st.episode ? "第 " + st.episode + (st.total ? " / " + st.total : "") + " 集" : "");
+      ti = [tags.join(" · "), detail].filter(Boolean).join(" · ");
+    }
+    screen.className = cls;
+    $("ch").textContent = ch;
+    $("grp").textContent = grp;
+    $("nm").textContent = nm;
+    $("ti").textContent = ti;
+    return;
+  }
+  const now = data.now;
   let cls = "rscreen", ch = "CH " + pad(now.n || 0), grp = now.group, nm = now.name || now.channel, ti = nowTitle(now);
   if (pending && pending.kind === "seek") { cls += " switching"; ti = pending.label || "跳转中…"; }
   else if (pending) { cls += " switching"; ch = "CH ··"; grp = ""; nm = "正在切到「" + pending.name + "」"; ti = "切换中…"; }
@@ -1393,7 +1860,7 @@ function renderScreen() {
     cls += " off"; ch = "— —"; grp = "";
     const none = !hasTv();
     nm = none ? "还没有绑定小电视" : deviceName() + "没在线";
-    ti = data.watch ? "现在点任何节目，就在这台电脑上看；打开小电视后这里会显示它正在播的台"
+    ti = data.watch ? "现在点任何节目，就在" + localDeviceName() + "上看；打开小电视后这里会显示它正在播的台"
       : none ? "到「设备」页输入小电视屏幕上的绑定码" : "看看电源和 Wi-Fi；打开小电视后这里会显示正在播的台";
   } else if (!ti) {
     const line = epgLine(now.channel);
@@ -1408,6 +1875,62 @@ function renderScreen() {
 }
 
 function renderPlayer() {
+  const pcModeOn = remotePcSelected();
+  $("rpanel").classList.toggle("pcmode", pcModeOn);
+  $("rPcBox").hidden = !pcModeOn;
+  if (pcModeOn) {
+    const pc = remotePcInfo(), online = !!pc.online, st = pc.state || {};
+    const playing = online && !!st.playing, seekable = playing && !!st.seekable;
+    $("openEps").hidden = true;
+    $("watchOpen").hidden = true;
+    $("player").hidden = !seekable;
+    $("chUp").disabled = $("chDown").disabled = !online;
+    $("pause").disabled = !playing;
+    $("back").disabled = $("fwd").disabled = !seekable;
+    $("next").disabled = !playing;
+    $("prev").hidden = !(playing && st.episode > 1);
+    $("prev").disabled = !(playing && st.episode > 1);
+    $("nextT").textContent = st.episode ? "下一集" : "下一个";
+    const paused = !!(playing && st.paused);
+    qs("#pause [data-ic]").innerHTML = ic(paused ? "play" : "pause");
+    $("pauseT").textContent = paused ? "继续" : "暂停";
+    $("rPcFull").disabled = !playing;
+    $("rPcFull").setAttribute("aria-pressed", String(!!(playing && st.fullscreen)));
+    $("rPcFullT").textContent = playing && st.fullscreen ? "退出全屏" : "全屏";
+    $("rPcBig").disabled = !playing;
+    $("rPcBig").setAttribute("aria-pressed", String(!!(playing && st.big)));
+    $("rPcBigT").textContent = playing && st.big ? "还原窗口" : "放大窗口";
+    $("rPcMute").disabled = !online;
+    $("rPcMute").setAttribute("aria-pressed", String(!!(online && st.muted)));
+    $("rPcMuteT").textContent = online && st.muted ? "取消静音" : "静音";
+    $("rPcStop").disabled = !playing;
+    const rseg = $("rPcRateSeg");
+    if (!rseg.childElementCount) {
+      rseg.replaceChildren(...RATES.map((r) => {
+        const b = el("button", "", rateLabel(r));
+        b.type = "button";
+        b.dataset.pcrate = String(r);
+        return b;
+      }));
+    }
+    const curRate = st.rate || 1;
+    for (const b of rseg.children) {
+      b.disabled = !playing;
+      b.setAttribute("aria-pressed", String(playing && Math.abs(Number(b.dataset.pcrate) - curRate) < 0.05));
+    }
+    if (!seekable) return;
+    const position = paused ? (st.position || 0) : (st.position || 0) + (Date.now() - fetchedAt) / 1000;
+    const duration = st.duration || 0;
+    const bar = $("seek");
+    bar.disabled = !duration;
+    if (!dragging) {
+      bar.max = String(Math.max(1, Math.floor(duration)));
+      bar.value = String(Math.min(Math.floor(position), Math.floor(duration)));
+      $("pos").textContent = clock(position);
+    }
+    $("dur").textContent = duration ? clock(duration) : "--:--";
+    return;
+  }
   const online = tvOnline();
   const v = online ? data.now.video : null;
   const series = online && data.now.total > 0;
@@ -1437,7 +1960,30 @@ function renderPlayer() {
 }
 setInterval(() => { if (data && !document.hidden) { renderPlayer(); renderMiniProgress(); } }, 1000);
 
+async function sendPcCmd(action, payload, okMsg) {
+  try {
+    const answer = await call("POST", "api/pc/command", Object.assign({ action }, payload || {}));
+    if (!answer || !answer.ok) { toast((answer && answer.error) || "指令没发出去", true); return answer; }
+    if (okMsg) toast(okMsg);
+    setTimeout(refresh, 350);
+    return answer;
+  } catch (error) {
+    if (error instanceof SignedOut) signedOut(); else toast("网络不通", true);
+    return null;
+  }
+}
+
 async function control(path, body) {
+  if (remotePcSelected()) {
+    const map = { "api/pause": "pause", "api/resume": "resume", "api/next": "next", "api/previous": "previous", "api/seek": "seek" };
+    const action = map[path];
+    if (action) {
+      const okMsg = action === "pause" ? "已暂停电脑播放" : action === "resume" ? "电脑继续播放"
+        : action === "seek" && body && typeof body.position === "number" ? "已跳到 " + clock(body.position) : "";
+      await sendPcCmd(action, body || {}, okMsg);
+      return;
+    }
+  }
   try {
     const answer = await call("POST", path, withDevice(body));
     if (!answer.ok) { toast(answer.error, true); return; }
@@ -1455,11 +2001,17 @@ async function control(path, body) {
   } catch (error) { if (error instanceof SignedOut) signedOut(); else toast("网络不通", true); }
 }
 function togglePause() {
+  if (remotePcSelected()) {
+    const st = (remotePcInfo() && remotePcInfo().state) || {};
+    control(st.paused ? "api/resume" : "api/pause");
+    return;
+  }
   const v = data && data.now.video;
   control(v && v.paused ? "api/resume" : "api/pause");
 }
 // 上一台 / 下一台：按频道表的顺序（各组连起来）挨着换，和小电视上的 ▲▼ 一样。
 async function stepTv(delta) {
+  if (remotePcSelected()) { await sendPcCmd(delta < 0 ? "ch_up" : "ch_down"); return; }
   if (!data || !tvOnline() || pending) return;
   const list = data.groups.flatMap((g) => g.channels);
   if (!list.length) return;
@@ -1480,8 +2032,42 @@ $("chUp").onclick = () => stepTv(-1);
 $("chDown").onclick = () => stepTv(1);
 $("seek").addEventListener("input", () => { dragging = true; $("pos").textContent = clock(Number($("seek").value)); });
 $("seek").addEventListener("change", () => { dragging = false; control("api/seek", { position: Number($("seek").value) }); });
+$("rPcFull").onclick = () => {
+  const st = (remotePcInfo() && remotePcInfo().state) || {};
+  const want = !st.fullscreen;
+  sendPcCmd("fullscreen", { on: want }, want ? "已切换电脑全屏" : "已退出电脑全屏");
+};
+$("rPcBig").onclick = () => {
+  const st = (remotePcInfo() && remotePcInfo().state) || {};
+  const want = !st.big;
+  sendPcCmd("big", { on: want }, want ? "已放大电脑窗口" : "已还原电脑窗口");
+};
+$("rPcMute").onclick = () => {
+  const st = (remotePcInfo() && remotePcInfo().state) || {};
+  const want = !st.muted;
+  sendPcCmd("mute", { muted: want }, want ? "已静音" : "已取消静音");
+};
+$("rPcStop").onclick = () => sendPcCmd("stop", {}, "已关闭电脑播放窗口");
+$("rPcRateSeg").onclick = (event) => {
+  const b = event.target.closest("button");
+  if (!b || b.disabled) return;
+  const r = Number(b.dataset.pcrate);
+  if (r) sendPcCmd("rate", { rate: r }, "已切换播放速度 " + rateLabel(r));
+};
 
 function renderDials() {
+  if (remotePcSelected()) {
+    const online = !!(remotePcInfo() && remotePcInfo().online), st = (remotePcInfo() && remotePcInfo().state) || {};
+    $("dials").className = "dials" + (online ? "" : " off");
+    $("vol").disabled = !online;
+    if (!online) { $("volv").textContent = "--"; }
+    else if (dialBusy !== "vol") {
+      const v = typeof st.volume === "number" ? st.volume : 100;
+      $("vol").value = String(v);
+      $("volv").textContent = st.muted ? "静音" : v + "%";
+    }
+    return;
+  }
   const d = data.now.online ? data.now.device : null;
   $("dials").className = "dials" + (d ? "" : " off");
   $("vol").disabled = !d;
@@ -1532,6 +2118,11 @@ function dial(id, key, label) {
   const input = $(id);
   input.addEventListener("input", () => { dialBusy = id; $(id + "v").textContent = label(Number(input.value)); });
   input.addEventListener("change", async () => {
+    if (id === "vol" && remotePcSelected()) {
+      try { await sendPcCmd("volume", { volume: Number(input.value) }); }
+      finally { setTimeout(() => { dialBusy = ""; refresh(); }, 600); }
+      return;
+    }
     const body = {};
     body[key] = Number(input.value);
     try {
@@ -1611,12 +2202,14 @@ function renderMini2() {
   const pc = watching && (miniWho === "pc" || !tvOnline());
   if (pc) {
     const paused = pcPaused();
+    const cover = sideCurrentArt();
     m.className = "";
-    m.innerHTML = `<div class="mprog"><i id="miniBar" style="width:0%"></i></div>
-      <button class="mart" data-mini-open aria-label="打开播放器">${art(watching.name || watching.title || "电脑", "w")}${watching.kind === "live" ? '<span class="badge live">直播</span>' : ""}</button>
-      <div class="mtx"><b>${esc(watchHeadline())}</b><span><span class="dot"></span>这台电脑 · ${esc(watching.mode === "follow" ? "跟着" + deviceName() : watching.name || "窗口里播放")}</span></div>
+    const html = `<div class="mprog"><i id="miniBar" style="width:0%"></i></div>
+      <button class="mart" data-mini-open aria-label="打开播放器">${art(watching.name || watching.title || "电脑", "w")}${imgTag(cover)}${watching.kind === "live" ? '<span class="badge live">直播</span>' : ""}</button>
+      <div class="mtx"><b>${esc(watchHeadline())}</b><span><span class="dot"></span>${esc(localDeviceName())} · ${esc(watching.mode === "follow" ? "跟着" + deviceName() : watching.name || "窗口里播放")}</span></div>
       <div class="mctl">${watching.mode === "direct" ? miniStepHTML("pcprev", "prev", miniStep(-1)) : ""}<button class="iconbtn big" data-mk="pcpp" aria-label="${paused ? "继续" : "暂停"}">${ic(paused ? "play" : "pause", 18)}</button>${watching.mode === "direct" ? miniStepHTML("pcnext", "next", miniStep(1)) : ""}
       <button class="iconbtn" data-mk="pcclose" aria-label="关闭电脑上的播放器">${ic("x", 18)}</button></div>`;
+    setKeepImgs(m, html);
     renderMiniProgress();
     return;
   }
@@ -1631,12 +2224,14 @@ function renderMini2() {
   const title = now.title || now.name || now.channel;
   const sub = deviceName() + (now.device && now.device.audio_only === 1 ? " · 只听" : "") + " · " + (now.title ? now.name : (epgLine(now.channel) || now.group || ""));
   const paused = !!(v && v.paused);
+  const tvCover = live ? liveCover(now.channel) : (((sw.list || []).find((s) => s.id === now.channel) || {}).art || "");
   m.className = "";
-  m.innerHTML = `<div class="mprog"><i id="miniBar" style="width:0%"></i></div>
-    <button class="mart" data-mini-open aria-label="打开遥控">${art(now.name || now.channel, "w")}${live ? '<span class="badge live">直播</span>' : ""}</button>
+  const html = `<div class="mprog"><i id="miniBar" style="width:0%"></i></div>
+    <button class="mart" data-mini-open aria-label="打开遥控">${art(now.name || now.channel, "w")}${imgTag(tvCover)}${live ? '<span class="badge live">直播</span>' : ""}</button>
     <div class="mtx"><b>${esc(title)}</b><span><span class="dot"></span>${esc(sub)}</span></div>
     <div class="mctl"><button class="iconbtn hidem" data-mk="chup" aria-label="上一台">${ic("prev", 18)}</button><button class="iconbtn big" data-mk="pp" aria-label="${paused ? "继续" : "暂停"}" ${pending ? "disabled" : ""}>${ic(paused ? "play" : "pause", 18)}</button><button class="iconbtn hidem" data-mk="chdn" aria-label="下一台">${ic("next", 18)}</button>
     <button class="iconbtn" data-mk="remote" aria-label="遥控 ${esc(deviceName())}">${ic("remote")}</button></div>`;
+  setKeepImgs(m, html);
   renderMiniProgress();
 }
 // ---- 正在播放栏的上一集 / 下一集（tests/console_libver_test.mjs 截出这一段单独测）----
@@ -1729,8 +2324,19 @@ function watchSay(text, bad, retry, label) {
   box.replaceChildren();
   badAt = bad && text ? $("watchVideo").currentTime : null;
   if (!text) return;
-  box.appendChild(el("div", "", text));
-  if (retry) box.appendChild(button(label || "重试", "ghost", typeof retry === "function" ? retry : retryWatch));
+  const card = el("div", "pcmsg-card" + (bad ? " bad" : ""));
+  const imgSrc = bad ? "player/error.png" : /开始播放|点一下|下一集|准备好/.test(text) ? "player/ready.png" : "";
+  if (imgSrc) {
+    const img = document.createElement("img");
+    img.className = "pcmsg-mascot";
+    img.src = imgSrc;
+    img.alt = "";
+    img.setAttribute("aria-hidden", "true");
+    card.appendChild(img);
+  }
+  card.appendChild(el("div", "pcmsg-text", text));
+  if (retry) card.appendChild(button(label || "重试", "ghost", typeof retry === "function" ? retry : retryWatch));
+  box.appendChild(card);
 }
 function retryWatch() {
   if (!watching) return;
@@ -2166,11 +2772,21 @@ class WatchPlayer {
   async start() {
     const v = this.video;
     if (!window.MediaSource) {
-      // 没有 MediaSource（老 iPhone Safari）：浏览器自己放 HLS。时间从 0 起，算位置时当作 origin 0。
+      // 没有 MediaSource（老 iPhone Safari）：先等中转准备好 master.m3u8 再喂给 <video>，避免直接 503 失败；再让浏览器自己放 HLS。
       if (!v.canPlayType("application/vnd.apple.mpegurl")) { this.say("这个浏览器放不了，换 Chrome、Edge 或 Safari 试试", true); return; }
       this.origin = 0;
+      if (!this.live) pcStage(this.opening || "正在连接…");
+      try {
+        await this.fetch("master.m3u8", "text");
+      } catch (error) {
+        if (!this.alive) return;
+        if (error.reopen && this.reopen(error.message)) return;
+        this.say(error.message || "放不了", true, true);
+        return;
+      }
+      if (!this.alive) return;
       v.src = this.base + "master.m3u8";
-      v.play().catch(() => this.say("点一下画面开始播放"));
+      v.play().catch(() => { switched(); this.say("点一下画面开始播放"); });
       return;
     }
     // 直播：画面上是「正在切换…」（switching），不再另说。
@@ -2228,7 +2844,7 @@ class WatchPlayer {
       const notice = response.status === 503 && response.headers.get("X-RTV-Notice");
       // 片库起播的进度（X-RTV-Progress）：中转那边已经等过两秒，马上再来取，第一段一出来就开始放。
       if (notice && round < 120) { const text = await response.text(); if (this.alive) this.notice(text); await sleep(response.headers.get("X-RTV-Progress") ? 50 : 1000); continue; }
-      if (response.status === 503 && round < 8) { await sleep(1000); continue; }
+      if (response.status === 503 && round < 20) { await sleep(round < 12 ? 250 : 500); continue; }
       if (response.status === 410) {
         const why = await response.text();
         throw Object.assign(new Error(why || "片源断了"), { reopen: !!response.headers.get("X-RTV-Reopen"), gone: true, why });
@@ -2328,7 +2944,7 @@ class WatchPlayer {
       }
       this.pace();
       this.gate();
-      await sleep(this.live ? livePoll(this.ahead(), performance.now() - this.t0) : 1000);
+      await sleep(this.live ? livePoll(this.ahead(), performance.now() - this.t0) : ((!this.started || this.ahead() < 6) ? 250 : 1000));
     }
   }
   // 直播：缓冲少时放慢一点，攒够了恢复原速（liveRate）。视频不动速度。
@@ -2518,7 +3134,9 @@ class VodPlayer {
     this.t0 = performance.now();
     pcStage("正在打开…");
     v.src = this.url + (this.at > 0 ? "#t=" + this.at.toFixed(1) : "");
-    v.play().catch((error) => { if (this.alive && error && error.name === "NotAllowedError") this.say("点一下画面开始播放"); });
+    v.play().catch((error) => {
+      if (this.alive && error && error.name === "NotAllowedError") { switched(); this.say("点一下画面开始播放"); }
+    });
   }
   seek(target) { if (this.alive) this.video.currentTime = Math.max(0, target); }
   stop() {
@@ -2918,10 +3536,18 @@ function playerFor(answer) {
 
 // ---- 换台：上一台的画面停住，盖上台名和「正在切换…」，新的台出画面时收起 ----
 
+function setSwitchMascot(text) {
+  const m = $("pcSwitchMascot");
+  if (!m) return;
+  const want = !text || /切换|连接|线路|直播/.test(text) ? "player/tuning.png" : "player/loading.png";
+  if (m.getAttribute("src") !== want) m.setAttribute("src", want);
+}
 function switching(name, text) {
   const v = $("watchVideo"), canvas = $("pcFreeze");
+  const msg = text || (watching ? "正在切换…" : "正在连接…");
   $("pcSwitchName").textContent = name || "";
-  $("pcSwitchText").textContent = text || (watching ? "正在切换…" : "正在连接…");
+  $("pcSwitchText").textContent = msg;
+  setSwitchMascot(msg);
   $("pcSwitch").classList.toggle("wrap", !!text);
   $("pcSwitch").hidden = false;
   watchSay("");
@@ -2967,6 +3593,7 @@ function pcOpening(item, label, poster) {
   opening = { n };
   const yt = ytIdOfItem(item) || ytIdOfCard({ art: { url: poster } }), live = item.kind === "live";
   const name = label || item.title || item.channel || "";
+  if (pcWantBig() && !macPipOn) pcSetBig(true, false);
   $("pcwin").hidden = false;
   if (!watching) { $("watchWhat").textContent = name || "在电脑上看"; $("watchWhat").title = name; $("watchSub").textContent = "这台电脑"; }
   switching(name, live ? "" : yt || item.site === "youtube" ? "正在解析 YouTube…" : "正在打开…");
@@ -2992,7 +3619,7 @@ function openingClock(n) {
 }
 // 起播的每一步：遮罩还在时写在遮罩上，否则写在画面上的提示里。
 function pcStage(text) {
-  if (!$("pcSwitch").hidden) { $("pcSwitchText").textContent = text; return; }
+  if (!$("pcSwitch").hidden) { $("pcSwitchText").textContent = text; setSwitchMascot(text); return; }
   watchSay(text);
 }
 // 没开成（中转说不行、网络不通）：之前在放的照旧放，什么都没在放就收起窗口。
@@ -3002,6 +3629,14 @@ function openFailed() {
 }
 // 不管哪种播放器，出画面了就收起遮罩和封面。
 $("watchVideo").addEventListener("playing", () => { if (watching) switched(); });
+$("watchVideo").addEventListener("canplay", () => {
+  if (!watching) return;
+  const v = $("watchVideo");
+  if (v.paused && !$("pcSwitch").hidden) {
+    switched();
+    if (!watching.player || !watching.player.hold) watchSay("点一下画面开始播放");
+  }
+});
 
 // ---- 直播台的备用线路（server/routes.py）：中转在一路里按顺序换线路，这里只把它说的话显示出来 ----
 // 换台的遮罩还在时写在遮罩上（台名下面），否则写在画面上的提示里。
@@ -3009,7 +3644,9 @@ function routeNotice(name, text) {
   if (!$("pcSwitch").hidden) {
     // 遮罩上已经有台名：话里开头的台名不再重复。
     const shown = $("pcSwitchName").textContent;
-    $("pcSwitchText").textContent = shown && text.startsWith(shown + " ") ? text.slice(shown.length + 1) : text;
+    const msg = shown && text.startsWith(shown + " ") ? text.slice(shown.length + 1) : text;
+    $("pcSwitchText").textContent = msg;
+    setSwitchMascot(msg);
     $("pcSwitch").classList.add("wrap");
     return;
   }
@@ -3324,6 +3961,7 @@ async function playLibFile(id, label) {
   watchSay("正在换到" + (label || "这一集") + "…");
   startDirect({ library: id }, { group: watching.group });
 }
+let pcPartsSig = "";
 function openParts() {
   if (!watching || !watching.parts) return;
   const box = $("pcParts"), list = $("pcPartsList"), parts = watching.parts;
@@ -3333,29 +3971,38 @@ function openParts() {
   const seen = parts.items.filter((x) => x.watched).length;
   $("pcPartsSub").textContent = "共 " + parts.items.length + (parts.kind === "pages" ? " P" : parts.kind === "up" ? " 个视频" : " 集")
     + (seen ? " · 电脑上看完 " + seen : "") + " · 正在放" + partWord(parts.current);
-  list.replaceChildren();
-  for (const item of parts.items) {
-    const row = el("button", "pcpart" + (item.n === parts.current ? " cur" : "") + (item.watched ? " seen" : ""));
-    row.dataset.part = item.n;
-    row.setAttribute("aria-current", item.n === parts.current ? "true" : "false");
-    // 片库的剧集：每集自己的封面（截的一帧）当缩略图，左上角是第几集；别的（B 站、YouTube）照旧只有号。
-    const num = parts.kind === "pages" ? "P" + item.n : item.n;
-    const lead = item.art ? `<span class="th"><img src="${esc(item.art)}" alt="" loading="lazy"><i>${num}</i></span>` : `<span class="n">${num}</span>`;
-    if (item.art) row.classList.add("withth");
-    row.innerHTML = lead + `<span class="t">${esc(item.title || partWord(item.n))}</span>`
-      + `<span class="d">${item.watched ? ic("check", 14) : ""}${item.duration ? clock(item.duration) : ""}</span>`;
-    row.setAttribute("aria-label", partWord(item.n) + " " + (item.title || "") + (item.watched ? "，看完了" : "") + (item.n === parts.current ? "，正在放" : ""));
-    row.onclick = () => { if (item.n === parts.current) closeParts(); else playPart(item.n); };
-    list.appendChild(row);
+  const sig = JSON.stringify([watching.sid, parts.kind, parts.current, parts.items.length, seen]);
+  if (sig !== pcPartsSig || !list.childElementCount) {
+    pcPartsSig = sig;
+    const frag = document.createDocumentFragment();
+    for (const item of parts.items) {
+      const row = el("button", "pcpart" + (item.n === parts.current ? " cur" : "") + (item.watched ? " seen" : ""));
+      row.dataset.part = item.n;
+      row.setAttribute("aria-current", item.n === parts.current ? "true" : "false");
+      // 片库的剧集：每集自己的封面（截的一帧）当缩略图，左上角是第几集；别的（B 站、YouTube）照旧只有号。
+      const num = parts.kind === "pages" ? "P" + item.n : item.n;
+      const lead = item.art ? `<span class="th"><img src="${esc(item.art)}" alt="" loading="lazy" decoding="async"><i>${num}</i></span>` : `<span class="n">${num}</span>`;
+      if (item.art) row.classList.add("withth");
+      row.innerHTML = lead + `<span class="t">${esc(item.title || partWord(item.n))}</span>`
+        + `<span class="d">${item.watched ? ic("check", 14) : ""}${item.duration ? clock(item.duration) : ""}</span>`;
+      row.setAttribute("aria-label", partWord(item.n) + " " + (item.title || "") + (item.watched ? "，看完了" : "") + (item.n === parts.current ? "，正在放" : ""));
+      row.onclick = () => { if (item.n === parts.current) closeParts(); else playPart(item.n); };
+      frag.appendChild(row);
+    }
+    list.replaceChildren(frag);
   }
   libPartsShow(box, list);
 }
 function libPartsShow(box, list) {
   box.hidden = false;
   $("pcResume").hidden = true;
-  pcLayout();
-  const cur = list.querySelector(".cur") || list.firstChild;
-  if (cur) { cur.scrollIntoView({ block: "center" }); cur.focus({ preventScroll: true }); }
+  if (!$("pcwin").classList.contains("big") && !pcIsFull()) pcLayout();
+  requestAnimationFrame(() => {
+    const cur = list.querySelector(".cur") || list.firstChild;
+    if (!cur) return;
+    list.scrollTop = Math.max(0, cur.offsetTop - (list.clientHeight - cur.offsetHeight) / 2);
+    cur.focus({ preventScroll: true });
+  });
   pcActive();
 }
 // 片库剧集的选集：上面是版本（只换列表，不打断正在放的；点了某一集才换到那个版本的文件），下面是那个版本这一季
@@ -3366,26 +4013,30 @@ function libPartsFill(parts) {
     .concat((parts.others || []).map((o) => Object.assign({ mine: false }, o)));
   const view = views.find((v) => v.key === parts.view) || views[0];
   vers.hidden = views.length < 2;
-  vers.replaceChildren();
+  const vFrag = document.createDocumentFragment();
   for (const v of views) {
     const b = el("button", "", (v.label || "版本") + " · " + v.count + " 集");
     b.type = "button";
     b.setAttribute("aria-pressed", String(v === view));
     if (v.mine) b.title = "正在放的版本";
-    b.onclick = () => { parts.view = v.key; libPartsFill(parts); const c = list.querySelector(".cur") || list.firstChild; if (c) c.focus({ preventScroll: true }); };
-    vers.appendChild(b);
+    b.onclick = () => { parts.view = v.key; libPartsFill(parts); requestAnimationFrame(() => { const c = list.querySelector(".cur") || list.firstChild; if (c) c.focus({ preventScroll: true }); }); };
+    vFrag.appendChild(b);
   }
+  vers.replaceChildren(vFrag);
   const seen = view.items.filter((x) => x.watched).length;
   const here = parts.items.find((x) => x.n === parts.current);
   $("pcPartsSub").textContent = (views.length > 1 ? (view.label || "版本") + " · " : "") + "已收录 " + view.count + " 集"
     + (seen ? " · 电脑上看完 " + seen : "") + (view.mine ? " · 正在放" + (here ? here.label : "") : " · 点一集换到这个版本");
-  list.replaceChildren();
+  const sig = JSON.stringify([watching && watching.sid, "library", view.key || parts.version || "", parts.current, view.items.length, seen]);
+  if (sig === pcPartsSig && list.childElementCount) return;
+  pcPartsSig = sig;
+  const frag = document.createDocumentFragment();
   for (const item of view.items) {
     const cur = view.mine && item.n === parts.current;
     const row = el("button", "pcpart" + (cur ? " cur" : "") + (item.watched ? " seen" : "") + (item.playable === false ? " dead" : ""));
     row.setAttribute("aria-current", cur ? "true" : "false");
     const num = item.ep != null ? item.ep : "?";
-    const lead = item.art ? `<span class="th"><img src="${esc(item.art)}" alt="" loading="lazy"><i>${num}</i></span>` : `<span class="n">${num}</span>`;
+    const lead = item.art ? `<span class="th"><img src="${esc(item.art)}" alt="" loading="lazy" decoding="async"><i>${num}</i></span>` : `<span class="n">${num}</span>`;
     if (item.art) row.classList.add("withth");
     const extra = [item.ep == null ? "集号未知" : "", item.choices > 1 ? item.choices + " 个候选，待确认" : "", item.playable === false ? "放不了" : ""].filter(Boolean).join(" · ");
     const name = item.ep == null ? (item.title || "集号未知") : item.label + (item.title && item.title !== item.label ? " · " + item.title : "");
@@ -3394,8 +4045,9 @@ function libPartsFill(parts) {
     row.setAttribute("aria-label", name + (extra ? "，" + extra : "") + (item.watched ? "，看完了" : "") + (cur ? "，正在放" : ""));
     row.disabled = item.playable === false;
     row.onclick = () => { if (cur) closeParts(); else if (view.mine) playPart(item.n); else playLibFile(item.id, (view.label ? view.label + " " : "") + item.label); };
-    list.appendChild(row);
+    frag.appendChild(row);
   }
+  list.replaceChildren(frag);
 }
 function closeParts() {
   if ($("pcParts").hidden) return;
@@ -3603,7 +4255,7 @@ function renderPc() {
   $("pcSubs").hidden = !(watching.subs && watching.subs.length);
   $("pcSubs").classList.toggle("on", subs.n >= 0);
   $("pcPip").hidden = !pipOk(v);
-  const inPip = cpip.on || !!pipWin;
+  const inPip = macPipOn || cpip.on || !!pipWin;
   if ($("pcPip").dataset.state !== String(inPip)) {
     $("pcPip").dataset.state = String(inPip);
     $("pcPip").classList.toggle("on", inPip);
@@ -3620,7 +4272,7 @@ function renderPc() {
     mb.title = (muted ? "取消静音" : "静音") + "（M）";
   }
   $("pcVol").value = String(v.muted ? 0 : v.volume);
-  const full = document.fullscreenElement === $("pcBox");
+  const full = pcIsFull();
   const fb = $("pcFull");
   if (fb.dataset.state !== String(full)) {
     fb.dataset.state = String(full);
@@ -3628,6 +4280,17 @@ function renderPc() {
     fb.setAttribute("aria-label", full ? "退出全屏" : "全屏");
     fb.title = full ? "退出全屏（F / Esc）" : "全屏（F）";
   }
+  const st = $("pcSideTitle"), ss = $("pcSideSub");
+  if (st) st.textContent = watchHeadline() || watching.title || watching.name || "";
+  if (ss) {
+    const head = st ? st.textContent : "";
+    ss.textContent = [
+      watching.name && watching.name !== head ? watching.name : "",
+      live ? "直播" : (dur ? clock(dur) : ""),
+      watching.mode === "follow" ? "跟随" + deviceName() : "这台电脑",
+    ].filter(Boolean).join(" · ");
+  }
+  pcRemotePush(false);
 }
 // 暂停着没有：为缓冲停着（WatchPlayer 的 hold）不算暂停——控制条上还是「暂停」键，按一下是用户暂停。
 function pcPaused() { return $("watchVideo").paused && !(watching && watching.player && watching.player.hold); }
@@ -3648,11 +4311,66 @@ function pcTogglePlay() {
     v.play().catch(() => {});
   } else v.pause();
 }
-function pcToggleFull() {
+let pcMacFull = false, pcPreFullBig = null, pcPreFullWin = false;
+function hasMacWinBridge() {
+  return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rootvWindow);
+}
+function pcIsFull() {
   const box = $("pcBox");
-  if (document.fullscreenElement === box) document.exitFullscreen().catch(() => {});
+  return pcMacFull || document.fullscreenElement === box || document.webkitFullscreenElement === box;
+}
+function pcEnterMacFull() {
+  if (pcMacFull) return;
+  pcPreFullBig = pcBig();
+  pcPreFullWin = document.documentElement.classList.contains("rootv-macos-fullscreen");
+  pcMacFull = true;
+  document.documentElement.classList.add("rootv-player-fullscreen");
+  if (!pcBig()) pcSetBig(true, false);
+  if (!pcPreFullWin && hasMacWinBridge()) {
+    try { window.webkit.messageHandlers.rootvWindow.postMessage({ action: "fullscreen", on: true }); } catch (_) {}
+  }
+  renderPc(); pcLayout(); pcActive(); pcRemotePush(true);
+  $("pcBox").focus({ preventScroll: true });
+}
+function pcExitMacFull(fromNative) {
+  if (!pcMacFull) return;
+  const shouldExitWin = !fromNative && !pcPreFullWin && document.documentElement.classList.contains("rootv-macos-fullscreen");
+  const restoreSmall = pcPreFullBig === false;
+  pcMacFull = false;
+  pcPreFullBig = null;
+  pcPreFullWin = false;
+  document.documentElement.classList.remove("rootv-player-fullscreen");
+  if (shouldExitWin && hasMacWinBridge()) {
+    try { window.webkit.messageHandlers.rootvWindow.postMessage({ action: "fullscreen", on: false }); } catch (_) {}
+  }
+  if (restoreSmall && watching && !$("pcwin").hidden) pcSetBig(false, false);
+  renderPc(); pcLayout(); pcActive(); pcRemotePush(true);
+}
+function pcToggleFull() {
+  const box = $("pcBox"), v = $("watchVideo");
+  if (hasMacWinBridge()) {
+    if (pcMacFull) pcExitMacFull(false);
+    else pcEnterMacFull();
+    return;
+  }
+  if (pcIsFull()) {
+    if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+    else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    return;
+  }
   // 进了全屏把焦点放到画面上（不留在「全屏」按钮上），空格、方向键都归播放器。
-  else if (box.requestFullscreen) box.requestFullscreen().then(() => box.focus({ preventScroll: true })).catch(() => toast("这个浏览器不让全屏", true));
+  if (box.requestFullscreen) {
+    box.requestFullscreen().then(() => box.focus({ preventScroll: true })).catch(() => {
+      if (v && typeof v.webkitEnterFullscreen === "function") v.webkitEnterFullscreen();
+      else toast("这个浏览器不让全屏", true);
+    });
+  } else if (box.webkitRequestFullscreen) {
+    box.webkitRequestFullscreen();
+  } else if (v && typeof v.webkitEnterFullscreen === "function") {
+    v.webkitEnterFullscreen();
+  } else {
+    toast("这个浏览器不让全屏", true);
+  }
 }
 function pcToggleMute() {
   const v = $("watchVideo");
@@ -3688,7 +4406,7 @@ function setRate(r) {
 // 只会一直追到头、一直缓冲（2026-11-05 B 站投到电脑的视频十几秒重起一次）。
 function pcRateOk(p) {
   return !!p && (!!p.vod || (!p.live && !!watching && watching.player === p && watching.mode === "direct"
-    && !!(watching.again && watching.again.library)));
+    && !!(watching.bounded || (watching.again && watching.again.library))));
 }
 function stepRate(delta) {
   if (!watching || !pcRateOk(watching.player)) return;
@@ -3696,7 +4414,25 @@ function stepRate(delta) {
   setRate(next);
   toast("播放速度 " + rateLabel(next));
 }
+let macPipOn = false;
+function hasMacPip() {
+  return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rootvWindow);
+}
+function setMacPip(want) {
+  if (!hasMacPip()) return false;
+  try {
+    window.webkit.messageHandlers.rootvWindow.postMessage({ action: "pip", on: !!want, aspect: pcAr || (16 / 9) });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+window.addEventListener("rootv-pip", (event) => {
+  macPipOn = !!(event && event.detail && event.detail.on);
+  if (watching) renderPc();
+});
 function pipOk(v) {
+  if (hasMacPip()) return true;
   if (canvasPipOk(v) || docPipOk()) return true;
   if (document.pictureInPictureEnabled && typeof v.requestPictureInPicture === "function" && !v.disablePictureInPicture) return true;
   return typeof v.webkitSupportsPresentationMode === "function" && v.webkitSupportsPresentationMode("picture-in-picture");
@@ -3942,10 +4678,19 @@ function pcTogglePip() {
   if (cpip.on || cpip.opening) { closeCanvasPip(); return; }
   if (pipWin) { closeDocPip(); return; }
   if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(() => {}); return; }
+  if (hasMacPip()) { setMacPip(!macPipOn); return; }
   if (canvasPipOk(v)) { openCanvasPip(v); return; }
   if (docPipOk()) { openDocPip(v); return; }
-  if (typeof v.requestPictureInPicture === "function") v.requestPictureInPicture().catch(() => toast("这个浏览器现在不让画中画", true));
-  else v.webkitSetPresentationMode(v.webkitPresentationMode === "picture-in-picture" ? "inline" : "picture-in-picture");
+  if (typeof v.requestPictureInPicture === "function") {
+    v.requestPictureInPicture().catch(() => {
+      if (typeof v.webkitSetPresentationMode === "function" && typeof v.webkitSupportsPresentationMode === "function"
+          && v.webkitSupportsPresentationMode("picture-in-picture")) {
+        v.webkitSetPresentationMode("picture-in-picture");
+      } else {
+        toast("这个浏览器现在不让画中画", true);
+      }
+    });
+  } else v.webkitSetPresentationMode(v.webkitPresentationMode === "picture-in-picture" ? "inline" : "picture-in-picture");
 }
 // 换清晰度：B 站 720P 是点播，1080P 走 HLS（要登录 B 站）；YouTube 是这个视频有的 360P…1080P（都是 DASH，换一个就是
 // 另一路）。从现在的位置接着放，选的记在这个浏览器里（两个网站分开记）。
@@ -4012,12 +4757,22 @@ function openMenu(kind) {
     b.onclick = () => { closeMenu(); if (kind === "rate") setRate(item.value); else if (kind === "line") pickLine(item.value); else if (kind === "subs") subsPick(item.value); else pickQuality(item.value); };
     menu.appendChild(b);
   }
+  const targetHost = kind !== "line" && pcRailMode() ? $("pcSideDeck") : $("pcBox");
+  if (menu.parentNode !== targetHost) targetHost.appendChild(menu);
   menu.hidden = false;
-  const box = $("pcBox").getBoundingClientRect(), r = anchor.getBoundingClientRect();
+  const box = menu.parentElement.getBoundingClientRect(), r = anchor.getBoundingClientRect();
   menu.style.right = Math.max(6, box.right - r.right) + "px";
   // 线路的按钮在浮在画面上的标题栏里：菜单从它下面往下开；别的在控制条上，往上开。
-  menu.style.top = kind === "line" ? "46px" : "";
-  menu.style.bottom = kind === "line" ? "auto" : "";
+  if (kind === "line") {
+    menu.style.top = "46px";
+    menu.style.bottom = "auto";
+  } else if (pcRailMode()) {
+    menu.style.top = "auto";
+    menu.style.bottom = Math.max(40, Math.round(box.bottom - r.top + 8)) + "px";
+  } else {
+    menu.style.top = "";
+    menu.style.bottom = "";
+  }
   (menu.querySelector('[aria-checked="true"]') || menu.firstChild).focus({ preventScroll: true });
   pcActive();
 }
@@ -4236,6 +4991,7 @@ function pcActive() {
     if (target == null) { if (watching.seeking != null) seekRestart(watching.seeking); else renderPc(); return; }
     skipAt = performance.now();
     pcSeek(target, true);     // 松手了，要去的地方定了：马上跳（450 毫秒的等是给连着来的跳转用的）
+    if (document.activeElement === bar) bar.blur();
   };
   bar.addEventListener("pointerup", (event) => end(event, false));
   bar.addEventListener("pointercancel", (event) => end(event, true));
@@ -4250,7 +5006,7 @@ function pcActive() {
 // 画面多宽（拖动改大小、放大、竖着的视频）：窄了收起控制条上次要的按钮（.compact、.tiny），不在 renderPc 里每次量
 // （那会逼浏览器重排）。按画面量，不按小窗：选集开在旁边时小窗宽，控制条还是画面那么宽。
 new ResizeObserver(() => {
-  const w = $("pcwin"), width = $("pcBox").offsetWidth, full = document.fullscreenElement === $("pcBox");
+  const w = $("pcwin"), width = $("pcBox").offsetWidth, full = pcIsFull();
   w.classList.toggle("compact", !w.hidden && width > 0 && width < 560 && !full);
   w.classList.toggle("tiny", !w.hidden && width > 0 && width < 340 && !full);
 }).observe($("pcBox"));
@@ -4306,7 +5062,12 @@ $("watchVideo").addEventListener("click", () => {
 $("watchVideo").addEventListener("dblclick", () => { if (!pipWin) pcToggleFull(); });
 $("pcBox").addEventListener("pointermove", pcActive);
 $("pcBox").addEventListener("focusin", pcActive);
-document.addEventListener("fullscreenchange", () => { renderPc(); pcActive(); });
+document.addEventListener("fullscreenchange", () => { renderPc(); pcActive(); pcRemotePush(true); });
+document.addEventListener("webkitfullscreenchange", () => { renderPc(); pcActive(); pcRemotePush(true); });
+window.addEventListener("rootv-fullscreen", (event) => {
+  if (event && event.detail && event.detail.on === false && pcMacFull) pcExitMacFull(true);
+  else { renderPc(); pcLayoutSoon(); pcRemotePush(true); }
+});
 {
   const v = $("watchVideo"), volume = Number(lsGet("rootv.volume", "1"));
   v.volume = isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1;
@@ -4471,7 +5232,7 @@ $("pcKeys").addEventListener("click", (event) => { if (event.target === $("pcKey
 // Esc：先关菜单 / 选集 / 快捷键表 / 取消下一集；都没有时不管——全屏时浏览器自己退出，放大时整页的处理缩小。
 addEventListener("keydown", (event) => {
   if (!watching || $("pcwin").hidden || $("app").hidden || anyOverlay() || !$("gpop").hidden) return;
-  const a = document.activeElement, box = $("pcBox"), full = document.fullscreenElement === box;
+  const a = document.activeElement, box = $("pcBox"), full = pcIsFull();
   const big = $("pcwin").classList.contains("big") && !(a && a.closest && a.closest("#top, #mini, #tabs"));
   const act = pcKeyAction({ key: event.key, shift: event.shiftKey, mod: event.altKey || event.metaKey || event.ctrlKey,
                             target: pcKeyTarget(event), watching: true, full, big, seekable: !!watching.seekable, vod: pcRateOk(watching.player) });
@@ -4483,6 +5244,7 @@ addEventListener("keydown", (event) => {
     if (!$("pcParts").hidden) { eat(); closeParts(); return; }
     // Esc：先停倒数，再按一次收起放完以后的画面。
     if (upNext) { eat(); if (upNext.timer) $("pcUpNextStop").click(); else hideUpNext(); return; }
+    if (pcMacFull) { eat(); pcExitMacFull(false); return; }
     return;
   }
   if (!pcCan(act)) return;
@@ -4527,11 +5289,13 @@ async function startWatch(auto, again, start, hls) {
 // 跟着小电视看的一路接上播放器（startWatch，或者断了以后重连：reconnect 为真时不清重连的次数）。
 function followOpen(answer, device, key, hls, reconnect) {
   if (!reconnect) lostReset();
+  if (!reconnect && pcWantBig() && !macPipOn) pcSetBig(true, false);
   const player = playerFor(answer);
   miniWho = "pc";
   watching = { mode: "follow", device, sid: answer.sid, key, player, busy: false, channel: answer.channel, kind: answer.kind,
                name: data.now.name || answer.channel, title: answer.title || data.now.name,
-               start: answer.start || 0, duration: answer.duration || 0, seekable: !!answer.seekable, seeking: null,
+               start: answer.start || 0, duration: answer.duration || 0, seekable: !!answer.seekable,
+               bounded: !!answer.bounded, seeking: null,
                parts: null, own: !!answer.own, quality: answer.quality || null, hls };
   $("watchFollow").checked = true;
   watching.label = deviceName() + " · " + (data.now.name || answer.channel) + (answer.title && answer.title !== data.now.name ? " · " + answer.title : "");
@@ -4541,6 +5305,7 @@ function followOpen(answer, device, key, hls, reconnect) {
   renderWatch();
   renderMini();
   renderPc();
+  renderSideQueue(true);
   player.start();
 }
 
@@ -4581,6 +5346,7 @@ function openDirect(answer, ctx) {
   if (!ctx.reconnect) lostReset();
   const same = watching && watching.mode === "direct" && watching.sid === answer.sid && !ctx.again;
   if (same) switched();      // 还是正在放的那一路（又点了同一个台）
+  if (!same && !ctx.seek && !ctx.reconnect && pcWantBig() && !macPipOn) pcSetBig(true, false);
   const player = same ? watching.player : playerFor(answer);
   // 重试、跳转用的请求：不再「下一个」，而是回到这一个（UP 主、剧集按第几个；投屏的按视频和第几集）。
   // 片库经中转封装着放的（mode "hls"）：跳转时也这样放（remux），不再先试直接放。
@@ -4591,13 +5357,15 @@ function openDirect(answer, ctx) {
   watching = { mode: "direct", device: deviceId(), sid: answer.sid, key: "", player, busy: false, channel: answer.channel,
                group: ctx.group || groupOf(answer.channel), name: answer.name, title: answer.title, kind: answer.kind,
                index: answer.index || 0, total: answer.total || 0, series: !!answer.series, again,
-               start: answer.start || 0, duration: answer.duration || 0, seekable: !!answer.seekable, seeking: null,
+               start: answer.start || 0, duration: answer.duration || 0, seekable: !!answer.seekable,
+               bounded: !!answer.bounded, seeking: null,
                parts: answer.parts || null, part: answer.part || answer.index || 0, video: answer.video || null,
                quality: answer.quality || null,
                routes: answer.routes || 1, route: answer.route || 0, lines: answer.lines || [],
                subs: answer.subs || null, subsUrl: answer.subs_url || "", hls: ctx.hls,
                // 从卡片点开的（playOnPc）：那个节目，放完时据此找同一排的下一个（endChoices）；同一路接着放时留着。
-               item: ctx.item || (watching && sameVideo(watching, answer) ? watching.item : null) };
+               item: ctx.item || (watching && sameVideo(watching, answer) ? watching.item : null),
+               poster: ctx.poster || (watching && sameVideo(watching, answer) ? (watching.poster || "") : "") };
   miniWho = "pc";
   $("watchFollow").checked = false;
   // 片库这些经中转放的也照上次选的速度（浏览器直接放的 VodPlayer / DashPlayer 自己设过了）。
@@ -4621,6 +5389,7 @@ function openDirect(answer, ctx) {
   renderWatchTitle();
   render();
   renderPc();
+  renderSideQueue(true);
   pcActive();
   if (!same) player.start();
   if (!same) subsStart();
@@ -4649,18 +5418,205 @@ function stopWatch() {
   hideUpNext();
   closeParts();
   closeMenu();
-  if (document.fullscreenElement === $("pcBox")) document.exitFullscreen().catch(() => {});
+  if (pcMacFull) {
+    pcExitMacFull(false);
+  } else if (pcIsFull()) {
+    if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+    else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+  }
+  if (macPipOn) setMacPip(false);
   closeDocPip();
   closeCanvasPip();
   watching = null;
+  pcPartsSig = "";
   miniWho = "tv";
   histAfterPlay();
   watchSay("");
   $("pcResume").hidden = true;
   $("pcwin").hidden = true;
   $("pcwin").classList.remove("big");
+  $("watchBig").innerHTML = ic("expand", 16);
+  $("watchBig").setAttribute("aria-label", "放大");
+  $("watchBig").title = "放大";
+  sideQueueSig = "";
+  pcAmbientSync("");
   if (data) render();
+  pcRemotePush(true);
   setTimeout(() => loadHome(true), 1500);
+}
+
+// ---- 手机遥控这台电脑（server/relay/pcremote.py）----
+let pcRemoteStarted = false;
+let pcRemoteSeq = 0;
+let pcRemoteLastPush = 0;
+let pcRemoteLastSig = "";
+function pcClientName() {
+  if (document.documentElement.classList.contains("rootv-macos-app")) return "Mac · 小鼠电视";
+  const ua = navigator.userAgent || "";
+  const wx = /MicroMessenger/i.test(ua);
+  if (/iPhone/i.test(ua)) return wx ? "iPhone · 微信" : "iPhone";
+  if (/iPad/i.test(ua)) return "iPad";
+  if (/Android/i.test(ua)) return wx ? "安卓手机 · 微信" : "安卓手机";
+  if (isM()) return wx ? "手机 · 微信" : "手机";
+  return "电脑浏览器";
+}
+function pcChannelNo(cid) {
+  if (!cid || !data || !data.groups) return 0;
+  for (const g of data.groups) {
+    const found = (g.channels || []).find((c) => c.id === cid);
+    if (found && found.n) return found.n;
+  }
+  return 0;
+}
+function pcIsNativeFull() {
+  return document.documentElement.classList.contains("rootv-macos-fullscreen") || pcIsFull();
+}
+function pcStateSnapshot() {
+  const v = $("watchVideo");
+  const w = watching;
+  const vol = v ? Math.round((v.muted ? 0 : v.volume) * 100) : 100;
+  const full = pcIsNativeFull();
+  const big = $("pcwin").classList.contains("big");
+  const rate = v ? (Math.round((v.playbackRate || 1) * 100) / 100) : 1;
+  if (!w) {
+    return { playing: false, paused: false, mode: "idle", channel: "", n: 0, name: "", group: "",
+             title: "", subtitle: "", position: 0, duration: 0, seekable: false, volume: vol, muted: !!(v && v.muted),
+             fullscreen: full, big: false, rate, episode: 0, total: 0 };
+  }
+  return {
+    playing: true,
+    paused: pcPaused(),
+    mode: w.kind === "live" ? "live" : "video",
+    channel: w.channel || "",
+    n: pcChannelNo(w.channel),
+    name: w.name || w.title || "",
+    group: w.group || "",
+    title: watchHeadline() || w.title || w.name || "",
+    subtitle: w.label || "",
+    position: Math.round(pcPos() * 10) / 10,
+    duration: Math.round((w.duration || 0) * 10) / 10,
+    seekable: !!w.seekable,
+    volume: vol,
+    muted: !!(v && v.muted),
+    fullscreen: full,
+    big,
+    rate,
+    episode: (w.parts && Number(w.parts.current)) || Number(w.part || w.index || 0) || 0,
+    total: (w.parts && Number(w.parts.count)) || Number(w.total || 0) || 0,
+  };
+}
+function pcRemotePush(force) {
+  if (!pcRemoteStarted || !data || !data.watch || isGuest()) return;
+  const state = pcStateSnapshot();
+  const sig = JSON.stringify([state.playing, state.paused, state.mode, state.channel, state.title, state.volume, state.muted, state.fullscreen, state.big, state.rate, state.episode, state.total]);
+  const now = Date.now();
+  if (!force && sig === pcRemoteLastSig && now - pcRemoteLastPush < 4000) return;
+  pcRemoteLastSig = sig;
+  pcRemoteLastPush = now;
+  call("POST", "api/pc/state", { client: CLIENT_ID, kind: clientKind(), name: pcClientName(), state }).catch(() => {});
+}
+async function handlePcRemoteCmd(cmd) {
+  if (!cmd || !cmd.action) return;
+  const a = cmd.action, p = cmd.payload || {};
+  if (a === "play" && p.item) {
+    try { window.webkit?.messageHandlers?.rootvWindow?.postMessage({ action: "show" }); } catch {}
+    await playOnPc(p.item, p.label || "", p.poster || "");
+    if (document.documentElement.classList.contains("rootv-macos-fullscreen") && watching) pcSetBig(true);
+  } else if (a === "pause") {
+    if (watching && !pcPaused()) pcTogglePlay();
+  } else if (a === "resume") {
+    if (watching && pcPaused()) pcTogglePlay();
+  } else if (a === "toggle") {
+    if (watching) pcTogglePlay();
+  } else if (a === "seek") {
+    if (typeof p.delta === "number") pcSkip(p.delta);
+    else if (typeof p.position === "number") pcSeek(p.position);
+  } else if (a === "next") {
+    pcNextStep();
+  } else if (a === "previous") {
+    pcPrev();
+  } else if (a === "ch_up" || a === "ch_down") {
+    const delta = a === "ch_up" ? -1 : 1;
+    if (watching && watching.mode === "direct") {
+      stepChannel(delta);
+    } else if (data && data.groups && data.groups.length) {
+      const flat = data.groups.flatMap((g) => g.channels || []);
+      const first = flat.find((c) => !isRelay(c.id)) || flat[0];
+      if (first) await playOnPc({ kind: "channel", channel: first.id }, first.name || "");
+    }
+  } else if (a === "volume") {
+    const v = $("watchVideo");
+    const pct = Math.max(0, Math.min(100, Number(p.volume ?? 100)));
+    const level = pct / 100;
+    v.volume = level;
+    v.muted = level === 0;
+    lsSet("rootv.volume", String(v.volume));
+    lsSet("rootv.muted", v.muted ? "1" : "0");
+    renderPc();
+    pcOsd(level === 0 ? "mute" : "vol", level === 0 ? "静音" : "音量 " + Math.round(pct) + "%", level);
+  } else if (a === "fullscreen") {
+    const isNative = document.documentElement.classList.contains("rootv-macos-app");
+    const want = typeof p.on === "boolean" ? p.on : !pcIsNativeFull();
+    if (isNative && hasMacWinBridge() && watching) {
+      if (want) pcEnterMacFull();
+      else pcExitMacFull(false);
+      pcOsd("full", want ? "全屏" : "退出全屏");
+    } else if (isNative) {
+      if (watching) pcSetBig(want);
+      try { window.webkit?.messageHandlers?.rootvWindow?.postMessage({ action: "fullscreen", on: want }); } catch {}
+      pcOsd("full", want ? "全屏" : "退出全屏");
+    } else {
+      if (watching) pcSetBig(want);
+      pcOsd("full", want ? "放大全屏" : "还原窗口");
+    }
+  } else if (a === "big") {
+    const want = typeof p.on === "boolean" ? p.on : !$("pcwin").classList.contains("big");
+    if (watching) pcSetBig(want);
+    pcOsd("full", want ? "放大窗口" : "还原窗口");
+  } else if (a === "mute") {
+    const v = $("watchVideo");
+    const want = typeof p.muted === "boolean" ? p.muted : !v.muted;
+    v.muted = want;
+    if (!v.muted && v.volume === 0) v.volume = 0.5;
+    lsSet("rootv.muted", v.muted ? "1" : "0");
+    lsSet("rootv.volume", String(v.volume));
+    renderPc();
+    pcOsd(v.muted ? "mute" : "vol", v.muted ? "静音" : "音量 " + Math.round(v.volume * 100) + "%", v.muted ? 0 : v.volume);
+  } else if (a === "rate") {
+    const raw = Number(p.rate);
+    const r = RATES.reduce((best, cur) => (Math.abs(cur - raw) < Math.abs(best - raw) ? cur : best), 1);
+    setRate(r);
+    pcOsd("play", "倍速 " + rateLabel(r));
+  } else if (a === "stop") {
+    stopWatch();
+  }
+  pcRemotePush(true);
+}
+async function pcRemotePollLoop() {
+  while (pcRemoteStarted && me && data && data.watch && !isGuest()) {
+    try {
+      const ans = await call("GET", `api/pc/poll?after=${pcRemoteSeq}&wait=15&client=${encodeURIComponent(CLIENT_ID)}&kind=${clientKind()}&name=${encodeURIComponent(pcClientName())}`);
+      if (ans && ans.ok) {
+        if (typeof ans.seq === "number" && ans.seq > pcRemoteSeq && !(ans.commands && ans.commands.length)) {
+          pcRemoteSeq = ans.seq;
+        }
+        for (const cmd of (ans.commands || [])) {
+          if (typeof cmd.id === "number" && cmd.id > pcRemoteSeq) pcRemoteSeq = cmd.id;
+          await handlePcRemoteCmd(cmd);
+        }
+      }
+    } catch (err) {
+      if (err instanceof SignedOut) { pcRemoteStarted = false; return; }
+      await new Promise((r) => setTimeout(r, 2500));
+    }
+  }
+}
+function startPcRemote() {
+  if (pcRemoteStarted || !data || !data.watch || isGuest()) return;
+  pcRemoteStarted = true;
+  pcRemotePush(true);
+  setInterval(() => { if (pcRemoteStarted) pcRemotePush(false); }, 5000);
+  pcRemotePollLoop();
 }
 
 // 上一台 / 下一台：在点台时的那一组里挨着换。
@@ -4704,7 +5660,7 @@ function renderWatch() {
   if (!can) { if (watching) stopWatch(); return; }
   const following = watching && watching.mode === "follow";
   $("watchOpen").disabled = !!following;
-  $("watchOpen").textContent = following ? "正在电脑上看" : watching ? "改成跟着小电视看" : "在电脑上看这个";
+  $("watchOpen").textContent = following ? "正在" + (isM() ? "手机" : "电脑") + "上看" : watching ? "改成跟着小电视看" : "在" + (isM() ? "手机" : "电脑") + "上看这个";
   if (!watching) return;
   const direct = watching.mode === "direct";
   $("watchPrevCh").hidden = $("watchNextCh").hidden = !direct || watching.channel === "cast";
@@ -4730,8 +5686,14 @@ $("watchFollow").onchange = () => { if ($("watchFollow").checked && watching && 
 // 可以按住标题栏拖开（拖过就不再让位置，放大、关掉以后回到右下角）。
 // 小窗拖得太宽（超过页面的六成）时不再让位置（页面会挤得没法看），浮在上面。
 function pcDock() {
-  const w = $("pcwin"), width = parseFloat($("app").style.getPropertyValue("--pcw")) || 520;
-  $("app").classList.toggle("pcdock", !w.hidden && !w.classList.contains("big") && !w.dataset.moved && width + 36 <= innerWidth * 0.62);
+  const w = $("pcwin"), app = $("app"), width = parseFloat(app.style.getPropertyValue("--pcw")) || 396;
+  const on = !w.hidden && !w.classList.contains("big") && !macPipOn
+    && (w.classList.contains("rail") || (!w.dataset.moved && width + 36 <= innerWidth * 0.62));
+  const changed = app.classList.contains("pcdock") !== on || app.dataset.pcwLast !== String(width);
+  app.classList.toggle("pcdock", on);
+  app.dataset.pcwLast = String(width);
+  if (changed) refreshShelfEdgesSoon();
+  pcAmbientSync();
 }
 new MutationObserver(() => {
   const w = $("pcwin");
@@ -4743,10 +5705,33 @@ new MutationObserver(() => {
 // ---- 小窗的大小：跟着视频的宽高比（竖着的视频是瘦高的窗口，横着的和以前一样），拖边、拖角改大小（画面的宽高比
 // 不变），横的、竖的各记各的宽（这个浏览器里）。选集开着时在画面旁边，小窗变宽；旁边放不下就放在画面下面。
 // 放大（.big）、全屏、手机上不管这些：CSS 照旧铺满。
-const PCW = { LAND: 520, PORT: 360, MIN: 240, PARTS: 300, PARTS_BELOW: 240, MARGIN: 18, BOTTOM: 104, STEP: 40 };
+const PCW = { LAND: 520, PORT: 360, MIN: 240, PARTS: 300, PARTS_BELOW: 240, MARGIN: 18, BOTTOM: 104, STEP: 40,
+              RAIL: 396, RAIL_MIN: 330, RAIL_MAX: 540 };
 let pcAr = 16 / 9;
 const pcWidths = {};
+let sideQueueSig = "";
 function pcBig() { return $("pcwin").classList.contains("big"); }
+function pcRailMode() {
+  const w = $("pcwin");
+  return !isM() && !w.hidden && !w.classList.contains("big") && !macPipOn
+    && !pcIsFull() && innerWidth >= 960;
+}
+function pcRailWidth() {
+  const max = Math.min(PCW.RAIL_MAX, Math.round(innerWidth * 0.44));
+  if (pcWidths.rail === undefined) {
+    const n = Number(lsGet("rootv.pcw.rail", ""));
+    pcWidths.rail = n >= PCW.RAIL_MIN ? n : 0;
+  }
+  const fallback = Math.round(Math.min(420, Math.max(350, innerWidth * 0.33)));
+  return Math.max(PCW.RAIL_MIN, Math.min(max, pcWidths.rail || fallback));
+}
+function pcSetRailWidth(width, save) {
+  const max = Math.min(PCW.RAIL_MAX, Math.round(innerWidth * 0.44));
+  const rw = Math.max(PCW.RAIL_MIN, Math.min(max, Math.round(width)));
+  pcWidths.rail = rw;
+  pcLayout();
+  if (save) lsSet("rootv.pcw.rail", String(rw));
+}
 function pcPortrait() { return pcAr < 0.9; }
 function pcSizeKey() { return pcPortrait() ? "portrait" : "landscape"; }
 function pcWantWidth() {
@@ -4766,15 +5751,263 @@ function pcAspect() {
 }
 $("watchVideo").addEventListener("loadedmetadata", pcAspect);
 $("watchVideo").addEventListener("resize", pcAspect);
-// 选集放在哪：小窗里在画面旁边（手机上在下面，#pcMain），放大、全屏时在画面里（#pcBox，全屏时也看得见）。挪的时候焦点跟着。
+// 选集、控制条、菜单放在哪：右侧毛玻璃侧栏（.rail）时控制条停到 #pcSideCtl、菜单停到 #pcSideDeck、选集收进下方队列；
+// 放大、全屏、手机、画中画时回到画面 #pcBox 里。
 function placeParts() {
-  const parts = $("pcParts"), box = $("pcBox");
-  const inside = $("pcwin").classList.contains("big") || document.fullscreenElement === box;
+  const w = $("pcwin"), parts = $("pcParts"), box = $("pcBox"), ctl = $("pcCtl"), menu = $("pcMenu");
+  const rail = pcRailMode();
+  w.classList.toggle("rail", rail);
+  const ctlHost = rail ? $("pcSideCtl") : box;
+  if (ctl && ctlHost && ctl.parentNode !== ctlHost) {
+    ctlHost.appendChild(ctl);
+  }
+  if (menu) {
+    const menuHost = rail && menu.dataset.kind !== "line" ? $("pcSideDeck") : box;
+    if (menuHost && menu.parentNode !== menuHost) menuHost.appendChild(menu);
+  }
+  if (rail && !parts.hidden) parts.hidden = true;
+  const inside = w.classList.contains("big") || pcIsFull();
   const host = inside ? box : $("pcMain");
   if (parts.parentNode === host) return;
   const had = parts.contains(document.activeElement);
-  if (inside) box.insertBefore(parts, $("pcMenu")); else host.appendChild(parts);
+  if (inside) box.insertBefore(parts, menu && menu.parentNode === box ? menu : null); else host.appendChild(parts);
   if (had) (parts.querySelector(".cur") || parts.querySelector("button") || parts).focus({ preventScroll: true });
+}
+let sidePlayMap = {};
+function sideQueueThumb(url, title, kind) {
+  if (url) return `<img src="${esc(url)}" alt="" loading="lazy">`;
+  return art(title || "视频", "w", kind === "live" ? { motif: 2 } : undefined);
+}
+function sideCurrentArt() {
+  if (!watching) return "";
+  const direct = currentArt();
+  if (direct) return direct;
+  if (watching.poster) return watching.poster;
+  if (watching.kind === "live" && watching.channel) {
+    const lc = liveCover(watching.channel);
+    if (lc) return lc;
+  }
+  const curEp = watching.parts && Array.isArray(watching.parts.items)
+    && watching.parts.items.find((x) => x.n === watching.parts.current);
+  if (curEp && curEp.art) return curEp.art;
+  const libId = watching.again && watching.again.library;
+  if (lib.data) {
+    if (libId && Array.isArray(lib.data.movies)) {
+      const m = lib.data.movies.find((x) => x.id === libId);
+      if (m && m.art) return m.art;
+    }
+    if (Array.isArray(lib.data.shows)) {
+      const sh = lib.data.shows.find((s) =>
+        (libId && Array.isArray(s.episodes) && s.episodes.some((e) => e.id === libId))
+        || (watching.name && s.title === watching.name)
+        || (watching.parts && watching.parts.name && s.title === watching.parts.name));
+      if (sh && sh.art) return sh.art;
+    }
+  }
+  if (Array.isArray(sw.list)) {
+    const sr = sw.list.find((s) =>
+      (watching.channel && s.id === watching.channel)
+      || (watching.name && s.name === watching.name));
+    if (sr && sr.art) return sr.art;
+  }
+  const curTitle = watchHeadline() || watching.title || watching.name || "";
+  const vid = watching.video && watching.video.id;
+  if (webLib && Array.isArray(webLib.items)) {
+    const found = webLib.items.find((x) => (vid && x.url === vid) || (curTitle && x.title === curTitle));
+    if (found && found.thumb) return found.thumb;
+  }
+  if (homeData) {
+    const pools = [];
+    if (Array.isArray(homeData.continue)) pools.push(homeData.continue);
+    if (Array.isArray(homeData.shelves)) for (const sh of homeData.shelves) if (Array.isArray(sh.items)) pools.push(sh.items);
+    for (const pool of pools) {
+      for (const it of pool) {
+        const hitId = vid && it.play && (it.play.id === vid || it.play.url === vid);
+        const hitLib = watching.again && watching.again.library && it.play && it.play.id === watching.again.library;
+        const hitTitle = curTitle && it.title === curTitle;
+        if ((hitId || hitLib || hitTitle) && it.art && it.art.url) return it.art.url;
+      }
+    }
+  }
+  return "";
+}
+let pcAmbTimer = 0;
+function pcAmbientTick() {
+  const amb = $("pcAmb"), w = $("pcwin"), c = $("pcAmbCanvas"), v = $("watchVideo");
+  if (!amb || !w || !c || !v || document.hidden || w.hidden || !w.classList.contains("rail")) return;
+  if (v.readyState < 2 || !v.videoWidth) return;
+  const ctx = c.getContext("2d");
+  if (!ctx) return;
+  try {
+    ctx.drawImage(v, 0, 0, c.width, c.height);
+    amb.classList.add("live");
+  } catch (_) {
+    amb.classList.remove("live");
+  }
+}
+function pcAmbientSync(forceArt) {
+  const amb = $("pcAmb"), img = $("pcAmbImg"), w = $("pcwin");
+  if (!amb || !img || !w) return;
+  const active = !w.hidden && w.classList.contains("rail") && !!watching;
+  if (!active) {
+    if (pcAmbTimer) { clearInterval(pcAmbTimer); pcAmbTimer = 0; }
+    amb.classList.remove("live");
+    if (forceArt === "" || w.hidden) {
+      img.hidden = true;
+      if (img.dataset.src) { delete img.dataset.src; img.removeAttribute("src"); }
+    }
+    return;
+  }
+  const art = forceArt !== undefined ? String(forceArt || "") : sideCurrentArt();
+  if (art) {
+    if (img.dataset.src !== art) { img.dataset.src = art; img.src = art; }
+    img.hidden = false;
+  } else {
+    img.hidden = true;
+    if (img.dataset.src) { delete img.dataset.src; img.removeAttribute("src"); }
+  }
+  pcAmbientTick();
+  if (!RM.matches) {
+    if (!pcAmbTimer) pcAmbTimer = setInterval(pcAmbientTick, 450);
+  } else if (pcAmbTimer) {
+    clearInterval(pcAmbTimer);
+    pcAmbTimer = 0;
+  }
+}
+if ($("watchVideo")) {
+  $("watchVideo").addEventListener("loadeddata", () => { if (watching && $("pcwin").classList.contains("rail")) pcAmbientTick(); });
+  $("watchVideo").addEventListener("playing", () => { if (watching && $("pcwin").classList.contains("rail")) pcAmbientTick(); });
+}
+function renderSideQueue(force) {
+  const w = $("pcwin"), list = $("pcSideQList"), head = $("pcSideQTitle"), sub = $("pcSideQSub");
+  if (!w || !list || !watching || !w.classList.contains("rail")) return;
+  pcAmbientSync();
+  const parts = watching.parts;
+  const isLib = !!(parts && parts.kind === "library" && parts.items && parts.items.length > 1);
+  const hasParts = !!(parts && parts.items && parts.items.length > 1);
+  const isLive = watching.kind === "live";
+  let mode = "queue";
+  let sig = "";
+  let rows = "";
+  sidePlayMap = {};
+
+  if (hasParts) {
+    mode = isLib ? "lib" : "parts";
+    const cur = Number(parts.current || watching.part || watching.index || 1);
+    const total = parts.items.length;
+    sig = `p:${watching.sid}:${cur}:${total}:${parts.name || ""}`;
+    if (!force && sig === sideQueueSig) return;
+    head.textContent = parts.kind === "up" ? "更多视频" : "选集";
+    sub.textContent = `共 ${total} · 第 ${cur}`;
+    const start = Math.max(0, Math.min(cur - 4, total - 30));
+    const slice = parts.items.slice(start, start + 30);
+    rows = slice.map((ep) => {
+      const active = Number(ep.n) === cur;
+      const title = ep.title || partWord(ep.n);
+      const meta = [active ? "正在播放" : (ep.watched ? "已看" : ""), ep.duration ? clock(ep.duration) : (ep.note || "")].filter(Boolean).join(" · ");
+      const attr = isLib ? `data-side-lib="${esc(ep.id || "")}"` : `data-side-part="${esc(String(ep.n))}"`;
+      const thumb = sideQueueThumb(ep.art || ep.thumb || (watching.item && watching.item.art && watching.item.art.url) || "", title, "video");
+      return `<button type="button" class="pcqrow${active ? " cur" : ""}" ${attr}>
+        <span class="pcqart">${thumb}<span class="badge b num">${esc(String(ep.n))}</span></span>
+        <span class="pcqtx"><b>${esc(title)}</b><small>${esc(meta || partWord(ep.n))}</small></span>
+      </button>`;
+    }).join("");
+  } else if (isLive && data && data.groups) {
+    mode = "live";
+    let grp = null;
+    for (const g of data.groups) {
+      if ((g.channels || []).some((c) => c.id === watching.channel)) { grp = g; break; }
+    }
+    const chs = grp ? (grp.channels || []) : [];
+    sig = `l:${watching.channel}:${grp ? grp.name : ""}:${chs.length}`;
+    if (!force && sig === sideQueueSig) return;
+    head.textContent = grp && grp.name ? grp.name : "频道列表";
+    sub.textContent = chs.length ? `${chs.length} 个台` : "";
+    const curIdx = Math.max(0, chs.findIndex((c) => c.id === watching.channel));
+    const start = Math.max(0, Math.min(curIdx - 3, chs.length - 24));
+    rows = chs.slice(start, start + 24).map((c) => {
+      const active = c.id === watching.channel;
+      const e = typeof epgNow === "function" ? epgNow(c.id) : null;
+      const meta = active ? ("正在播放" + (e && e.now ? " · " + e.now.title : "")) : (e && e.now ? e.now.title : (c.n ? `第 ${c.n} 台` : "直播"));
+      const logo = c.logo ? `<img src="${esc(c.logo)}" alt="" loading="lazy">` : art(c.name || c.id, "w", { motif: 2 });
+      return `<button type="button" class="pcqrow${active ? " cur" : ""}" data-side-ch="${esc(c.id)}">
+        <span class="pcqart">${logo}${active ? '<span class="badge live">播放中</span>' : ""}</span>
+        <span class="pcqtx"><b>${esc(c.name || c.id)}</b><small>${esc(meta)}</small></span>
+      </button>`;
+    }).join("");
+  } else {
+    const candidates = [];
+    const seen = new Set();
+    const curTitle = watchHeadline() || watching.title || watching.name || "正在播放";
+    const curArt = sideCurrentArt();
+    const curMeta = ["正在播放", watching.duration ? clock(watching.duration) : ""].filter(Boolean).join(" · ");
+    const curKey = watching.video ? `${watching.video.site}:${watching.video.id}` : (watching.channel || curTitle);
+    seen.add(curKey);
+    seen.add(curTitle);
+    const addCandidate = (it, metaText) => {
+      if (!it || !it.play) return;
+      const title = it.title || "";
+      const k = (it.play && (it.play.url || it.play.library || it.play.channel || it.id)) || title;
+      if (!title || seen.has(k) || seen.has(title)) return;
+      seen.add(k);
+      seen.add(title);
+      candidates.push({ item: it, title, art: (it.art && it.art.url) || "", meta: metaText || it.subtitle || (it.duration ? clock(it.duration) : "视频") });
+    };
+    if (playCtx && Array.isArray(playCtx.list)) {
+      for (const it of playCtx.list) addCandidate(it, it.subtitle || (it.duration ? clock(it.duration) : ""));
+    }
+    if (typeof webLibPlayItem === "function" && webLib && Array.isArray(webLib.items)) {
+      for (const wItem of webLib.items) {
+        const it = webLibPlayItem(wItem);
+        addCandidate(it, [CH_WEB_LABELS[wItem.channel] || "网址", wItem.duration ? clock(wItem.duration) : webSiteName(wItem.site || webSiteKey(wItem.url))].filter(Boolean).join(" · "));
+      }
+    }
+    if (homeData && Array.isArray(homeData.shelves)) {
+      for (const sh of homeData.shelves) {
+        if (!Array.isArray(sh.items)) continue;
+        for (const it of sh.items) {
+          addCandidate(it, it.subtitle || (it.duration ? clock(it.duration) : (sh.title || "")));
+          if (candidates.length >= 12) break;
+        }
+        if (candidates.length >= 12) break;
+      }
+    }
+    const picked = candidates.slice(0, 10);
+    sig = `q:${watching.sid}:${curTitle}:${picked.map((x) => x.title).join("|")}`;
+    if (!force && sig === sideQueueSig) return;
+    head.textContent = "接下来播放";
+    sub.textContent = picked.length ? `${picked.length} 项` : "";
+    rows = `<div class="pcqrow cur" aria-current="true">
+      <span class="pcqart">${sideQueueThumb(curArt, curTitle, watching.kind)}</span>
+      <span class="pcqtx"><b>${esc(curTitle)}</b><small>${esc(curMeta)}</small></span>
+    </div>` + picked.map((c, idx) => {
+      const key = "sq" + idx;
+      sidePlayMap[key] = c.item;
+      return `<button type="button" class="pcqrow" data-side-play="${key}">
+        <span class="pcqart">${sideQueueThumb(c.art, c.title, c.item.kind)}</span>
+        <span class="pcqtx"><b>${esc(c.title)}</b><small>${esc(c.meta)}</small></span>
+      </button>`;
+    }).join("");
+  }
+  sideQueueSig = sig;
+  list.innerHTML = rows;
+  const activeEl = list.querySelector(".pcqrow.cur");
+  if (activeEl && typeof activeEl.scrollIntoView === "function" && (mode === "parts" || mode === "lib" || mode === "live")) {
+    try { activeEl.scrollIntoView({ block: "nearest" }); } catch (_) {}
+  }
+}
+if ($("pcSideQList")) {
+  $("pcSideQList").addEventListener("click", (event) => {
+    const btn = event.target.closest("button");
+    if (!btn) return;
+    if (btn.dataset.sideLib) { playLibFile(btn.dataset.sideLib, ""); return; }
+    if (btn.dataset.sidePart) { playPart(Number(btn.dataset.sidePart)); return; }
+    if (btn.dataset.sideCh) { startDirect({ channel: btn.dataset.sideCh }); return; }
+    if (btn.dataset.sidePlay) {
+      const it = sidePlayMap[btn.dataset.sidePlay];
+      if (it && it.play) pressed(btn, playOnPc(it.play, it.title, it.art && it.art.url));
+    }
+  });
 }
 let pcLayoutFrame = 0;
 function pcLayoutSoon() { if (!pcLayoutFrame) pcLayoutFrame = requestAnimationFrame(() => { pcLayoutFrame = 0; pcLayout(); }); }
@@ -4783,6 +6016,18 @@ function pcLayout() {
   const w = $("pcwin"), app = $("app"), main = $("pcMain");
   w.style.setProperty("--pc-ar", String(pcAr));
   placeParts();
+  if (w.classList.contains("rail")) {
+    w.style.removeProperty("--pc-vw"); w.style.removeProperty("--pc-vh");
+    if (w.dataset.moved) { delete w.dataset.moved; w.style.left = w.style.top = w.style.bottom = ""; }
+    const rw = pcRailWidth();
+    w.style.width = rw + "px";
+    main.classList.remove("below");
+    app.style.setProperty("--pcw", rw + "px");
+    pcDock();
+    renderSideQueue();
+    pcAmbientSync();
+    return { vw: rw, maxW: Math.min(PCW.RAIL_MAX, Math.round(innerWidth * 0.44)) };
+  }
   if (w.hidden || isM() || w.classList.contains("big")) {
     w.style.removeProperty("--pc-vw"); w.style.removeProperty("--pc-vh");
     w.style.width = "";
@@ -4831,6 +6076,7 @@ new ResizeObserver(() => $("pcwin").style.setProperty("--pcctl-h", $("pcCtl").of
 // 画面现在要的宽（有过渡时 offsetWidth 还是旧的）。
 function pcBoxWidth() { return parseFloat($("pcwin").style.getPropertyValue("--pc-vw")) || $("pcBox").offsetWidth; }
 document.addEventListener("fullscreenchange", pcLayoutSoon);
+document.addEventListener("webkitfullscreenchange", pcLayoutSoon);
 // 拖把手改大小：拖开过的小窗对角不动；停在右边的小窗右下角不动（只有左边和左上角的把手，CSS 收起了别的）。
 // 角上的把手按横竖里拉得多的算。
 for (const g of qsa("#pcwin .pcgrip")) {
@@ -4840,11 +6086,13 @@ for (const g of qsa("#pcwin .pcgrip")) {
     event.preventDefault(); event.stopPropagation();
     const edge = g.dataset.edge, west = edge.includes("w"), north = edge.startsWith("n");
     const r = w.getBoundingClientRect(), area = w.offsetParent.getBoundingClientRect();
-    const vw0 = pcBoxWidth(), x0 = event.clientX, y0 = event.clientY;
+    const isRail = w.classList.contains("rail");
+    const vw0 = isRail ? r.width : pcBoxWidth(), x0 = event.clientX, y0 = event.clientY;
     w.classList.add("sizing");
     try { g.setPointerCapture(event.pointerId); } catch (error) { /* 没捕获也能拖 */ }
     const move = (e) => {
       const dx = (e.clientX - x0) * (west ? -1 : 1), dy = (e.clientY - y0) * (north ? -1 : 1);
+      if (isRail) { pcSetRailWidth(vw0 + dx, false); return; }
       pcSetWidth(vw0 + (edge.length === 2 ? Math.max(dx, dy * pcAr) : dx), false);
       if (!w.dataset.moved) return;
       const now = w.getBoundingClientRect();
@@ -4856,7 +6104,8 @@ for (const g of qsa("#pcwin .pcgrip")) {
       g.removeEventListener("pointerup", up);
       g.removeEventListener("pointercancel", up);
       w.classList.remove("sizing");
-      pcSetWidth(pcBoxWidth(), true);
+      if (isRail) pcSetRailWidth(w.getBoundingClientRect().width, true);
+      else pcSetWidth(pcBoxWidth(), true);
     };
     g.addEventListener("pointermove", move);
     g.addEventListener("pointerup", up);
@@ -4874,7 +6123,7 @@ $("pcGrip").addEventListener("keydown", (event) => {
 });
 qs("#pcwin .pchead").addEventListener("pointerdown", (event) => {
   const w = $("pcwin");
-  if (event.button !== 0 || w.classList.contains("big") || isM() || event.target.closest("button, a, input")) return;
+  if (event.button !== 0 || w.classList.contains("big") || w.classList.contains("rail") || isM() || event.target.closest("button, a, input")) return;
   const box = w.getBoundingClientRect(), area = w.offsetParent.getBoundingClientRect();
   const dx = event.clientX - box.left, dy = event.clientY - box.top;
   let moved = false;
@@ -4890,13 +6139,26 @@ qs("#pcwin .pchead").addEventListener("pointerdown", (event) => {
   addEventListener("pointermove", move);
   addEventListener("pointerup", up);
 });
-$("watchBig").onclick = () => {
-  const big = $("pcwin").classList.toggle("big");
+function pcWantBig() {
+  return !isM() && lsGet("rootv.pcBig", "1") !== "0";
+}
+function pcShrinkForNav() {
+  if (!$("pcwin").hidden && $("pcwin").classList.contains("big") && !macPipOn) {
+    pcSetBig(false, false);
+  }
+}
+function pcSetBig(want, save) {
+  const w = $("pcwin");
+  const big = typeof want === "boolean" ? want : !w.classList.contains("big");
+  w.classList.toggle("big", big);
   $("watchBig").innerHTML = ic(big ? "shrink" : "expand", 16);
   $("watchBig").setAttribute("aria-label", big ? "缩小" : "放大");
   $("watchBig").title = big ? "缩小（Esc）" : "放大";
-  renderPc();
-};
+  if (save !== false && !isM()) lsSet("rootv.pcBig", big ? "1" : "0");
+  if (watching) renderPc();
+  pcRemotePush(true);
+}
+$("watchBig").onclick = () => pcSetBig();
 
 // ======================================================================= 直播：分组 + 频道卡片 / 节目表
 
@@ -4918,8 +6180,104 @@ for (const b of qsa("#guideSpan [data-span]")) b.onclick = () => {
 };
 $("guideNow").onclick = () => guideToNow(true);
 
+let livePlat = lsGet("rootv.livePlat", "tv");
+const livePlatData = { bili: { items: null, error: "", at: 0, q: "", busy: false }, yt: { items: null, error: "", at: 0, q: "", busy: false } };
+let livePlatSig = "";
+function livePlatforms() {
+  const list = [["tv", "电视直播"]];
+  if (!isGuest()) {
+    list.push(["bili", "B 站直播"]);
+    if (data && data.youtube && !liteOff("youtube", EDITION)) list.push(["yt", "YouTube 直播"]);
+  }
+  return list;
+}
+function renderLivePlatChips() {
+  const box = $("livePlatChips");
+  if (!box) return;
+  const list = livePlatforms();
+  if (!list.some(([id]) => id === livePlat)) livePlat = "tv";
+  box.hidden = list.length < 2;
+  syncChipButtons(box, list.map(([id, t]) => ({ id, label: t })), livePlat, (x) => {
+    const b = el("button", "", x.label);
+    b.type = "button";
+    b.dataset.lplat = x.id;
+    b.setAttribute("aria-pressed", String(x.id === livePlat));
+    b.onclick = () => { livePlat = x.id; lsSet("rootv.livePlat", livePlat); renderLive(); };
+    return b;
+  });
+}
+async function loadPlatLive(plat, force) {
+  const st = livePlatData[plat];
+  if (!st || st.busy) return;
+  const q = ($("livePlatQ") ? $("livePlatQ").value.trim() : "");
+  if (!force && st.items !== null && st.q === q && Date.now() - st.at < 120000) { renderPlatLive(plat); return; }
+  st.busy = true;
+  st.q = q;
+  if (st.items === null) renderPlatLive(plat);
+  try {
+    const ep = plat === "bili" ? "api/live/bilibili" : "api/live/youtube";
+    const ans = await call("GET", ep + (q ? "?q=" + encodeURIComponent(q) : ""));
+    if (ans && ans.ok) { st.items = ans.items || []; st.error = ""; st.at = Date.now(); }
+    else if (st.items === null || force) { st.items = []; st.error = (ans && ans.error) || "取不到直播列表"; }
+  } catch (error) {
+    if (error instanceof SignedOut) { st.busy = false; signedOut(); return; }
+    if (st.items === null || force) { st.items = []; st.error = "网络不通"; }
+  }
+  st.busy = false;
+  if (route === "live" && livePlat === plat) renderPlatLive(plat);
+}
+function renderPlatLive(plat) {
+  const grid = $("livePlatGrid"), cnt = $("livePlatCount"), st = livePlatData[plat];
+  if (!grid || !st) return;
+  const items = st.items || [];
+  const sig = JSON.stringify([plat, !!(st.busy && !st.items), st.error || "", items]);
+  if (sig === livePlatSig && grid.childElementCount) return;
+  livePlatSig = sig;
+  if (st.busy && !st.items) { grid.innerHTML = skelCards(8); if (cnt) cnt.textContent = "读取中…"; return; }
+  if (st.error) { grid.innerHTML = `<p class="hint bad" style="grid-column:1/-1">${esc(st.error)}</p>`; if (cnt) cnt.textContent = ""; return; }
+  if (cnt) cnt.textContent = items.length ? `共 ${items.length} 个正在直播` : "";
+  if (!items.length) { grid.innerHTML = `<div class="empty" style="grid-column:1/-1"><b>没有找到正在直播的频道</b><p>换个关键词或点「刷新」再试。</p></div>`; return; }
+  const html = items.map((x) => {
+    const isBili = plat === "bili";
+    const playObj = isBili
+      ? { kind: "bililive", room: x.room, title: x.title, uname: x.uname }
+      : { kind: "ytlive", id: x.id, title: x.title, uname: x.uname };
+    const pid = reg({ id: `${plat}:${isBili ? x.room : x.id}`, kind: "live", title: x.title, subtitle: x.uname, art: { url: x.cover || "", ratio: "wide" }, play: playObj });
+    const countNum = isBili ? x.online : x.viewers;
+    const countText = countNum >= 10000 ? (countNum / 10000).toFixed(1) + " 万" : countNum ? String(countNum) : "";
+    const badges = '<span class="badge live">直播</span>'
+      + (x.followed ? '<span class="badge new" style="left:52px">关注</span>' : "")
+      + (countText ? `<span class="badge r num">${esc(countText)}</span>` : "");
+    const face = x.face ? `<img src="${esc(x.face)}" alt="" loading="lazy">` : avatarSVG(x.uname || "?", 20);
+    const meta = [x.uname || (isBili ? "B 站主播" : "YouTube"), x.area || ""].filter(Boolean).join(" · ");
+    return `<button type="button" class="card" data-play="${esc(pid)}" aria-label="播放直播 ${esc(x.title)}">
+      <span class="art">${art(x.title || x.uname || "直播", "w", { motif: 2 })}${imgTag(x.cover)}${badges}</span>
+      <span class="t">${esc(x.title)}</span>
+      <span class="who">${face}<span class="s">${esc(meta)}</span></span>
+    </button>`;
+  }).join("");
+  setKeepImgs(grid, html);
+}
+if ($("livePlatFresh")) $("livePlatFresh").onclick = () => { if (livePlat !== "tv") loadPlatLive(livePlat, true); };
+if ($("livePlatQ")) {
+  let lpqTimer = 0;
+  $("livePlatQ").addEventListener("input", () => {
+    clearTimeout(lpqTimer);
+    lpqTimer = setTimeout(() => { if (livePlat !== "tv") loadPlatLive(livePlat, true); }, 350);
+  });
+}
 function renderLive() {
   if (route !== "live" || !data) return;
+  renderLivePlatChips();
+  const isTv = livePlat === "tv";
+  if ($("liveSeg")) $("liveSeg").hidden = !isTv;
+  if ($("liveTvWrap")) $("liveTvWrap").hidden = !isTv;
+  if ($("livePlatBox")) $("livePlatBox").hidden = isTv;
+  if (!isTv) {
+    if ($("liveHint")) $("liveHint").textContent = livePlat === "bili" ? "B 站开播关注与热门直播间" : "YouTube 正在直播";
+    loadPlatLive(livePlat, false);
+    return;
+  }
   renderGroups();
   for (const b of qsa("#liveSeg [data-lv]")) b.setAttribute("aria-pressed", String(b.dataset.lv === liveView));
   $("liveGrid").hidden = liveView !== "grid";
@@ -4975,6 +6333,18 @@ function shownGroup() {
   }
   return liveGroups().find((g) => g.name === group) || null;
 }
+function syncChipButtons(box, items, activeId, makeBtn) {
+  const keys = items.map((x) => `${x.id}:${x.label}:${x.count === undefined ? "" : x.count}`).join("|");
+  if (box.dataset.keys === keys && box.children.length === items.length) {
+    items.forEach((x, idx) => {
+      const btn = box.children[idx];
+      if (btn) btn.setAttribute("aria-pressed", String(x.id === activeId));
+    });
+    return;
+  }
+  box.dataset.keys = keys;
+  box.replaceChildren(...items.map(makeBtn));
+}
 function renderGroups() {
   const groups = liveGroups();
   const names = groups.map((g) => g.name);
@@ -4984,15 +6354,14 @@ function renderGroups() {
   if (sig === groupsSig && box.childElementCount) return;
   groupsSig = sig;
   const fk = focusKey();
-  box.replaceChildren();
-  for (const g of groups) {
-    const b = el("button", "", g.name);
-    b.setAttribute("aria-pressed", String(g.name === group && !liveFilter));
-    b.appendChild(el("em", "", String(g.channels.length)));
-    b.dataset.k = "grp-" + g.name;
-    b.onclick = () => { group = g.name; liveFilter = $("liveFind").value = ""; closeGuidePop(true); renderLive(); loadEpg(); };
-    box.appendChild(b);
-  }
+  syncChipButtons(box, groups.map((g) => ({ id: g.name, label: g.name, count: g.channels.length })), liveFilter ? "" : group, (g) => {
+    const b = el("button", "", g.label);
+    b.setAttribute("aria-pressed", String(g.id === group && !liveFilter));
+    b.appendChild(el("em", "", String(g.count)));
+    b.dataset.k = "grp-" + g.id;
+    b.onclick = () => { group = g.id; liveFilter = $("liveFind").value = ""; closeGuidePop(true); renderLive(); loadEpg(); };
+    return b;
+  });
   restoreFocus(fk);
 }
 const isRelay = (id) => /^(up|sr|fv)\d\d$/.test(id) || id === "cast";
@@ -5363,7 +6732,7 @@ function renderEpisodes(scroll) {
   $("epName").textContent = eps.name;
   const to = currentTarget();
   $("epSum").textContent = "共 " + eps.total + " 集 · " + (eps.playing ? "正在播第 " + eps.playing + " 集" : "下次从第 " + eps.next + " 集播")
-    + (to === PC ? " · 点一集，在电脑上看这一集（不动小电视的进度）" : to ? " · 点一集，「" + targetName(to) + "」就从这一集播" : "");
+    + (to === PC ? " · 点一集，在" + localDeviceName() + "上看这一集（不动小电视的进度）" : to ? " · 点一集，「" + targetName(to) + "」就从这一集播" : "");
   const acts = $("epActs");
   if (!acts.childElementCount) {
     const n = eps.playing || eps.next || 1;
@@ -5379,7 +6748,7 @@ $("epList").onclick = async (event) => {
   const id = eps.id, name = eps.name;
   const item = { kind: "episode", channel: id, episode: n, title: name + " 第 " + n + " 集" };
   const to = currentTarget();
-  if (to && to !== PC && n === eps.playing && to === deviceId()) { toast("正在播这一集"); return; }
+  if (to && to !== PC && to !== REMOTE_PC && n === eps.playing && to === deviceId()) { toast("正在播这一集"); return; }
   if (to === PC || !to || !remember || !targetOnline(to)) { closeSheets(true); play(item, null, name + " 第 " + n + " 集"); return; }
   epPending = n;
   renderEpisodes(false);
@@ -5566,28 +6935,119 @@ function seriesPoster(s) {
   const p = s.progress;
   const badge = s.on_tv.length ? '<span class="badge live">正在播</span>' : p.finished ? '<span class="badge">看完了</span>'
     : p.new ? '<span class="badge new">更新</span>' : p.started ? `<span class="badge new">第 ${p.episode} 集</span>` : "";
+  const srcCls = s.site === "youtube" ? "yt" : "bili";
+  const srcLbl = s.site === "youtube" ? "YouTube" : "B 站";
   return `<a class="card p" href="#/series/${esc(s.id)}" data-k="sr-${esc(s.id)}" aria-label="${esc(s.name)}，${esc(seriesLine(p))}">
-    <span class="art">${art(s.name, "p", { title: s.name, kick: siteTag(s.site) })}${imgTag(s.art)}${badge}${p.started && !p.finished ? pbar(seriesPct(p)) : ""}</span>
+    <span class="art">${art(s.name, "p", { title: s.name })}${imgTag(s.art)}${badge}<span class="srcbadge ${srcCls}">${srcLbl}</span>${p.started && !p.finished ? pbar(seriesPct(p)) : ""}</span>
     <span class="t">${esc(s.name)}</span><span class="s">${esc(seriesLine(p))}</span></a>`;
 }
+function libChannelShowCard(s, fromRoute) {
+  const m = s.meta && s.meta.state === "matched" ? s.meta : null;
+  const sub = [s.year, m && m.rating ? "★ " + m.rating : "", (s.seasons > 1 ? s.seasons + " 季 · " : "") + libHave(s.count)].filter(Boolean).join(" · ");
+  const wait = s.pending ? '<span class="badge">待识别</span>' : "";
+  return `<button class="card p${s.playable ? "" : " dead"}" data-chlibshow="${esc(s.id)}" data-chback="${esc(fromRoute || "series")}" data-k="cls-${esc(s.id)}" aria-label="${esc(s.title)}，${libHave(s.count)}"><span class="art">${art(s.title, "p", { title: s.title })}${imgTag(s.art)}${wait}<span class="srcbadge lib">片库</span></span>
+    <span class="t">${esc(s.title)}</span><span class="s">${esc(sub)}</span></button>`;
+}
+function libChannelMovieCard(c, fromRoute) {
+  const no = c.playable ? "" : '<span class="badge">放不了</span>';
+  const m = c.meta && c.meta.state === "matched" ? c.meta : null;
+  const sub = [c.year, m && m.rating ? "★ " + m.rating : "", c.source || ""].filter(Boolean).join(" · ") || (c.ext || "").toUpperCase();
+  return `<button class="card p${c.playable ? "" : " dead"}" data-chlibitem="${esc(c.id)}" data-chback="${esc(fromRoute || "movies")}" data-k="clm-${esc(c.id)}" aria-label="${esc(c.title)}"><span class="art">${art(c.title, "p", { title: c.title })}${imgTag(c.art)}${no}<span class="srcbadge lib">片库</span></span>
+    <span class="t">${esc(c.title)}</span><span class="s">${esc(sub)}</span></button>`;
+}
+const CH_WEB_LABELS = { movie: "电影", series: "剧集", anime: "动画", video: "视频" };
+function webLibPlayItem(x) {
+  return { id: "wl:" + x.id, title: x.title || x.url, subtitle: webSiteName(x.site || webSiteKey(x.url)),
+           art: { url: x.thumb || "", ratio: "poster" }, play: { kind: "cast", url: x.url } };
+}
+function webLibCard(x) {
+  const item = webLibPlayItem(x);
+  const pid = reg(item);
+  const siteLbl = webSiteName(x.site || webSiteKey(x.url)) || "网址";
+  return `<button class="card p" data-play="${esc(pid)}" data-k="wl-${esc(x.id)}" aria-label="播放 ${esc(item.title)}"><span class="art">${art(item.title, "p", { title: item.title })}${imgTag(x.thumb)}<span class="srcbadge web">网址</span></span>
+    <span class="t">${esc(item.title)}</span><span class="s">${esc(siteLbl)}</span></button>`;
+}
+let seriesSrcFilter = lsGet("rootv.seriesSrc", "all");
 let seriesSig = "";
 function renderSeriesGrid() {
-  const grid = $("seriesGrid"), list = sw.list;
-  if (!list) { if (!grid.childElementCount) grid.innerHTML = '<p class="hint" style="grid-column:1/-1">正在读取…</p>'; return; }
-  const kinds = SERIES_KINDS.filter(([k]) => k === "all" || list.some((s) => seriesKind(s.progress) === k));
+  const grid = $("seriesGrid");
+  if (!grid) return;
+  const tracked = sw.list || [];
+  const libShows = (lib.data && lib.data.shows ? lib.data.shows : []).filter((s) => !s.pending);
+  const webShows = (webLib.items || []).filter((x) => x.channel === "series");
+  const loadingAll = !sw.list && !lib.data;
+  if (loadingAll) {
+    if (!grid.childElementCount) grid.innerHTML = '<p class="hint" style="grid-column:1/-1">正在读取…</p>';
+    return;
+  }
+  const sources = [
+    ["all", "全部片源", tracked.length + libShows.length + webShows.length],
+    ["library", "网盘片库", libShows.length],
+    ["bilibili", "B 站", tracked.filter((s) => s.site !== "youtube").length],
+    ["youtube", "YouTube", tracked.filter((s) => s.site === "youtube").length],
+    ["web", "网址片源", webShows.length],
+  ].filter(([id, , n]) => id === "all" || n > 0);
+  if (!sources.some(([id]) => id === seriesSrcFilter)) seriesSrcFilter = "all";
+
+  const showTracked = seriesSrcFilter === "all" || seriesSrcFilter === "bilibili" || seriesSrcFilter === "youtube";
+  const trackedSlice = showTracked ? tracked.filter((s) => seriesSrcFilter === "all" || (seriesSrcFilter === "youtube" ? s.site === "youtube" : s.site !== "youtube")) : [];
+  const kinds = SERIES_KINDS.filter(([k]) => k === "all" || trackedSlice.some((s) => seriesKind(s.progress) === k));
   if (!kinds.some(([k]) => k === sw.filter)) sw.filter = "all";
-  const shown = list.filter((s) => sw.filter === "all" || seriesKind(s.progress) === sw.filter);
-  const sig = JSON.stringify([list, sw.filter]);
+  const filteredTracked = trackedSlice.filter((s) => sw.filter === "all" || seriesKind(s.progress) === sw.filter);
+  const shownLib = (seriesSrcFilter === "all" || seriesSrcFilter === "library") ? libShows : [];
+  const shownWeb = (seriesSrcFilter === "all" || seriesSrcFilter === "web") ? webShows : [];
+
+  const sig = JSON.stringify([tracked.length, libShows.length, webShows.length, seriesSrcFilter, sw.filter,
+                            trackedSlice.map((s) => [s.id, s.progress]), libShows.map((s) => [s.id, s.count, s.art]), webShows.map((w) => w.id)]);
   if (sig === seriesSig && grid.childElementCount) return;
   seriesSig = sig;
   const fk = focusKey();
-  $("seriesChips").hidden = list.length < 2;
-  $("seriesChips").innerHTML = kinds.map(([k, t]) => `<button data-srk="${k}" data-k="srk-${k}" aria-pressed="${k === sw.filter}">${t} <em>${k === "all" ? list.length : list.filter((s) => seriesKind(s.progress) === k).length}</em></button>`).join("");
-  grid.innerHTML = !list.length
-    ? `<div class="empty" style="grid-column:1/-1"><div class="eic">${ic("series", 40)}</div><b>还没有剧</b><p>番剧、多集视频、合集、播放列表都行：每部剧是一个台，按顺序播，接着上次的地方。</p><a class="btn pri sm" href="#/search">去搜索里找</a></div>`
-    : shown.map(seriesPoster).join("");
+  const totalAll = tracked.length + libShows.length + webShows.length;
+  $("seriesCount").textContent = totalAll ? `共 ${totalAll} 部（片库 ${libShows.length} · 追剧 ${tracked.length}${webShows.length ? " · 网址 " + webShows.length : ""}）` : "";
+  if ($("seriesSourceChips")) {
+    $("seriesSourceChips").hidden = sources.length < 2;
+    syncChipButtons($("seriesSourceChips"), sources.map(([id, t, n]) => ({ id, label: t, count: n })), seriesSrcFilter, (x) => {
+      const b = el("button", "", x.label);
+      b.type = "button";
+      b.dataset.srsrc = x.id;
+      b.setAttribute("aria-pressed", String(x.id === seriesSrcFilter));
+      b.appendChild(el("em", "", String(x.count)));
+      return b;
+    });
+  }
+  $("seriesChips").hidden = !trackedSlice.length || seriesSrcFilter === "library" || seriesSrcFilter === "web";
+  syncChipButtons(
+    $("seriesChips"),
+    kinds.map(([k, t]) => ({ id: k, label: t, count: k === "all" ? trackedSlice.length : trackedSlice.filter((s) => seriesKind(s.progress) === k).length })),
+    sw.filter,
+    (x) => {
+      const b = el("button", "", x.label);
+      b.type = "button";
+      b.dataset.srk = x.id;
+      b.dataset.k = "srk-" + x.id;
+      b.setAttribute("aria-pressed", String(x.id === sw.filter));
+      b.appendChild(el("em", "", String(x.count)));
+      return b;
+    },
+  );
+
+  const cards = [
+    ...shownLib.map((s) => libChannelShowCard(s, "series")),
+    ...filteredTracked.map(seriesPoster),
+    ...shownWeb.map(webLibCard),
+  ];
+  grid.innerHTML = !cards.length
+    ? `<div class="empty" style="grid-column:1/-1"><div class="eic">${ic("series", 40)}</div><b>还没有剧集</b><p>网盘/本地片库里的剧集、B 站番剧、YouTube 播放列表与私人网址剧集都会汇聚在这里。</p><a class="btn pri sm" href="#/lib/local">去片库同步目录</a></div>`
+    : cards.join("");
   restoreFocus(fk);
 }
+if ($("seriesSourceChips")) $("seriesSourceChips").addEventListener("click", (event) => {
+  const t = event.target.closest("[data-srsrc]");
+  if (!t) return;
+  seriesSrcFilter = t.dataset.srsrc;
+  lsSet("rootv.seriesSrc", seriesSrcFilter);
+  renderSeriesGrid();
+});
 $("seriesChips").addEventListener("click", (event) => {
   const t = event.target.closest("[data-srk]");
   if (!t) return;
@@ -5595,6 +7055,109 @@ $("seriesChips").addEventListener("click", (event) => {
   lsSet("rootv.seriesFilter", sw.filter);
   renderSeriesGrid();
 });
+
+// ---- 电影 & 动画频道 ----
+const chState = { mSrc: "all", mQ: "", mSort: "added", aSrc: "all", aQ: "" };
+function isLibAnime(x) {
+  if (!x) return false;
+  if (x.category === "anime") return true;
+  const m = libMetaOf(x);
+  if (m && (m.genres || []).some((g) => /动画|Anime/i.test(g))) return true;
+  return /动画|番剧|动漫|anime|ova/i.test((x.folder || "") + " " + (x.title || "") + " " + (x.guess || ""));
+}
+function renderMovies() {
+  const box = $("moviesBox");
+  if (!box || route !== "movies") return;
+  const fk = focusKey();
+  const focusQ = document.activeElement && document.activeElement.id === "movieQ";
+  const caret = focusQ ? document.activeElement.selectionStart : 0;
+  const libMovies = (lib.data && lib.data.movies) || [];
+  const webMovies = (webLib.items || []).filter((x) => x.channel === "movie");
+  const sources = [
+    ["all", "全部片源", libMovies.length + webMovies.length],
+    ["library", "网盘片库", libMovies.length],
+    ["web", "网址片源", webMovies.length],
+  ].filter(([id, , n]) => id === "all" || n > 0);
+  if (!sources.some(([id]) => id === chState.mSrc)) chState.mSrc = "all";
+  const q = chState.mQ.trim().toLowerCase();
+  const hit = (t) => !q || String(t || "").toLowerCase().includes(q);
+  const shownLib = (chState.mSrc === "all" || chState.mSrc === "library")
+    ? libSort(libMovies.filter((c) => hit(c.title) || hit(c.guess)), chState.mSort) : [];
+  const shownWeb = (chState.mSrc === "all" || chState.mSrc === "web")
+    ? webMovies.filter((w) => hit(w.title) || hit(w.site)) : [];
+  let o = `<header class="ph"><h1 class="lt">电影</h1><p class="hint">网盘/本地电影与私人网址电影（共 ${libMovies.length + webMovies.length} 部）</p><span class="sp"></span>
+    <a class="ghost sm" href="#/lib/douban">豆瓣榜单</a><a class="ghost sm" href="#/lib/web">加网址片源</a><a class="ghost sm" href="#/lib/local">管理片源</a></header>`;
+  if (sources.length > 1) o += `<nav class="chips" style="margin:0 0 14px" aria-label="电影片源">${sources.map(([id, t, n]) => `<button type="button" data-msrc="${id}" aria-pressed="${id === chState.mSrc}">${t} <em>${n}</em></button>`).join("")}</nav>`;
+  o += `<div class="chbar"><input type="search" id="movieQ" placeholder="搜电影片名" value="${esc(chState.mQ)}" aria-label="搜电影片名">
+    <select class="field lsel" id="movieSort" aria-label="排序">${LIB_SORTS.map(([v, t]) => `<option value="${esc(v)}"${v === chState.mSort ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>
+    <small>显示 ${shownLib.length + shownWeb.length} 部</small></div>`;
+  if (!lib.data && !webLib.at) {
+    o += '<p class="hint">正在读取片库…</p>';
+  } else if (!shownLib.length && !shownWeb.length) {
+    o += `<div class="empty"><div class="eic">${ic("series", 40)}</div><b>${q ? "没有找到匹配的电影" : "还没有电影"}</b><p>在「私人片库」勾选网盘电影目录，或粘贴电影网址 / 直链加入片库。</p><a class="btn pri sm" href="#/lib/local">去片库管理</a></div>`;
+  } else {
+    o += `<div class="pgrid">${shownLib.map((c) => libChannelMovieCard(c, "movies")).join("")}${shownWeb.map(webLibCard).join("")}</div>`;
+  }
+  setKeepImgs(box, o);
+  if (focusQ && $("movieQ")) { $("movieQ").focus(); $("movieQ").setSelectionRange(caret, caret); }
+  else restoreFocus(fk);
+}
+function renderAnime() {
+  const box = $("animeBox");
+  if (!box || route !== "anime") return;
+  const fk = focusKey();
+  const focusQ = document.activeElement && document.activeElement.id === "animeQ";
+  const caret = focusQ ? document.activeElement.selectionStart : 0;
+  const libShows = (lib.data && lib.data.shows || []).filter((s) => !s.pending && isLibAnime(s));
+  const libMovies = (lib.data && lib.data.movies || []).filter(isLibAnime);
+  const isSeriesAnime = (s) => {
+    if (!s) return false;
+    if (s.category === "anime") return true;
+    if (s.category === "drama" || s.category === "movie") return false;
+    return /番|动漫|动画|动画片|葫芦|ova/i.test(s.name || "");
+  };
+  const biliAnime = (sw.list || []).filter(isSeriesAnime);
+  const webAnime = (webLib.items || []).filter((x) => x.channel === "anime");
+  const libTotal = libShows.length + libMovies.length;
+  const sources = [
+    ["all", "全部片源", libTotal + biliAnime.length + webAnime.length],
+    ["library", "网盘片库", libTotal],
+    ["bilibili", "B 站番剧", biliAnime.length],
+    ["web", "网址片源", webAnime.length],
+  ].filter(([id, , n]) => id === "all" || n > 0);
+  if (!sources.some(([id]) => id === chState.aSrc)) chState.aSrc = "all";
+  const q = chState.aQ.trim().toLowerCase();
+  const hit = (t) => !q || String(t || "").toLowerCase().includes(q);
+  const sLibShows = (chState.aSrc === "all" || chState.aSrc === "library") ? libShows.filter((s) => hit(s.title) || hit(s.guess)) : [];
+  const sLibMovies = (chState.aSrc === "all" || chState.aSrc === "library") ? libMovies.filter((c) => hit(c.title) || hit(c.guess)) : [];
+  const sBili = (chState.aSrc === "all" || chState.aSrc === "bilibili") ? biliAnime.filter((s) => hit(s.name)) : [];
+  const sWeb = (chState.aSrc === "all" || chState.aSrc === "web") ? webAnime.filter((w) => hit(w.title) || hit(w.site)) : [];
+  let o = `<header class="ph"><h1 class="lt">动画</h1><p class="hint">片库动漫 / 剧场版与 B 站番剧（共 ${libTotal + biliAnime.length + webAnime.length} 部）</p><span class="sp"></span>
+    <a class="ghost sm" href="#/lib/web">加网址片源</a><a class="ghost sm" href="#/lib/local">管理片源</a></header>`;
+  if (sources.length > 1) o += `<nav class="chips" style="margin:0 0 14px" aria-label="动画片源">${sources.map(([id, t, n]) => `<button type="button" data-asrc="${id}" aria-pressed="${id === chState.aSrc}">${t} <em>${n}</em></button>`).join("")}</nav>`;
+  o += `<div class="chbar"><input type="search" id="animeQ" placeholder="搜动画 / 番剧名" value="${esc(chState.aQ)}" aria-label="搜动画名"><small>显示 ${sLibShows.length + sLibMovies.length + sBili.length + sWeb.length} 部</small></div>`;
+  if (!lib.data && !sw.list) {
+    o += '<p class="hint">正在读取…</p>';
+  } else if (!sLibShows.length && !sLibMovies.length && !sBili.length && !sWeb.length) {
+    o += `<div class="empty"><div class="eic">${ic("star", 40)}</div><b>${q ? "没有找到匹配的动画" : "还没有动画内容"}</b><p>片库里的动画剧集/动画电影、B 站追番以及私人网址动画都会出现在这里。</p><a class="btn pri sm" href="#/search">去搜索 B 站番剧</a></div>`;
+  } else {
+    o += `<div class="pgrid">${sLibShows.map((s) => libChannelShowCard(s, "anime")).join("")}${sLibMovies.map((c) => libChannelMovieCard(c, "anime")).join("")}${sBili.map(seriesPoster).join("")}${sWeb.map(webLibCard).join("")}</div>`;
+  }
+  setKeepImgs(box, o);
+  if (focusQ && $("animeQ")) { $("animeQ").focus(); $("animeQ").setSelectionRange(caret, caret); }
+  else restoreFocus(fk);
+}
+$("moviesBox").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-msrc]");
+  if (b) { chState.mSrc = b.dataset.msrc; renderMovies(); }
+});
+$("moviesBox").addEventListener("input", (e) => { if (e.target.id === "movieQ") { chState.mQ = e.target.value; renderMovies(); } });
+$("moviesBox").addEventListener("change", (e) => { if (e.target.id === "movieSort") { chState.mSort = e.target.value; renderMovies(); } });
+$("animeBox").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-asrc]");
+  if (b) { chState.aSrc = b.dataset.asrc; renderAnime(); }
+});
+$("animeBox").addEventListener("input", (e) => { if (e.target.id === "animeQ") { chState.aQ = e.target.value; renderAnime(); } });
 
 // ---- 资料页：打开、取数据、画 ----
 
@@ -5982,8 +7545,13 @@ function aggRow(x, first) {
     // 片库：剧打开选集页，电影和其他视频打开资料页（renderLib 的 lib.show / lib.item）。
     attr = x.open.show ? `data-aggshow="${esc(x.open.show)}"` : `data-aggitem="${esc(x.open.item)}"`;
     look = `<span class="art p">${art(x.title, "p", { kick: "片库" })}${imgTag(x.art)}</span>`;
-    sub = [AGG_LIB_KIND[x.kind] || "片库", x.year, x.count ? x.count + " 集" : ""].filter(Boolean).join(" · ");
+    sub = [AGG_LIB_KIND[x.kind] || "片库", x.year, x.count ? x.count + " 集" : "", x.source, x.folder ? libFolderName(x.folder) : ""].filter(Boolean).join(" · ");
     label = x.title + "，打开";
+    const rowBtn = `<button class="hrow" ${attr} data-k="q-${esc(x.id)}"${first ? " data-aggfirst" : ""} aria-label="${esc(label)}">${look}<span class="htx"><b>${esc(x.title)}</b><small>${esc(sub)}</small></span>${badge}${first ? '<kbd class="aggkey" aria-hidden="true">回车</kbd>' : ""}</button>`;
+    if (x.source_id) {
+      return `<div class="hitem aggitem">${rowBtn}<button type="button" class="ghost sm aggdir" data-aggfolder="${esc(x.source_id)}" data-folder="${esc(x.folder || "")}">打开目录</button></div>`;
+    }
+    return rowBtn;
   }
   return `<button class="hrow" ${attr} data-k="q-${esc(x.id)}"${first ? " data-aggfirst" : ""} aria-label="${esc(label)}">${look}<span class="htx"><b>${esc(x.title)}</b><small>${esc(sub)}</small></span>${badge}${first ? '<kbd class="aggkey" aria-hidden="true">回车</kbd>' : ""}</button>`;
 }
@@ -6005,7 +7573,14 @@ function renderAgg() {
 }
 $("aggHits").addEventListener("click", (event) => {
   const t = event.target.closest("button");
-  if (!t || !(t.dataset.aggshow || t.dataset.aggitem)) return;
+  if (!t) return;
+  if (t.dataset.aggfolder) {
+    lib.show = ""; lib.item = ""; lib.match = null; lib.more = false; lib.season = 0; lib.view = "folders";
+    loadLibBrowse(t.dataset.aggfolder, t.dataset.folder || "", lib.browse.sort);
+    location.hash = "#/lib/local";
+    return;
+  }
+  if (!(t.dataset.aggshow || t.dataset.aggitem)) return;
   lib.show = t.dataset.aggshow || ""; lib.item = t.dataset.aggitem || ""; lib.match = null; lib.more = false; lib.season = 0;
   location.hash = "#/lib/local";
 });
@@ -7486,7 +9061,7 @@ function ysubProgress(job) {
   loadHome(true);
 }
 
-// ---------- 让手机登录：一次性的手机登录链接（5 分钟、只能用一次），手机用相机扫码在 Safari 里打开。 ----------
+// ---------- 让手机登录 & 局域网一键重连审批 ----------
 let phoneRun = 0;
 async function phoneLink() {
   let answer;
@@ -7497,8 +9072,17 @@ async function phoneLink() {
   const box = el("div", "qrbox");
   box.innerHTML = answer.svg;   // 服务器画的二维码，只有数字和固定颜色
   const state = el("p", "", "5 分钟内有效，只能用一次。");
-  const how = [el("p", "", "用手机相机扫这个二维码，在打开的 Safari（或手机浏览器）里点「在这台手机上登录」，再「添加到主屏幕」。"),
-               el("p", "", "扫不了的话，在手机浏览器里打开 " + answer.typed + "，输入："), el("div", "pcode", answer.code)];
+  const urls = el("div", "pqr-urls");
+  const friendly = answer.friendly_url || (data && data.friendly_url) || "";
+  const makeUrlRow = (label, url) => {
+    const r = el("div", "pqr-url");
+    r.append(el("span", "", label), el("code", "", url), button("复制", "ghost sm", () => copyText(url)));
+    return r;
+  };
+  if (friendly) urls.appendChild(makeUrlRow("固定域名", friendly));
+  urls.appendChild(makeUrlRow("局域网码页", answer.typed));
+  const how = [el("p", "", "用手机相机扫这个二维码，点「在这台手机上登录」即可使用；添加到主屏幕后点图标直达。"),
+               urls, el("p", "", "扫不了的话，在手机浏览器打开上面的地址，输入 8 位登录码："), el("div", "pcode", answer.code)];
   const finish = (text, live) => {
     for (const node of [box, ...how]) node.hidden = true;
     box.replaceChildren();
@@ -7506,8 +9090,8 @@ async function phoneLink() {
     state.textContent = text;
   };
   const row = el("div", "row");
-  row.append(button("关闭", "go", closeOverlays));
-  modal("让手机登录", box, ...how, state, el("p", "", "只给你自己的手机用：有这个码的人能以你的身份登录。"), row);
+  row.append(button("刷新二维码", "ghost", () => phoneLink()), button("关闭", "go", closeOverlays));
+  modal("手机遥控 · 扫码即连", box, ...how, state, el("p", "", "只给你自己的手机用：有这个码的人能以你的身份登录。"), row);
   const until = Date.now() + answer.ttl * 1000;
   while (run === phoneRun && !$("modal").hidden) {
     await sleep(2000);
@@ -7516,18 +9100,90 @@ async function phoneLink() {
     try { status = await call("GET", "api/phone-link/status?poll=" + encodeURIComponent(answer.poll)); }
     catch (error) { if (error instanceof SignedOut) { signedOut(); return; } continue; }
     if (status.state === "used") {
-      finish("手机已经登录了（" + status.phone + (status.network ? "，" + status.network : "") + "）。可以关掉这个窗口。", true);
+      finish("手机已经连上了（" + status.phone + (status.network ? "，" + status.network : "") + "）。", true);
+      toast("手机已连上（" + status.phone + "）");
+      loadTargets();
+      targetSessionsAt = 0;
       if (route === "settings") loadSessions();
+      setTimeout(() => { if (run === phoneRun && !$("modal").hidden) closeOverlays(); }, 1000);
       return;
     }
     if (status.state === "expired" || Date.now() > until) {
-      finish("过期了。需要的话再点一次「让手机登录」。", false);
+      finish("过期了。需要的话点「刷新二维码」。", false);
       return;
     }
   }
 }
 $("phoneLink1").onclick = phoneLink;
 $("phoneLink2").onclick = phoneLink;
+
+const lanAuth = { items: [], timer: 0, off: false };
+function stopLanAuth() {
+  clearTimeout(lanAuth.timer);
+  lanAuth.timer = 0;
+  lanAuth.items = [];
+  const bar = $("lanAuthBar");
+  if (bar) { bar.hidden = true; bar.replaceChildren(); }
+}
+function startLanAuth() {
+  lanAuth.off = false;
+  clearTimeout(lanAuth.timer);
+  if (!me || isGuest()) return;
+  pollLanAuth();
+}
+function renderLanAuth() {
+  const bar = $("lanAuthBar");
+  if (!bar) return;
+  if (!lanAuth.items.length || !me || isGuest()) {
+    bar.hidden = true;
+    bar.replaceChildren();
+    return;
+  }
+  bar.hidden = false;
+  bar.innerHTML = `<b>有手机请求连接家里的小鼠电视</b>` + lanAuth.items.map((item) => `
+    <div class="lanauth-row">
+      <span class="lcode">${esc(item.code)}</span>
+      <span class="ltx"><b>${esc(item.device || "手机")}</b><small>来自 ${esc(item.ip || "局域网")} · ${Math.max(1, Math.round((item.expires_in || 0) / 60))} 分钟内有效</small></span>
+      <span class="lacts">
+        <button type="button" class="btn pri sm" data-lanaccept="${esc(item.req_id)}">允许连接</button>
+        <button type="button" class="ghost sm" data-landeny="${esc(item.req_id)}">拒绝</button>
+      </span>
+    </div>`).join("");
+}
+async function pollLanAuth() {
+  clearTimeout(lanAuth.timer);
+  if (lanAuth.off || !me || isGuest()) return;
+  if (!$("app").hidden && !document.hidden) {
+    try {
+      const resp = await fetch("api/lan-auth/pending", { credentials: "same-origin", cache: "no-store" });
+      if (resp.status === 404) { lanAuth.off = true; stopLanAuth(); return; }
+      if (resp.ok) {
+        const ans = await resp.json();
+        if (ans && ans.ok) { lanAuth.items = ans.items || []; renderLanAuth(); }
+      }
+    } catch (e) { /* ignore transient error */ }
+  }
+  lanAuth.timer = setTimeout(pollLanAuth, 4000);
+}
+$("lanAuthBar").addEventListener("click", async (event) => {
+  const btn = event.target.closest("button");
+  if (!btn) return;
+  const acceptId = btn.dataset.lanaccept, denyId = btn.dataset.landeny;
+  const reqId = acceptId || denyId;
+  if (!reqId) return;
+  btn.disabled = true;
+  try {
+    const ans = await call("POST", "api/lan-auth/decide", { req_id: reqId, accept: !!acceptId });
+    if (!ans || !ans.ok) toast((ans && ans.error) || "操作没成功", true);
+    else toast(acceptId ? "已允许这台手机连接" : "已拒绝请求");
+    lanAuth.items = lanAuth.items.filter((x) => x.req_id !== reqId);
+    renderLanAuth();
+    if (route === "settings") loadSessions();
+  } catch (error) {
+    if (error instanceof SignedOut) signedOut();
+    else toast("网络不通", true);
+  }
+});
 
 // ======================================================================= 自己账号的几排、我的关注
 // 接口见 server/relay/accountfeeds.py、follows.py：家庭服务器和电脑客户端才有（/api/state 的 feeds），云端没有，
@@ -7682,9 +9338,57 @@ function webItem(x, siteKey) {
            play: { kind: "cast", url: x.url } };
 }
 // ---- 「网站」的纯函数到此
-const webState = { busy: false, answer: null, error: "", asked: "" };
+const webState = { busy: false, answer: null, error: "", asked: "", sniffUrl: "" };
+const webLib = { items: [], busy: false, at: 0 };
+const hasMacSniff = () => !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rootvWindow);
+function openMacSniff(rawUrl) {
+  const url = webUrlOf(rawUrl);
+  if (!url) { toast("请先粘贴 http:// 或 https:// 开头的网页地址", true); return; }
+  if (!hasMacSniff()) { toast("应用内捕获视频流需要在 macOS 版 RooTV 客户端里使用", true); return; }
+  webState.sniffUrl = url;
+  window.webkit.messageHandlers.rootvWindow.postMessage({ action: "sniff", url });
+}
 function webOn() { return !!(data && data.websites) && !isGuest() && !liteOff("youtube", EDITION); }
-function webOpen() { webRender(); setTimeout(() => { if (route === "web" && !webState.answer) $("webUrl").focus(); }, 60); }
+function webOpen() {
+  if ($("webSniffTop")) $("webSniffTop").hidden = !hasMacSniff();
+  webRender();
+  setTimeout(() => { if (route === "lib" && libTab === "web" && !webState.answer && $("webUrl")) $("webUrl").focus(); }, 60);
+}
+async function loadWebLib(force) {
+  if (!me || isGuest() || webLib.busy || (!force && webLib.at && Date.now() - webLib.at < 8000)) return;
+  webLib.busy = true;
+  try {
+    const ans = await call("GET", "api/library/web-items");
+    if (ans && ans.ok) { webLib.items = ans.items || []; webLib.at = Date.now(); }
+  } catch (_) { /* 访客或云端无此接口 */ }
+  finally { webLib.busy = false; }
+  renderWebLib();
+  if (route === "movies") renderMovies();
+  if (route === "series" && !detailRoute()) renderSeriesGrid();
+  if (route === "anime") renderAnime();
+  if (route === "home" && homeData) renderHome();
+}
+function renderWebLib() {
+  const box = $("webLibBox");
+  if (!box) return;
+  const items = webLib.items || [];
+  let o = `<div class="h2"><h2>已收进私人片库的网址片源</h2><small>${items.length}</small></div>`;
+  if (!items.length) {
+    o += '<p class="hint">还没有存入私人片库的网址片源：在上面粘贴视频链接解析（或在应用内打开网页捕获）后点「加入片库」，就会自动出现在对应的「电影 / 剧集 / 动画」频道里。</p>';
+  } else {
+    const canSniff = hasMacSniff();
+    o += `<div class="weblib-list">${items.map((x) => {
+      const pid = reg(webLibPlayItem(x));
+      const thumb = x.thumb ? `<img src="${esc(x.thumb)}" alt="" loading="lazy">` : ic("link", 18);
+      const ch = CH_WEB_LABELS[x.channel] || "视频";
+      const meta = [ch, webSiteName(x.site || webSiteKey(x.url)), x.added ? ago(x.added) : ""].filter(Boolean).join(" · ");
+      const sniffBtn = canSniff && x.page_url ? `<button type="button" class="ghost sm" data-websniff="${esc(x.page_url)}" title="从原网页重新捕获视频流">重抓流</button>` : "";
+      return `<div class="lfile"><span class="lfthumb">${thumb}</span><span class="lftx"><b title="${esc(x.url)}">${esc(x.title)}</b><small>${esc(meta)}</small></span>
+        <span class="lfacts"><button type="button" class="btn pri sm" data-play="${esc(pid)}">播放</button>${sniffBtn}<button type="button" class="ghost sm red" data-weblibdel="${esc(x.id)}">移出</button></span></div>`;
+    }).join("")}</div>`;
+  }
+  setKeepImgs(box, o);
+}
 async function webLookup(text) {
   const url = webUrlOf(text);
   if (!url) { webState.error = "请粘贴 http:// 或 https:// 开头的视频网址"; webState.answer = null; webRender(); return; }
@@ -7699,27 +9403,129 @@ async function webLookup(text) {
   webRender();
 }
 function webRender() {
-  if (route !== "web") return;
+  if (!(route === "lib" && libTab === "web") && route !== "web") return;
+  if ($("webSniffTop")) $("webSniffTop").hidden = !hasMacSniff();
   const w = webState, a = w.answer;
   let o = "";
   if (w.busy) o += `<p class="hint">正在解析（第一次要几秒到十几秒）…</p><div class="wgrid">${skelCards(1)}</div>`;
-  else if (w.error) o += `<p class="hint bad">${esc(w.error)}</p>`;
-  else if (a && a.kind === "video") {
+  else if (w.error) {
+    o += `<p class="hint bad">${esc(w.error)}</p>`;
+    if (hasMacSniff() && w.asked) {
+      o += `<div class="weblib-sniff"><div class="tx"><b>在应用内打开原网页并捕获视频流</b><small>内置窗口打开网页后，如有验证/登录请自行操作并点播放，加载到 .m3u8 / .mp4 后自动抓取回这里。</small></div>
+        <button type="button" class="btn pri sm" data-websniff="${esc(w.asked)}">应用内打开并捕获流</button></div>`;
+    }
+  } else if (a && a.kind === "video") {
     const item = webItem({ url: a.url, title: a.title, duration: a.duration, thumb: a.thumb, uploader: a.uploader }, a.site_key);
     const id = reg(item);
-    o += `<div class="webone"><div class="wgrid">${cardFeed(item)}</div><div class="webact"><h2>${esc(a.title || a.url)}</h2>
-      <p class="hint">${esc([webSiteName(a.site_key), a.uploader, a.duration ? clock(a.duration) : ""].filter(Boolean).join(" · "))}</p>
-      <div class="inline">${splitHTML(id, "播放")}</div></div></div>`;
+    const durBadge = a.duration ? `<span class="badge r b">${esc(clock(a.duration))}</span>` : "";
+    const cover = a.thumb
+      ? `<img src="${esc(a.thumb)}" alt="">`
+      : `<span class="webthumb-ph">${ic("play", 34)}</span>`;
+    o += `<div class="webone">
+      <button type="button" class="webthumb" data-play="${esc(id)}" aria-label="播放 ${esc(a.title || a.url)}">${cover}${durBadge}<span class="webthumb-play" aria-hidden="true">${ic("play", 22)}</span></button>
+      <div class="webact">
+        <h2>${esc(a.title || a.url)}</h2>
+        <p class="hint">${esc([webSiteName(a.site_key), a.uploader, a.duration ? clock(a.duration) : "", a.captured ? "应用内已捕获视频流" : ""].filter(Boolean).join(" · "))}</p>
+        <div class="webacts">${splitHTML(id, "播放")}</div>
+        <div class="weblib-add">
+          <div class="weblib-add-h"><b>加入私人片库</b><small>存进对应频道，下次直接在「电影 / 剧集 / 动画」里点播</small></div>
+          <div class="weblib-add-row"><input id="webSaveTitle" type="text" maxlength="120" value="${esc(a.title || a.url)}" placeholder="片名"><select class="field" id="webSaveChannel" aria-label="加入哪个频道"><option value="movie">电影</option><option value="series">剧集</option><option value="anime">动画</option><option value="video">视频</option></select><button type="button" class="btn pri sm" id="webSaveBtn">加入片库</button></div>
+        </div>
+      </div>
+    </div>`;
   } else if (a && a.kind === "list") {
     o += `<h2 class="webh">${esc(a.title || "列表")} <small>${esc([webSiteName(a.site_key), a.uploader, a.entries.length + " 个视频"].filter(Boolean).join(" · "))}</small></h2>`;
     o += a.entries.length ? `<div class="wgrid">${a.entries.map((e) => cardFeed(webItem(e, webSiteKey(e.url) || a.site_key))).join("")}</div>`
       : `<p class="hint">这个列表里没有能放的视频。</p>`;
   } else {
-    o += `<div class="wgrid">${noteCard("play", "粘贴网址", "yt-dlp 认得的网站都行：央视网、西瓜视频、AcFun、Dailymotion、Vimeo……要登录的网站请管理员在「设置 → 其他网站」导入 cookies。有版权加密（DRM）的会员视频放不了。")}</div>`;
+    o += `<div class="webtip"><span class="webtip-ic" aria-hidden="true">${ic("play", 18)}</span><div class="webtip-tx"><b>粘贴网址或直链，或使用应用内捕获</b><p>支持常见视频站、.m3u8 / .mp4 直链；遇到 Cloudflare 验证的影视站，点右侧「应用内打开并捕获流」，在窗口里点一下播放即可自动抓取。</p></div></div>`;
   }
   $("webOut").innerHTML = o;
   $("webGo").disabled = w.busy;
+  renderWebLib();
 }
+if ($("webSniffTop")) $("webSniffTop").onclick = () => openMacSniff($("webUrl").value);
+$("webOut").addEventListener("click", async (event) => {
+  const sn = event.target.closest("[data-websniff]");
+  if (sn) { openMacSniff(sn.dataset.websniff); return; }
+  if (event.target.id !== "webSaveBtn" || !webState.answer) return;
+  const a = webState.answer;
+  const btn = event.target;
+  const title = ($("webSaveTitle") && $("webSaveTitle").value.trim()) || a.title || a.url;
+  const channel = ($("webSaveChannel") && $("webSaveChannel").value) || "movie";
+  btn.disabled = true;
+  try {
+    const ans = await call("POST", "api/library/web-items", {
+      url: a.url, title, channel, thumb: a.thumb || "", site: a.site_key || "",
+      referer: a.referer || "", page_url: a.page_url || "", stream_kind: a.stream_kind || "",
+      duration: Number(a.duration) || 0,
+    });
+    btn.disabled = false;
+    if (!ans || !ans.ok) { toast((ans && ans.error) || "没存成", true); return; }
+    webLib.items = ans.items || webLib.items;
+    webLib.at = Date.now();
+    toast("已加入私人片库（" + (CH_WEB_LABELS[channel] || "片库") + "）");
+    renderWebLib();
+  } catch (error) {
+    btn.disabled = false;
+    if (error instanceof SignedOut) signedOut(); else toast("网络不通", true);
+  }
+});
+$("webLibBox").addEventListener("click", async (event) => {
+  const sn = event.target.closest("[data-websniff]");
+  if (sn) { openMacSniff(sn.dataset.websniff); return; }
+  const b = event.target.closest("[data-weblibdel]");
+  if (!b) return;
+  if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "确定移出？"; setTimeout(() => { if (b.isConnected) { b.dataset.sure = ""; b.textContent = "移出"; } }, 4000); return; }
+  b.disabled = true;
+  try {
+    const ans = await call("POST", "api/library/web-items/delete", { id: b.dataset.weblibdel });
+    b.disabled = false;
+    if (ans && ans.ok) { webLib.items = ans.items || []; webLib.at = Date.now(); toast("已移出网址片源"); renderWebLib(); }
+    else toast((ans && ans.error) || "没移出", true);
+  } catch (error) {
+    b.disabled = false;
+    if (error instanceof SignedOut) signedOut(); else toast("网络不通", true);
+  }
+});
+addEventListener("rootv-web-sniff", async (event) => {
+  const d = event.detail || {};
+  if (!d.url) return;
+  if (route !== "lib" || libTab !== "web") location.hash = "#/lib/web";
+  webState.busy = true;
+  webState.error = "";
+  webState.asked = d.pageUrl || d.url;
+  if ($("webUrl") && d.pageUrl) $("webUrl").value = d.pageUrl;
+  webRender();
+  let ans;
+  try {
+    ans = await call("POST", "api/websites/capture", {
+      url: d.url,
+      kind: d.kind || "",
+      title: d.title || "",
+      thumb: d.thumb || "",
+      referer: d.referer || "",
+      page_url: d.pageUrl || "",
+      user_agent: d.userAgent || "",
+      duration: Number(d.duration) || 0,
+    });
+  } catch (error) {
+    webState.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    else { webState.error = "登记捕获的视频流时网络不通"; webRender(); }
+    return;
+  }
+  webState.busy = false;
+  if (!ans || !ans.ok) {
+    webState.answer = null;
+    webState.error = (ans && ans.error) || "无法登记捕获到的视频流";
+  } else {
+    webState.answer = ans;
+    webState.error = "";
+    toast("已捕获视频流，可直接播放或加入私人片库");
+  }
+  webRender();
+});
 $("webForm").addEventListener("submit", (event) => { event.preventDefault(); webLookup($("webUrl").value); });
 $("webUrl").addEventListener("paste", () => setTimeout(() => webLookup($("webUrl").value), 0));
 
@@ -7792,6 +9598,7 @@ const fp = { bili: { items: [], page: 0, more: true, busy: false, state: "", mes
 // 配了 YouTube（GET api/feeds 的 youtube.shown）。
 function fpTab(id) {
   if (id === "web") return webOn();
+  if (id === "videos") return !isGuest();
   if (id === "bili") return feedsOn();
   if (id === "yt") return feedsOn() && !!(feedsInfo && feedsInfo.youtube && feedsInfo.youtube.shown) && !liteOff("youtube", EDITION);
   return true;
@@ -7891,7 +9698,7 @@ function feedShelves() {
     if (r.state === "hidden") continue;
     if (r.state === "login") { o += login(r.need, r.message); continue; }
     const a = feedRows[r.id];
-    if (!a || (!a.items.length && a.state === "loading")) { o += shelf(r.title, "正在加载…", skelCards(4)); continue; }
+    if (!a || (!a.items.length && a.state === "loading")) { o += shelf(r.title, "正在加载…", skelCards(8)); continue; }
     if (a.state === "hidden") continue;
     if (a.state === "login") { o += login(a.need || (r.id.startsWith("yt") ? "youtube" : "bili"), a.message); continue; }
     if (!a.items.length) {
@@ -8038,7 +9845,7 @@ $("fwSync").onclick = () => busy($("fwSync"), async () => {
 // 「片库」那个标签是自己在我的片库里看过的（GET api/library/history，library.py 的 history；电脑上、小电视上看的都在，
 // 一集一行）：点了从看到的地方接着放，看完了的从头放（服务器按 home.finished 定）；每行的 × 删一条，「清空片库历史」
 // 两步确认后清掉（只是记录，片子不动）。「全部」里和 B 站的按时间穿插，封面上标「片库」。
-const LIB_TABS = [["history", "历史", "hist"], ["local", "我的片库", "lib"], ["douban", "豆瓣", "star"]];
+const LIB_TABS = [["local", "我的片库", "lib"], ["web", "网址片源", "link"], ["history", "历史", "hist"], ["douban", "豆瓣", "star"]];
 const HIST_KINDS = [["all", "全部"], ["video", "视频"], ["pgc", "剧集·番剧"], ["yt", "YouTube"], ["lib", "片库"]];
 // ---- 片库播放历史的几个纯函数（tests/console_libhist_test.mjs 截出这一段单独测）----
 // 片库的一行 → 「历史」那样的一条（histRow 画）：标题「X医生 · 第 2 季 第 5 集」（片库里这部剧不止一季才写第几季），
@@ -8072,7 +9879,7 @@ let libTab = "", libNavHTML = "", histTimer = 0;
 function libNav() {
   if (!me) return;
   const want = route === "lib" ? routeParts()[1] || "" : "";
-  const cur = LIB_TABS.some(([id]) => id === want) ? want : "history";
+  const cur = LIB_TABS.some(([id]) => id === want) ? want : "local";
   const html = LIB_TABS.map(([id, t, i]) => `<a href="#/lib/${id}" data-k="lib-${id}"${id === cur ? ' aria-current="page"' : ""}>${ic(i, 16)}${t}</a>`).join("");
   if (html !== libNavHTML) {
     const k = focusKey();
@@ -8082,7 +9889,12 @@ function libNav() {
   for (const pane of qsa("#app .lpane")) pane.hidden = pane.dataset.pane !== cur;
   libTab = cur;
   if (cur === "history") { renderHist(); loadHist(false); loadLibHist(false); }
-  if (cur === "local") { renderLib(); loadLib(false); loadDrive(); }
+  if (cur === "web") { webOpen(); loadWebLib(false); }
+  if (cur === "local") {
+    renderLib(); loadLib(false); loadDrive();
+    if (lib.view === "folders") loadLibBrowse(lib.browse.source, lib.browse.dir, lib.browse.sort);
+    if (lib.view === "recent") loadLibRecent(false);
+  }
   if (cur === "douban") dbRoute();
 }
 // YouTube 观看记录（管理员、YouTube 开着）：就是首页那一排（feedRows.yt_history），在这里多一个标签。
@@ -8281,9 +10093,105 @@ $("histSync").onclick = (event) => setFeedSetting("writeback", event.currentTarg
 // 中转缩好画面推过去（library.py 的 play_tv）。只有里面没有画面也没有声音的标「放不了」。家里人都能看，访客没有这一页。
 const lib = { data: null, busy: false, at: 0, q: "", show: "", item: "", season: 0, kind: "webdav", form: false, timer: 0, failed: false,
               match: null, more: false, tmdbForm: false, sort: "added", genre: "", country: "", going: false,
-              ver: "", asg: null, vsel: {}, vadj: null };
+              ver: "", asg: null, vsel: {}, vadj: null,
+              view: "all", manage: false, cat: "",
+              browse: { source: "", dir: "", sort: "recent", data: null, busy: false, error: "" },
+              recent: { items: null, busy: false, error: "", at: 0 },
+              dirPick: null };
+async function loadLibDirs(sid, relDir) {
+  const dp = lib.dirPick || { sid, name: "", dir: "", breadcrumbs: [], dirs: [], selected: new Set(), busy: false, saving: false, error: "" };
+  dp.sid = sid;
+  dp.dir = relDir || "";
+  dp.busy = true;
+  dp.error = "";
+  lib.dirPick = dp;
+  renderLib();
+  try {
+    const ans = await call("GET", "api/admin/library/dirs?" + new URLSearchParams({ id: sid, dir: dp.dir }));
+    if (lib.dirPick !== dp) return;
+    if (!ans || !ans.ok) { dp.error = (ans && ans.error) || "读取目录失败"; }
+    else {
+      dp.name = ans.source_name || dp.name;
+      dp.dir = ans.dir || "";
+      dp.breadcrumbs = ans.breadcrumbs || [];
+      dp.dirs = ans.dirs || [];
+      if (!dp._init) { dp.selected = new Set(ans.paths || []); dp._init = true; }
+    }
+  } catch (error) {
+    if (lib.dirPick !== dp) return;
+    dp.error = error instanceof SignedOut ? "登录已失效" : "网络不通";
+  }
+  dp.busy = false;
+  renderLib();
+}
+function libDirCovered(path, selected) {
+  for (const r of selected) { if (r !== path && path.startsWith(r + "/")) return true; }
+  return false;
+}
+function libDirPickerHTML() {
+  const dp = lib.dirPick;
+  if (!dp || !dp.sid) return "";
+  const sel = [...dp.selected].sort();
+  const tags = sel.length
+    ? sel.map((p) => `<span class="ldirtag"><span>${esc(p)}</span><button type="button" data-ldpuncheck="${esc(p)}" aria-label="移除 ${esc(p)}">×</button></span>`).join("")
+      + `<button type="button" class="ghost sm" data-ldpclear="1">清空（全盘同步）</button>`
+    : '<span class="hint">当前未限制目录（同步整个来源）</span>';
+  const crumbs = [`<button type="button" data-ldpnav=""${!dp.dir ? ' aria-current="location"' : ""}>根目录</button>`]
+    .concat((dp.breadcrumbs || []).map((c) => `<i>/</i><button type="button" data-ldpnav="${esc(c.path)}"${c.path === dp.dir ? ' aria-current="location"' : ""}>${esc(c.name)}</button>`));
+  let body = "";
+  if (dp.busy && !dp.dirs.length) body = '<p class="hint">正在读取目录…</p>';
+  else if (dp.error) body = `<p class="hint bad">${esc(dp.error)}</p>`;
+  else if (!dp.dirs.length) body = '<p class="hint">这个目录下面没有子文件夹。</p>';
+  else {
+    body = `<div class="ldirrows">${dp.dirs.map((d) => {
+      const covered = libDirCovered(d.path, dp.selected);
+      const checked = dp.selected.has(d.path) || covered;
+      return `<div class="ldirrow"><label><input type="checkbox" data-ldpchk="${esc(d.path)}"${checked ? " checked" : ""}${covered ? " disabled" : ""}><span>${esc(d.name)}</span></label>${covered ? '<small class="cov">已随上级目录同步</small>' : ""}<button type="button" class="ghost sm" data-ldpnav="${esc(d.path)}">进入 ›</button></div>`;
+    }).join("")}</div>`;
+  }
+  return `<div class="ldirpick"><div class="ldirhead"><b>选择「${esc(dp.name || "来源")}」要同步的目录</b><small>勾选只收进私人片库的文件夹（网盘太大时很实用）</small></div>
+    <div class="ldirtags">${tags}</div><div class="lcrumbs">${crumbs.join("")}</div>${body}
+    <div class="inline"><button type="button" class="btn pri sm" data-ldpsave="1"${dp.saving ? " disabled" : ""}>${dp.saving ? "正在保存…" : "保存并立即扫描"}</button><button type="button" class="ghost sm" data-ldpx="1">取消</button></div></div>`;
+}
+async function loadLibBrowse(source, dir, sort) {
+  const b = lib.browse;
+  b.source = source || "";
+  b.dir = b.source ? (dir || "") : "";
+  b.sort = sort === "name" ? "name" : "recent";
+  b.busy = true;
+  b.error = "";
+  renderLib();
+  try {
+    const qsParams = new URLSearchParams({ source: b.source, dir: b.dir, sort: b.sort });
+    const ans = await call("GET", "api/library/browse?" + qsParams);
+    if (!ans || !ans.ok) b.error = (ans && ans.error) || "打不开这个目录";
+    else b.data = ans;
+  } catch (error) {
+    if (error instanceof SignedOut) { lib.failed = true; }
+    else b.error = "网络不通";
+  }
+  b.busy = false;
+  renderLib();
+}
+async function loadLibRecent(force) {
+  const r = lib.recent;
+  if (r.busy || (!force && r.items && Date.now() - r.at < 8000)) return;
+  r.busy = true;
+  r.error = "";
+  renderLib();
+  try {
+    const ans = await call("GET", "api/library/recent?limit=50");
+    if (!ans || !ans.ok) r.error = (ans && ans.error) || "取不到最近加入的列表";
+    else { r.items = ans.items || []; r.at = Date.now(); }
+  } catch (error) {
+    if (error instanceof SignedOut) { lib.failed = true; }
+    else r.error = "网络不通";
+  }
+  r.busy = false;
+  renderLib();
+}
 async function loadLib(force, poll) {
-  if (lib.busy || (!force && lib.data && Date.now() - lib.at < 5000)) return;
+  if (lib.busy || (!force && lib.data && Date.now() - lib.at < 30000)) return;
   lib.busy = true;
   let answer;
   // 打开这一页时（不是轮询）带 open=1：上次扫描过了十分钟的来源顺手再扫一遍（library.py 的 freshen）。
@@ -8299,8 +10207,12 @@ async function loadLib(force, poll) {
   lib.going = false;
   if (answer.ok) lib.data = answer;
   // 正在填「添加来源」时不重画（扫描时每 3 秒问一次，重画会打断输入）。
-  const form = qs("#libAdd"), panel = qs("#libBox .ldrive"), box = qs("#libMatch"), key = qs("#libTmdb");
-  if (!(poll && [form, panel, box, key].some((f) => f && f.contains(document.activeElement)))) renderLib();
+  const form = qs("#libAdd"), panel = qs("#libBox .ldrive"), box = qs("#libMatch"), key = qs("#libTmdb"), dp = qs("#libBox .ldirpick");
+  if (!(poll && [form, panel, box, key, dp].some((f) => f && f.contains(document.activeElement)))) renderLib();
+  if (route === "movies") renderMovies();
+  if (route === "series" && !detailRoute()) renderSeriesGrid();
+  if (route === "anime") renderAnime();
+  if (route === "home" && homeData) renderHome();
   // 正在扫描：过几秒再问一次，扫完了墙上就有了。
   clearTimeout(lib.timer);
   if (answer.ok && (answer.scan.running || answer.scan.queued)) lib.timer = setTimeout(() => { if (route === "lib" && libTab === "local") loadLib(true, true); }, 3000);
@@ -8746,13 +10658,16 @@ async function libVadjSubmit(form) {
 }
 function libSourceRow(s, admin, scan) {
   const busy = scan && scan.running && scan.source === s.id;
+  const paths = s.paths || [];
+  const scope = paths.length ? "仅 " + paths.length + " 个目录" : "全盘同步";
   const state = busy ? "正在扫描… 已经看了 " + (scan.walked || 0) + " 个"
     : s.ok === false ? "没扫成：" + (s.error || "出错了") : s.last_scan ? s.count + " 个视频 · " + ago(s.last_scan) + "扫描" + (s.kind === "webdav" ? " · 每小时自动扫" : "") : "还没扫描";
   // 网盘组件的来源（library.py 的 managed）：不能删，「网盘」打开组件的面板。
+  const dirsBtn = admin ? `<button class="ghost sm" data-libdirs="${esc(s.id)}" title="${esc(paths.length ? "当前同步：" + paths.join("、") : "选择只同步哪些文件夹")}">选目录</button>` : "";
   const second = s.managed ? `<button class="ghost sm" data-libdrive="1" data-k="ld-open">网盘</button>` : `<button class="ghost sm red" data-libdel="${esc(s.id)}">删除</button>`;
-  const acts = admin ? `<button class="ghost sm" data-libscan="${esc(s.id)}"${busy ? " disabled" : ""}>扫描</button>${second}` : "";
+  const acts = admin ? `<button class="ghost sm" data-libscan="${esc(s.id)}"${busy ? " disabled" : ""}>扫描</button>${dirsBtn}${second}` : "";
   const kind = s.managed ? "网盘组件" : libKind(s.kind);
-  return `<div class="lsrc"><span class="lsic">${ic(s.kind === "webdav" ? "link" : "lib", 20)}</span><span class="lstx"><b>${esc(s.name)}</b><small${s.ok === false && !busy ? ' class="bad"' : ""}>${esc(kind + " · " + state + (s.note ? " · " + s.note : ""))}</small></span>${acts}</div>`;
+  return `<div class="lsrc"><span class="lsic">${ic(s.kind === "webdav" ? "link" : "lib", 20)}</span><span class="lstx"><b>${esc(s.name)}</b><small${s.ok === false && !busy ? ' class="bad"' : ""}>${esc(kind + " · " + scope + " · " + state + (s.note ? " · " + s.note : ""))}</small></span>${acts}</div>`;
 }
 
 // ---- 片库 → 我的片库 → 网盘（管理员；GET / POST api/admin/clouddrive，server/relay/clouddrive.py） ----
@@ -8947,6 +10862,74 @@ function libFormHTML() {
     <div class="inline"><input type="text" name="name" placeholder="名字（可以不填）" aria-label="名字" maxlength="40"><button class="btn pri sm" type="submit">添加</button>${lib.data && lib.data.sources.length ? '<button class="ghost sm" type="button" data-libform="0">取消</button>' : ""}</div>
   </form>`;
 }
+function libBrowseHTML() {
+  const b = lib.browse, bd = b.data;
+  if (b.busy && !bd) return '<p class="hint">正在读取目录…</p>';
+  if (b.error) return `<p class="hint bad">${esc(b.error)}</p><button class="ghost sm" data-browsesrc="">回到全部来源</button>`;
+  if (!bd) return '<p class="hint">正在准备目录…</p>';
+  const curSrc = bd.source_id || "";
+  const crumbs = [`<button type="button" data-browsesrc=""${!curSrc ? ' aria-current="location"' : ""}>全部来源</button>`];
+  if (curSrc) {
+    crumbs.push(`<i>/</i><button type="button" data-browsesrc="${esc(curSrc)}" data-browsedir=""${!bd.dir ? ' aria-current="location"' : ""}>${esc(bd.source_name || "来源")}</button>`);
+    for (const c of bd.breadcrumbs || []) {
+      const cur = c.path === bd.dir;
+      crumbs.push(`<i>/</i><button type="button" data-browsesrc="${esc(curSrc)}" data-browsedir="${esc(c.path)}"${cur ? ' aria-current="location"' : ""}>${esc(c.name)}</button>`);
+    }
+  }
+  const sortBar = `<span class="lbrsort"><button type="button" data-browsesort="recent" aria-pressed="${b.sort !== "name"}">最新</button><button type="button" data-browsesort="name" aria-pressed="${b.sort === "name"}">名称</button></span>`;
+  let o = `<div class="lcrumbs" aria-label="目录位置">${crumbs.join("")}${sortBar}</div>`;
+  const folders = bd.folders || [];
+  if (folders.length) {
+    o += `<div class="lfgrid">${folders.map((f) => {
+      const attr = curSrc ? `data-browsesrc="${esc(curSrc)}" data-browsedir="${esc(f.path)}"` : `data-browsesrc="${esc(f.id)}" data-browsedir=""`;
+      const artBox = f.sample_art ? `<img src="${esc(f.sample_art)}" alt="" loading="lazy">` : ic("lib", 22);
+      const sub = [f.video_count ? f.video_count + " 个视频" : "空目录", f.latest_added ? ago(f.latest_added) : ""].filter(Boolean).join(" · ");
+      return `<button type="button" class="lfcard" ${attr}><span class="lfart">${artBox}</span><span class="lftx"><b>${esc(f.name)}</b><small>${esc(sub)}</small></span></button>`;
+    }).join("")}</div>`;
+  }
+  const files = bd.files || [];
+  if (files.length) {
+    o += `<div class="lfiles">${files.map((f) => libFileRow(f, curSrc, bd.dir || "")).join("")}</div>`;
+  } else if (!folders.length) {
+    o += '<p class="hint">这个目录里还没有视频。</p>';
+  }
+  return o;
+}
+function libFileRow(f, sourceId, folderPath) {
+  const pid = reg({ id: "lib:" + f.id, title: f.title || f.name, subtitle: f.show || "", art: { url: f.art || "", ratio: "poster" },
+                    play: { kind: "library", id: f.id, playable: f.playable !== false } });
+  const thumb = f.art ? `<img src="${esc(f.art)}" alt="" loading="lazy">` : ic("play", 18);
+  const p = f.progress;
+  const prog = p ? (p.finished ? "已看完" : p.position ? "看到 " + clock(p.position) : "") : "";
+  const meta = [f.show ? f.show + (f.episode ? " · 第 " + f.episode + " 集" : "") : "", (f.ext || "").toUpperCase(), libSize(f.size), f.added ? ago(f.added) : "", prog].filter(Boolean).join(" · ");
+  const playBtn = f.playable !== false ? `<button type="button" class="btn pri sm" data-play="${esc(pid)}">播放</button>` : '<span class="hint">放不了</span>';
+  const asgBtn = isAdmin() && f.kind === "video" ? `<button type="button" class="ghost sm" data-asgopen="item:${esc(f.id)}">归集</button>` : "";
+  const openBtn = f.show_id ? `<button type="button" class="ghost sm" data-libshow="${esc(f.show_id)}">详情</button>`
+    : (sourceId && lib.view === "recent" ? `<button type="button" class="ghost sm" data-openfolder="${esc(sourceId)}" data-folder="${esc(folderPath || "")}">目录</button>` : "");
+  return `<div class="lfile"><span class="lfthumb">${thumb}</span><span class="lftx"><b title="${esc(f.name || f.title)}">${esc(f.title || f.name)}</b><small>${esc(meta)}</small></span><span class="lfacts">${playBtn}${asgBtn}${openBtn}</span></div>`;
+}
+function libRecentHTML() {
+  const r = lib.recent;
+  if (r.busy && !r.items) return '<p class="hint">正在读取最近加入…</p>';
+  if (r.error) return `<p class="hint bad">${esc(r.error)}</p>`;
+  const items = r.items || [];
+  if (!items.length) return '<p class="hint">最近还没有新加入的视频。</p>';
+  return `<div class="lfiles">${items.map((x) => {
+    const head = x.show ? (x.episode ? `${x.show} · 第 ${x.episode} 集` : `${x.show} · ${x.title || x.file}`) : (x.title || x.file);
+    const pid = reg({ id: "lib:" + x.id, title: head, subtitle: x.show || "", art: { url: x.art || "", ratio: "poster" },
+                      play: { kind: "library", id: x.id, playable: x.playable !== false } });
+    const thumb = x.art ? `<img src="${esc(x.art)}" alt="" loading="lazy">` : ic("play", 18);
+    const p = x.progress;
+    const prog = p ? (p.finished ? "已看完" : p.position ? "看到 " + clock(p.position) : "") : "";
+    const meta = [x.source, x.folder || "根目录", x.added ? ago(x.added) : "", prog].filter(Boolean).join(" · ");
+    const playBtn = x.playable !== false ? `<button type="button" class="btn pri sm" data-play="${esc(pid)}">播放</button>` : '<span class="hint">放不了</span>';
+    const jump = x.show_id ? `<button type="button" class="ghost sm" data-libshow="${esc(x.show_id)}">详情</button>`
+      : `<button type="button" class="ghost sm" data-libitem="${esc(x.id)}">详情</button>`;
+    const dirBtn = x.source_id ? `<button type="button" class="ghost sm" data-openfolder="${esc(x.source_id)}" data-folder="${esc(x.folder || "")}">目录</button>` : "";
+    return `<div class="lfile"><span class="lfthumb">${thumb}</span><span class="lftx"><b title="${esc(x.file || x.title)}">${esc(head)}</b><small>${esc(meta)}</small></span><span class="lfacts">${playBtn}${jump}${dirBtn}</span></div>`;
+  }).join("")}</div>`;
+}
+let lastLibView = "";
 function renderLib() {
   if (route !== "lib" || libTab !== "local") return;
   const box = $("libBox"), d = lib.data;
@@ -8963,31 +10946,13 @@ function renderLib() {
   if (!d.sources.length) {
     o = `<div class="empty sm lempty"><div class="eic">${ic("lib", 40)}</div><b>还没有片库</b><p>${admin ? "加百度网盘、夸克（网盘组件），或电脑上的文件夹。" : "请管理员在这里添加网盘或文件夹。"}</p>${driveBtn}${drivePanel}${admin ? libFormHTML() : ""}</div>`;
   } else {
-    // 在线资料（豆瓣）的开关：关了一个请求也不往豆瓣发，已经取到的照旧显示。
-    const onlineBtn = admin ? `<button class="ghost sm" data-libonline="${d.online ? "0" : "1"}" aria-pressed="${!!d.online}" title="从豆瓣（填了密钥时还有备用的 TMDB）取片名、海报、评分和简介（不登录，只发片名）">在线资料：${d.online ? "开" : "关"}</button>` : "";
-    // 备用的 TMDB：按钮上只说「已设置 / 没设置」（出错时标红）；点开是填密钥的小框（libTmdbHTML）。
-    const tm = d.tmdb || {};
-    const tmdbBtn = admin && d.online ? `<button class="ghost sm${tm.error ? " red" : ""}" data-libtmdb="${lib.tmdbForm ? "0" : "1"}" aria-expanded="${!!lib.tmdbForm}" title="豆瓣没对上时再查 TMDB">备用资料 TMDB：${tm.set ? (tm.error ? "出错了" : "已设置") : "没设置"}</button>` : "";
-    // 边看边缓存（library.py 的 full_gb，libraryfull.py）：把网盘上正在看的地方前后一段（往前约 4 GB、身后 1 GB）
-    // 下到这台电脑，跳转快、网盘慢时暂停一会儿能攒出一段。按一下换上限（关 → 5 → 10 → 30 GB → 关）；换成「关」会删掉
-    // 已经缓存的，要再按一下确认。只有网盘的来源时才有。
-    const fullGb = d.full_gb || 0;
-    const fullBtn = admin && d.sources.some((s) => s.kind === "webdav")
-      ? `<button class="ghost sm" data-libfull="${LIB_FULL[(LIB_FULL.indexOf(fullGb) + 1) % LIB_FULL.length]}" title="边看边把网盘上正在看的地方前后一段（往前约 4 GB、身后 1 GB）下到这台电脑：跳转更快，网盘慢时暂停一会儿就能攒出一段（至多用这么多磁盘，看过的、最久没看的先删）；现在用了 ${esc(libGB(d.full_used || 0))}">边看边缓存：${fullGb ? fullGb + " GB" : "关"}</button>` : "";
-    o += `<div class="lsrcs">${d.sources.map((s) => libSourceRow(s, admin, d.scan)).join("")}${driveBtn}${admin && !lib.form ? `<button class="ghost sm" data-libform="1">${ic("plus", 16)}添加来源</button>` : ""}${onlineBtn}${tmdbBtn}${fullBtn}</div>`;
-    if (admin && d.online && lib.tmdbForm) o += `<div class="lformbox">${libTmdbHTML()}</div>`;
-    o += drivePanel;
-    if (admin && lib.form) o += `<div class="lformbox">${libFormHTML()}</div>`;
-    if (d.scan.error && !d.scan.running) o += `<p class="hint bad">${esc(d.scan.error)}</p>`;
-    const q = lib.q.trim().toLowerCase();
-    const hit = (t) => !q || String(t || "").toLowerCase().includes(q);
     const show = lib.show && d.shows.find((s) => s.id === lib.show);
     const item = !show && lib.item && (d.movies.find((c) => c.id === lib.item) || d.videos.find((c) => c.id === lib.item));
     if (show) {
-      o += `<div class="lshow"><button class="ghost sm" data-libback="1">${ic("back", 16)}全部</button></div>`;
+      const folderBtn = show.source_id ? `<button class="ghost sm" data-openfolder="${esc(show.source_id)}" data-folder="${esc(show.folder || "")}">打开所在目录</button>` : "";
+      o += `<div class="lshow"><button class="ghost sm" data-libback="1">${ic("back", 16)}全部</button>${folderBtn}</div>`;
       const rows = show.season_rows || [];
       if (rows.length) {
-        // 好几季的剧：上面是这一季的资料（每季是豆瓣上那一季自己的海报、评分、简介，改匹配也只改这一季），简介下面切季，再下面是这一季的各集。
         const row = libSeason(show);
         const eps = show.episodes.filter((e) => (e.season || 1) === row.n);
         o += libInfoHTML(Object.assign({}, show, { key: row.key, meta: row.meta, art: row.art || show.art, title: row.title || show.title + " 第 " + row.n + " 季",
@@ -9005,47 +10970,104 @@ function renderLib() {
     } else if (item) {
       const id = reg({ id: "lib:" + item.id, title: item.title, subtitle: item.year ? String(item.year) : "", art: { url: item.art, ratio: "poster" },
                        play: { kind: "library", id: item.id, playable: item.playable } });
-      // 和首页大图一样：播到「播放到」选的地方（按钮上写着是哪），▾ 换地方。
       const to = currentTarget();
-      const play = item.playable ? splitHTML(id, "播放", to ? (to === PC ? "在这台电脑上" : "到" + targetName(to)) : "") : '<span class="hint">这个文件放不了</span>';
-      o += `<div class="lshow"><button class="ghost sm" data-libback="1">${ic("back", 16)}全部</button></div>`;
-      // 文件名照原样给（认不出的、缩写的也看得出是哪个文件）、在哪个文件夹里。
+      const play = item.playable ? splitHTML(id, "播放", to ? (to === PC ? "在" + localDeviceName() + "上" : "到" + targetName(to)) : "") : '<span class="hint">这个文件放不了</span>';
+      const folderBtn = item.source_id ? `<button class="ghost sm" data-openfolder="${esc(item.source_id)}" data-folder="${esc(item.folder || "")}">打开所在目录</button>` : "";
+      o += `<div class="lshow"><button class="ghost sm" data-libback="1">${ic("back", 16)}全部</button>${folderBtn}</div>`;
       const where = [(item.ext || "").toUpperCase(), item.source, (item.folder ? item.folder + "/" : "") + (item.file || "")].filter(Boolean).join(" · ");
       const toShow = admin && item.kind === "video" ? `<button class="ghost sm" data-asgopen="item:${esc(item.id)}" data-k="asg-item">归到一部剧</button>` : "";
       o += libInfoHTML(Object.assign({}, item, { sub: where }), play + toShow);
       o += libAsgPanel("item:" + item.id);
       o += libMoreHTML(libDetailDid(), true);
     } else {
-      // 从豆瓣页、首页「想看的到了」点过来的（libGo），片库还在取：先别丢掉要打开的那一部。
       if (!lib.going) { lib.show = ""; lib.item = ""; }
-      // 排序、按类型和地区筛（libSort、libFilter；类型和地区来自豆瓣的资料，没有就不出这两个框）。
-      const facets = libFacets([d.movies, d.shows]);
-      if (lib.genre && !facets.genres.some(([g]) => g === lib.genre)) lib.genre = "";
-      if (lib.country && !facets.countries.some(([c]) => c === lib.country)) lib.country = "";
-      const opt = (v, t, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(t)}</option>`;
-      const sel = `<select class="field lsel" id="libSort" data-k="lsort" aria-label="排序">${LIB_SORTS.map(([v, t]) => opt(v, t, lib.sort)).join("")}</select>`
-        + (facets.genres.length ? `<select class="field lsel" id="libGenre" data-k="lgenre" aria-label="按类型筛">${opt("", "全部类型", lib.genre)}${facets.genres.map(([g, n]) => opt(g, g + "（" + n + "）", lib.genre)).join("")}</select>` : "")
-        + (facets.countries.length ? `<select class="field lsel" id="libCountry" data-k="lcountry" aria-label="按地区筛">${opt("", "全部地区", lib.country)}${facets.countries.map(([c, n]) => opt(c, c + "（" + n + "）", lib.country)).join("")}</select>` : "");
-      o += `<div class="lbar"><input type="search" id="libQ" placeholder="搜片名" aria-label="搜片名" value="${esc(lib.q)}">${sel}<small>${d.total} 个视频</small></div>`;
-      const f = { genre: lib.genre, country: lib.country }, filtered = !!(f.genre || f.country);
-      const movies = libSort(libFilter(d.movies.filter((c) => hit(c.title) || hit(c.guess)), f), lib.sort),
-        shows = libSort(libFilter(d.shows.filter((s) => hit(s.title) || hit(s.guess) || s.episodes.some((e) => hit(e.title))), f), lib.sort),
-        videos = libSort(libFilter(d.videos.filter((c) => hit(c.title)), f), lib.sort);
-      if (movies.length) o += `<section aria-label="电影"><div class="h2"><h2>电影</h2><small>${movies.length}</small></div><div class="pgrid">${movies.map((c) => libCard(c)).join("")}</div></section>`;
-      if (shows.length) o += `<section aria-label="剧集"><div class="h2"><h2>剧集</h2><small>${shows.length}</small></div><div class="pgrid">${shows.map(libShowCard).join("")}</div></section>`;
-      // 其他视频：认不出是哪部片子的（文件名只有缩写、自己拍的…）。管理员「归到一部剧」：勾选、写剧名、核对集号再确认。
-      const asgBtn = admin && d.videos.length ? `<button class="ghost sm" data-asgopen="videos" data-k="asg-videos" aria-expanded="${!!(lib.asg && lib.asg.from === "videos")}">归到一部剧</button>` : "";
-      if (videos.length || libAsgOpen("videos")) o += `<section aria-label="其他视频"><div class="h2"><h2>其他视频</h2><small>${videos.length}</small>${asgBtn}</div>${libAsgPanel("videos")}<div class="wgrid">${videos.map((c) => libCard(c, true)).join("")}</div></section>`;
-      if (!movies.length && !shows.length && !videos.length) {
-        o += `<p class="hint">${q ? "没有找到「" + esc(lib.q) + "」" + (filtered ? "（还按类型、地区筛着）" : "") : filtered ? "没有这一类的片子" : d.scan.running || d.scan.queued ? "正在扫描，稍等…" : "还没有找到视频"}</p>`;
+      const regularShows = d.shows.filter((s) => !s.pending);
+      const pendingShows = d.shows.filter((s) => s.pending);
+      const pendingCount = d.videos.length + pendingShows.length;
+      const views = [["all", "全部"], ["movies", "电影", d.movies.length], ["shows", "剧集", regularShows.length],
+                     ["folders", "文件夹"], ["recent", "最近加入"]];
+      if (pendingCount || lib.view === "pending") views.push(["pending", "待整理", pendingCount]);
+      const manageOpen = admin && (lib.manage || lib.form || drive.open || lib.tmdbForm || (lib.dirPick && lib.dirPick.sid));
+      const scanBadge = d.scan.running ? `<span class="lscanpill">正在扫描 · ${d.scan.walked || 0}</span>`
+        : d.scan.queued ? '<span class="lscanpill">排队扫描中…</span>' : "";
+      const manageBtn = admin ? `<button type="button" class="ghost sm" data-libmanage="${manageOpen ? "0" : "1"}" aria-expanded="${!!manageOpen}">${ic("sliders", 15)}管理片库</button>` : "";
+      o += `<div class="lhead"><div class="chips lviewchips" role="group" aria-label="片库视图">${views.map(([vid, label, cnt]) =>
+        `<button type="button" data-libview="${vid}" aria-pressed="${lib.view === vid}">${label}${cnt ? ` <em>${cnt}</em>` : ""}</button>`).join("")}</div><div class="lheadr">${scanBadge}${manageBtn}</div></div>`;
+      if (manageOpen) {
+        const onlineBtn = `<button class="ghost sm" data-libonline="${d.online ? "0" : "1"}" aria-pressed="${!!d.online}" title="从豆瓣（填了密钥时还有备用的 TMDB）取片名、海报、评分和简介（不登录，只发片名）">在线资料：${d.online ? "开" : "关"}</button>`;
+        const tm = d.tmdb || {};
+        const tmdbBtn = d.online ? `<button class="ghost sm${tm.error ? " red" : ""}" data-libtmdb="${lib.tmdbForm ? "0" : "1"}" aria-expanded="${!!lib.tmdbForm}" title="豆瓣没对上时再查 TMDB">备用资料 TMDB：${tm.set ? (tm.error ? "出错了" : "已设置") : "没设置"}</button>` : "";
+        const fullGb = d.full_gb || 0;
+        const fullBtn = d.sources.some((s) => s.kind === "webdav")
+          ? `<button class="ghost sm" data-libfull="${LIB_FULL[(LIB_FULL.indexOf(fullGb) + 1) % LIB_FULL.length]}" title="边看边把网盘上正在看的地方前后一段下到这台电脑；现在用了 ${esc(libGB(d.full_used || 0))}">边看边缓存：${fullGb ? fullGb + " GB" : "关"}</button>` : "";
+        o += `<div class="lmanage"><div class="lsrcs">${d.sources.map((s) => libSourceRow(s, admin, d.scan)).join("")}${driveBtn}${!lib.form ? `<button class="ghost sm" data-libform="1">${ic("plus", 16)}添加来源</button>` : ""}${onlineBtn}${tmdbBtn}${fullBtn}<a class="ghost sm" href="#/lib/web">${ic("link", 15)}添加网址片源</a></div>`;
+        if (d.online && lib.tmdbForm) o += `<div class="lformbox">${libTmdbHTML()}</div>`;
+        o += libDirPickerHTML();
+        o += drivePanel;
+        if (lib.form) o += `<div class="lformbox">${libFormHTML()}</div>`;
+        o += `</div>`;
       }
-      if (d.more) o += `<p class="hint">视频太多，只列出了最近的一部分</p>`;
+      if (d.scan.error && !d.scan.running) o += `<p class="hint bad">${esc(d.scan.error)}</p>`;
+
+      const viewChanged = lastLibView !== "" && lastLibView !== lib.view;
+      lastLibView = lib.view;
+      o += `<div class="lview-body${viewChanged ? " anim" : ""}">`;
+      if (lib.view === "folders") {
+        o += libBrowseHTML();
+        if (libAsgOpen("videos") || (lib.asg && lib.asg.from.startsWith("item:"))) o += libAsgPanel(lib.asg.from);
+      } else if (lib.view === "recent") {
+        o += libRecentHTML();
+        if (libAsgOpen("videos") || (lib.asg && lib.asg.from.startsWith("item:"))) o += libAsgPanel(lib.asg.from);
+      } else if (lib.view === "pending") {
+        if (pendingShows.length) {
+          o += `<section aria-label="待识别剧集"><div class="h2"><h2>待识别剧集</h2><small>${pendingShows.length}</small></div><div class="pgrid">${pendingShows.map(libShowCard).join("")}</div></section>`;
+        }
+        const asgBtn = admin && d.videos.length ? `<button class="ghost sm" data-asgopen="videos" data-k="asg-videos" aria-expanded="${!!(lib.asg && lib.asg.from === "videos")}">批量归到一部剧</button>` : "";
+        if (d.videos.length || libAsgOpen("videos")) {
+          o += `<section aria-label="未归集视频"><div class="h2"><h2>未归集视频</h2><small>${d.videos.length}</small>${asgBtn}</div>${libAsgPanel("videos")}<div class="wgrid">${d.videos.map((c) => libCard(c, true)).join("")}</div></section>`;
+        }
+        if (!pendingShows.length && !d.videos.length) o += '<p class="hint">片库整理得很干净，暂时没有待处理的视频。</p>';
+      } else {
+        const q = lib.q.trim().toLowerCase();
+        const hit = (t) => !q || String(t || "").toLowerCase().includes(q);
+        const facets = libFacets([d.movies, regularShows]);
+        if (lib.genre && !facets.genres.some(([g]) => g === lib.genre)) lib.genre = "";
+        if (lib.country && !facets.countries.some(([c]) => c === lib.country)) lib.country = "";
+        const opt = (v, t, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(t)}</option>`;
+        const sel = `<select class="field lsel" id="libSort" data-k="lsort" aria-label="排序">${LIB_SORTS.map(([v, t]) => opt(v, t, lib.sort)).join("")}</select>`
+          + (facets.genres.length ? `<select class="field lsel" id="libGenre" data-k="lgenre" aria-label="按类型筛">${opt("", "全部类型", lib.genre)}${facets.genres.map(([g, n]) => opt(g, g + "（" + n + "）", lib.genre)).join("")}</select>` : "")
+          + (facets.countries.length ? `<select class="field lsel" id="libCountry" data-k="lcountry" aria-label="按地区筛">${opt("", "全部地区", lib.country)}${facets.countries.map(([c, n]) => opt(c, c + "（" + n + "）", lib.country)).join("")}</select>` : "");
+        o += `<div class="lbar"><input type="search" id="libQ" placeholder="搜片名" aria-label="搜片名" value="${esc(lib.q)}">${sel}<small>${d.total} 个视频</small></div>`;
+        if (lib.view === "shows") {
+          const cats = [["", "全部"], ["tv", "剧集"], ["anime", "动漫"], ["variety", "综艺"]];
+          o += `<div class="chips" style="margin:12px 0 0" role="group" aria-label="剧集分类">${cats.map(([cid, cname]) => `<button type="button" data-libcat="${cid}" aria-pressed="${lib.cat === cid}">${cname}</button>`).join("")}</div>`;
+        }
+        const f = { genre: lib.genre, country: lib.country }, filtered = !!(f.genre || f.country);
+        const movies = lib.view === "shows" ? [] : libSort(libFilter(d.movies.filter((c) => hit(c.title) || hit(c.guess)), f), lib.sort);
+        let shows = lib.view === "movies" ? [] : libSort(libFilter(regularShows.filter((s) => hit(s.title) || hit(s.guess) || s.episodes.some((e) => hit(e.title))), f), lib.sort);
+        if (lib.view === "shows" && lib.cat) shows = shows.filter((s) => (s.category || "tv") === lib.cat);
+        const showLoose = lib.view === "all" && (!!q || (!d.movies.length && !regularShows.length));
+        const videos = showLoose ? libSort(libFilter(d.videos.filter((c) => hit(c.title) || hit(c.folder) || hit(c.file)), f), lib.sort) : [];
+        if (movies.length) o += `<section aria-label="电影"><div class="h2"><h2>电影</h2><small>${movies.length}</small></div><div class="pgrid">${movies.map((c) => libCard(c)).join("")}</div></section>`;
+        if (shows.length) o += `<section aria-label="剧集"><div class="h2"><h2>剧集</h2><small>${shows.length}</small></div><div class="pgrid">${shows.map(libShowCard).join("")}</div></section>`;
+        if (videos.length) {
+          const asgBtn = admin ? `<button class="ghost sm" data-asgopen="videos" data-k="asg-videos" aria-expanded="${!!(lib.asg && lib.asg.from === "videos")}">归到一部剧</button>` : "";
+          o += `<section aria-label="其他视频"><div class="h2"><h2>其他视频</h2><small>${videos.length}</small>${asgBtn}</div>${libAsgPanel("videos")}<div class="wgrid">${videos.map((c) => libCard(c, true)).join("")}</div></section>`;
+        }
+        if (lib.view === "all" && !q && pendingCount) {
+          o += `<div class="lpendnote"><span>另有 ${pendingCount} 个未归集或待识别视频（已从主海报墙收起，方便找片）。</span><button type="button" class="ghost sm" data-libview="pending">前往「待整理」</button></div>`;
+        }
+        if (!movies.length && !shows.length && !videos.length) {
+          o += `<p class="hint">${q ? "没有找到「" + esc(lib.q) + "」" + (filtered ? "（还按类型、地区筛着）" : "") : filtered ? "没有这一类的片子" : d.scan.running || d.scan.queued ? "正在扫描，稍等…" : "这个分类里还没有视频"}</p>`;
+        }
+        if (d.more) o += `<p class="hint">视频太多，只列出了最近的一部分</p>`;
+      }
+      o += "</div>";
     }
   }
   const focusQ = document.activeElement && document.activeElement.id === "libQ";
   const caret = focusQ ? document.activeElement.selectionStart : 0;
   setKeepImgs(box, o);
-  // 简介没被折起来（三行放得下）就不要「展开」。
   const plotP = qs("#libBox .lplot"), plotB = qs("#libBox [data-libmore]");
   if (plotP && plotB && !lib.more && plotP.scrollHeight <= plotP.clientHeight + 1) plotB.hidden = true;
   if (keep && qs("#libAdd")) for (const [name, value] of Object.entries(keep)) { const f = qs(`#libAdd [name="${name}"]`); if (f) f.value = value; }
@@ -9064,8 +11086,13 @@ function libAsgCands() {
   if (!d || !A) return [];
   if (A.from === "videos") return d.videos;
   if (A.from.startsWith("item:")) {
-    const it = d.videos.find((c) => c.id === A.from.slice(5));
-    return it ? d.videos.filter((c) => c.folder === it.folder) : [];
+    const id = A.from.slice(5);
+    const it = d.videos.find((c) => c.id === id);
+    if (it) return d.videos.filter((c) => c.folder === it.folder);
+    const bfile = lib.browse.data && (lib.browse.data.files || []).find((f) => f.id === id);
+    if (bfile) return (lib.browse.data.files || []).filter((f) => f.kind === "video").map((f) => Object.assign({}, f, { file: f.name, folder: lib.browse.data.dir || "", source: lib.browse.data.source_name || "" }));
+    const rfile = (lib.recent.items || []).find((r) => r.id === id);
+    return rfile ? [rfile] : [];
   }
   const show = d.shows.find((s) => s.id === A.from.slice(5));
   return show ? show.episodes.flatMap((e) => e.versions || [e]) : [];
@@ -9176,7 +11203,31 @@ $("libBox").addEventListener("click", async (event) => {
     libPreread(ds.libitem ? { id: ds.libitem } : { show: ds.libshow });
     $("libBox").scrollIntoView({ block: "start" }); const b = qs("#libBox [data-libback]"); if (b) b.focus({ preventScroll: true }); return;
   }
+  if (ds.libview) {
+    lib.view = ds.libview;
+    lib.asg = null;
+    if (lib.view === "folders") loadLibBrowse(lib.browse.source, lib.browse.dir, lib.browse.sort);
+    else if (lib.view === "recent") loadLibRecent(false);
+    else renderLib();
+    return;
+  }
+  if (ds.libmanage !== undefined) { lib.manage = ds.libmanage === "1"; renderLib(); return; }
+  if (ds.libcat !== undefined) { lib.cat = ds.libcat; renderLib(); return; }
+  if (ds.browsesrc !== undefined) { loadLibBrowse(ds.browsesrc, ds.browsedir || "", lib.browse.sort); return; }
+  if (ds.browsesort) { loadLibBrowse(lib.browse.source, lib.browse.dir, ds.browsesort); return; }
+  if (ds.openfolder !== undefined) {
+    lib.show = ""; lib.item = ""; lib.match = null; lib.asg = null; lib.view = "folders";
+    loadLibBrowse(ds.openfolder, ds.folder || "", lib.browse.sort);
+    return;
+  }
   if (ds.libback) {
+    if (libBackRoute) {
+      const back = libBackRoute;
+      libBackRoute = "";
+      lib.show = ""; lib.item = ""; lib.match = null; lib.ver = ""; lib.asg = null; lib.vadj = null;
+      location.hash = "#/" + back;
+      return;
+    }
     const was = lib.show ? `[data-libshow="${CSS.escape(lib.show)}"]` : `[data-libitem="${CSS.escape(lib.item)}"]`;
     lib.show = ""; lib.item = ""; lib.match = null; lib.ver = ""; lib.asg = null; lib.vadj = null; renderLib(); const c = qs("#libBox " + was); if (c) c.focus(); return;
   }
@@ -9337,6 +11388,27 @@ $("libBox").addEventListener("click", async (event) => {
     loadDrive();
     return;
   }
+  if (ds.libdirs) {
+    if (lib.dirPick && lib.dirPick.sid === ds.libdirs) { lib.dirPick = null; renderLib(); }
+    else { lib.dirPick = null; loadLibDirs(ds.libdirs, ""); }
+    return;
+  }
+  if (ds.ldpnav !== undefined && lib.dirPick) { loadLibDirs(lib.dirPick.sid, ds.ldpnav); return; }
+  if (ds.ldpuncheck && lib.dirPick) { lib.dirPick.selected.delete(ds.ldpuncheck); renderLib(); return; }
+  if (ds.ldpclear && lib.dirPick) { lib.dirPick.selected.clear(); renderLib(); return; }
+  if (ds.ldpx) { lib.dirPick = null; renderLib(); return; }
+  if (ds.ldpsave && lib.dirPick && !lib.dirPick.saving) {
+    const dp = lib.dirPick;
+    dp.saving = true; renderLib();
+    const answer = await libAdmin("api/admin/library/paths", { id: dp.sid, paths: [...dp.selected] }, t);
+    dp.saving = false;
+    if (answer && answer.ok) {
+      toast(answer.paths && answer.paths.length ? "已保存同步目录（" + answer.paths.length + " 个），正在重新扫描" : "已设为全盘同步，正在重新扫描");
+      lib.dirPick = null;
+      loadLib(true);
+    } else { renderLib(); }
+    return;
+  }
   if (ds.libform) { lib.form = ds.libform === "1"; renderLib(); const f = qs("#libAdd input:not([type=hidden])"); if (f && lib.form) f.focus(); return; }
   if (ds.libscan) {
     const answer = await libAdmin("api/admin/library/scan", { id: ds.libscan }, t);
@@ -9402,6 +11474,17 @@ $("libBox").addEventListener("input", (event) => {
 });
 $("libBox").addEventListener("change", (event) => {
   const id = event.target.id, v = event.target.value;
+  if (lib.dirPick && event.target.dataset.ldpchk) {
+    const p = event.target.dataset.ldpchk;
+    if (event.target.checked) {
+      for (const prev of [...lib.dirPick.selected]) { if (prev.startsWith(p + "/")) lib.dirPick.selected.delete(prev); }
+      lib.dirPick.selected.add(p);
+    } else {
+      lib.dirPick.selected.delete(p);
+    }
+    renderLib();
+    return;
+  }
   if (lib.asg && event.target.dataset.asgon) {
     if (event.target.checked) lib.asg.on.add(event.target.dataset.asgon); else lib.asg.on.delete(event.target.dataset.asgon);
     libAsgRefresh();
@@ -9837,35 +11920,48 @@ function renderHome() {
   }
   if (data && data.youtube && data.youtube.state === "unreachable") o += banner("warn", "YouTube 暂时不可用", $("noticeText").textContent || "", "", "");
   if (data && data.youtube && data.youtube.state === "login") o += banner("warn", "YouTube 需要重新登录", ytLoginText(), isAdmin() && data.youtube.kind === "local" ? "去设置" : "", "#/settings/youtube");
-  // 分类：精简版没有的页（剧集、片库，liteRoute 会把它们带回首页）不列。
-  const qchips = [["series", "剧集与番剧"], ["up", "UP 主"], ["lib", "片库"], ["live", "直播"]].filter(([id]) => liteRoute(id, EDITION) === id);
-  if (!isGuest()) o += `<div class="chips qchips" aria-label="分类">${qchips.map(([id, t]) => `<a href="#/${id}">${ic(id, 16)}${t}</a>`).join("")}</div>`;
+  // 内容频道快捷栏：精简版没有的页自动隐藏。
+  const qchips = [["movies", "电影", "series"], ["series", "剧集", "series"], ["anime", "动画", "star"],
+                  ["live", "直播", "live"], ["videos", "视频", "up"], ["lib", "私人片库", "lib"]]
+    .filter(([id]) => id === "videos" || liteRoute(id, EDITION) === id);
+  if (!isGuest()) o += `<div class="qchips" aria-label="内容频道">${qchips.map(([id, t, icn]) => `<a href="#/${id}">${ic(icn, 16)}<span>${t}</span></a>`).join("")}</div>`;
   SHELF.continue = { title: "继续观看", items: () => homeData.continue, card: cardContinue };
   SHELF.live = { title: "直播 · 正在播", items: () => homeData.live_now, card: cardLive, link: ["#/live", "直播页"] };
   SHELF.creators = { title: "UP 主更新", items: () => homeData.creator_updates, card: cardVideo, link: ["#/up", "UP 主"] };
   SHELF.series = { title: "剧集追更", items: () => homeData.series_updates, card: cardSeries, link: ["#/series", "剧集"], poster: true };
   if (homeData.continue.length) o += shelf("继续观看", "在哪台上看的都算；电脑上的进度另记", homeData.continue.map(cardContinue).join(""), "", "", "continue");
+  const L = homeData.library || {};
+  if (!homeData.guest && L.enabled && (homeData.library_recent || []).length) {
+    const libTools = `<a class="linkbtn" href="#/movies">电影</a><a class="linkbtn" href="#/series">剧集</a><a class="linkbtn" href="#/anime">动画</a><button type="button" class="linkbtn" data-libquick="folders">按文件夹</button>`;
+    o += shelf("私人片库 · 影视精选", "网盘与本地收录，海报墙点播", homeData.library_recent.map(cardLib).join(""), "#/lib/local", "全部片库", "", "", libTools);
+  }
   if (homeData.live_now.length) o += shelf("直播 · 正在播", homeData.epg ? "节目信息来自节目单（EPG）" : "", homeData.live_now.map(cardLive).join(""), "", "", "live");
+  if (!homeData.guest && homeData.series_updates.length) o += shelf("剧集追更", "B 站与 YouTube 更新", homeData.series_updates.map(cardSeries).join(""), "#/series", "全部剧集", "series");
   o += feedShelves();
   if (!homeData.guest) {
     const none = !homeData.creator_updates.length && !homeData.series_updates.length && data && !data.creators.length && !(data.series || []).length;
-    if (none) {
+    if (none && !((homeData.library_recent || []).length)) {
       o += `<div class="h2"><h2>开始收集你爱看的</h2></div><div class="onb">
         <a href="#/search"><b>${ic("up")}订阅一个 UP 主</b><p>${esc(liteText("upCard", "B 站或 YouTube 的 UP 主，每个都变成一个台，新视频自动排上。", EDITION))}</p></a>
         ${liteRoute("series", EDITION) === "series" ? `<a href="#/series"><b>${ic("series")}加一部剧</b><p>番剧、多集视频、合集、播放列表都行，按顺序播，接着上次的地方。</p></a>` : ""}
         ${homeData.library && homeData.library.enabled ? `<a href="#/lib/local"><b>${ic("lib")}我的片库</b><p>网盘或电脑上的电影、剧集和家庭视频。</p></a>` : ""}</div>`;
-    } else {
-      if (homeData.creator_updates.length) o += shelf("UP 主更新", homeData.creator_updates.length + " 个没看的视频", homeData.creator_updates.map(cardVideo).join(""), "", "", "creators");
-      if (homeData.series_updates.length) o += shelf("剧集追更", "", homeData.series_updates.map(cardSeries).join(""), "", "", "series");
+    } else if (homeData.creator_updates.length) {
+      o += shelf("UP 主更新", homeData.creator_updates.length + " 个没看的视频", homeData.creator_updates.map(cardVideo).join(""), "", "", "creators");
     }
-    // 我的片库（library.py，只在电脑客户端和家庭服务器）：最近加进来的；还没有时一张「去添加」。
-    const L = homeData.library || {};
-    // 想看的片子到了（libdouban.py）：豆瓣「想看」里的，片库后来有了；点开就不再提醒。
     if ((homeData.library_wished || []).length) o += shelf("想看的片子到了", "豆瓣「想看」里的，片库里有了", homeData.library_wished.map(cardWish).join(""), "#/lib/douban", "想看");
-    if (L.enabled && (homeData.library_recent || []).length) o += shelf("我的片库", "", homeData.library_recent.map(cardLib).join(""), "#/lib/local", "片库");
-    else if (L.enabled) o += shelf("我的片库", "", `<a class="card soon" href="#/lib/local"><span class="art"><span>${ic("lib", 30)}${L.admin ? "添加片库来源" : "还没有片库"}</span></span><span class="t">我的片库</span><span class="s">${L.admin ? "网盘（OpenList）或电脑上的文件夹" : "请管理员添加"}</span></a>`);
+    if ((webLib.items || []).length) o += shelf("私人网址片源", "手工收藏的影视网页与直链", webLib.items.slice(0, 12).map(webLibCard).join(""), "#/lib/web", "管理网址");
+    if (L.enabled && !(homeData.library_recent || []).length) {
+      o += shelf("私人片库", "", `<a class="card soon" href="#/lib/local"><span class="art"><span>${ic("lib", 30)}${L.admin ? "添加片库来源" : "还没有片库"}</span></span><span class="t">私人片库</span><span class="s">${L.admin ? "勾选网盘目录或电脑文件夹" : "请管理员添加"}</span></a>`);
+    }
   }
-  box.innerHTML = o + "</div>";
+  const fullHtml = o + "</div>";
+  if (box.dataset.homeSig === fullHtml && box.childElementCount) {
+    ytPrefetchView();
+    if (al && SHELF[al.key] && !al.paged) renderAll();
+    return;
+  }
+  box.dataset.homeSig = fullHtml;
+  setKeepImgs(box, fullHtml);
   qsa("#homeBody .shelf").forEach((e, i) => { if (scrolls[i] !== undefined) e.scrollLeft = scrolls[i]; shelfEdges(e); });
   restoreFocus(fk);
   ytPrefetchView();
@@ -9961,14 +12057,33 @@ function shelfPage(sh, dir) {
   const step = shelfStep(sh);
   shelfGo(sh, dir * Math.max(step, Math.floor(sh.clientWidth * 0.8 / step) * step));
 }
+function refreshShelfEdges() {
+  for (const sh of qsa("#homeBody .shelf")) shelfEdges(sh);
+}
+let shelfEdgeRaf = 0;
+function refreshShelfEdgesSoon() {
+  if (shelfEdgeRaf) return;
+  shelfEdgeRaf = requestAnimationFrame(() => { shelfEdgeRaf = 0; refreshShelfEdges(); });
+}
 let edgeRaf = 0;
 document.addEventListener("scroll", (event) => {
   const t = event.target;
   if (!t.classList || !t.classList.contains("shelf") || edgeRaf) return;
   edgeRaf = requestAnimationFrame(() => { edgeRaf = 0; shelfEdges(t); });
 }, true);
-addEventListener("resize", () => { for (const sh of qsa("#homeBody .shelf")) shelfEdges(sh); });
+addEventListener("resize", refreshShelfEdges);
+$("view").addEventListener("transitionend", (event) => {
+  if (event.target === $("view") && event.propertyName === "padding-right") refreshShelfEdges();
+});
 $("homeBody").addEventListener("click", (event) => {
+  const q = event.target.closest("[data-libquick]");
+  if (q) {
+    lib.show = ""; lib.item = ""; lib.match = null; lib.view = q.dataset.libquick;
+    if (lib.view === "recent") loadLibRecent(false);
+    if (lib.view === "folders") loadLibBrowse(lib.browse.source, lib.browse.dir, lib.browse.sort);
+    location.hash = "#/lib/local";
+    return;
+  }
   const a = event.target.closest("[data-sarr]");
   if (a) { const sh = a.parentElement.querySelector(".shelf"); if (sh) shelfPage(sh, Number(a.dataset.sarr)); return; }
   const all = event.target.closest("[data-all]");
@@ -10238,10 +12353,12 @@ document.addEventListener("focusin", biliPrefetchSoon);
 // ======================================================================= 点击（委托）
 
 document.addEventListener("click", (event) => {
+  if (!event.target.closest("#topMoreBtn, #topMoreMenu")) closeTopMore();
   const t = event.target.closest("button, a");
   if (!t) return;
   const ds = t.dataset;
   if (ds.close !== undefined) { closeSheets(); return; }
+  if (ds.tgAddphone !== undefined) { closeSheets(true); phoneLink(); return; }
   if (ds.play) {
     event.preventDefault();
     const x = ITEMS[ds.play];
@@ -10251,6 +12368,13 @@ document.addEventListener("click", (event) => {
     return;
   }
   if (ds.pick) { const x = ITEMS[ds.pick]; if (x) openTarget(x.play, "", x.title, x.art && x.art.url); return; }
+  if (ds.chlibshow || ds.chlibitem) {
+    libBackRoute = ds.chback || route;
+    lib.show = ds.chlibshow || ""; lib.item = ds.chlibitem || "";
+    lib.match = null; lib.more = false; lib.season = 0; lib.ver = ""; lib.asg = null; lib.vadj = null; lib.going = true;
+    location.hash = "#/lib/local";
+    return;
+  }
   if (ds.series) { location.hash = "#/series/" + ds.series; return; }
   // 片库的豆瓣页、详情页的推荐、首页「想看的到了」（libdouban.py）：打开片库里的那一部、想看 / 不想看了。
   if (ds.dbgo) { libGo(ds.dbgo, ds.dbseen); return; }
@@ -10268,7 +12392,16 @@ document.addEventListener("click", (event) => {
     return;
   }
   if (ds.remember !== undefined) { setRemember(!remember); return; }
-  if (ds.rdev) { pick(ds.rdev); return; }
+  if (ds.rdev) {
+    remoteTarget = ds.rdev;
+    lsSet("console.remoteTarget", ds.rdev);
+    if (ds.rdev === REMOTE_PC) {
+      renderRemoteDevs(); renderScreen(); renderPlayer(); renderDials(); renderPets();
+    } else {
+      pick(ds.rdev);
+    }
+    return;
+  }
   if (ds.hero) { const n = (homeData && homeData.hero.length) || 1; heroIndex = (heroIndex + Number(ds.hero) + n) % n; renderHome(); return; }
   if (ds.wallNext !== undefined) { nextWall(t); return; }
   if (ds.feedNext) { nextFeedBatch(ds.feedNext, t); return; }
@@ -10298,8 +12431,16 @@ function focusKey() {
   }
   return null;
 }
+document.addEventListener("keydown", (event) => {
+  if (["Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+    document.documentElement.classList.add("kb");
+  }
+}, true);
+document.addEventListener("pointerdown", () => {
+  document.documentElement.classList.remove("kb");
+}, true);
 function restoreFocus(k) {
-  if (!k) return;
+  if (!k || !document.documentElement.classList.contains("kb")) return;
   const list = qsa(`${k.z} ${k.sel}`);
   const node = list[k.i] || list[0];
   if (node && node !== document.activeElement) node.focus({ preventScroll: true });
@@ -10319,9 +12460,11 @@ document.addEventListener("keydown", (event) => {
   const tag = (event.target.tagName || "").toLowerCase(), typing = ["input", "select", "textarea"].includes(tag) && event.target.type !== "range" && event.target.type !== "checkbox" && event.target.type !== "radio";
   // Esc = 遥控器上的「返回」：关面板 → 退出输入框 → 焦点回到标签栏 → 回首页
   if (event.key === "Escape") {
+    if ($("topMoreMenu") && !$("topMoreMenu").hidden) { event.preventDefault(); closeTopMore(); return; }
     if (!$("gpop").hidden) { event.preventDefault(); closeGuidePop(true); return; }
     if (anyOverlay()) { event.preventDefault(); if (wifiDev) closeWifi(); closeSheets(); return; }
     if (typing) { event.target.blur(); return; }
+    if (macPipOn) { event.preventDefault(); setMacPip(false); return; }
     if (!$("pcwin").hidden && $("pcwin").classList.contains("big")) { $("watchBig").click(); return; }
     event.preventDefault();
     goBack();

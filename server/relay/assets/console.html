@@ -9,6 +9,11 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="alternate icon" href="favicon.ico">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="小鼠电视">
+<meta name="tv-icon-v" content="__ICON_VER__">
 <link rel="stylesheet" href="console.css?v=__CONSOLE_CSS__">
 <link rel="stylesheet" href="console-admin.css?v=__ADMIN_CSS__">
 <title>小鼠电视</title>
@@ -38,7 +43,10 @@
 <div id="app" class="d" hidden>
   <div id="main">
     <div id="view">
+      <div class="banner lanauth" id="lanAuthBar" role="alert" hidden></div>
+      <div class="banner homehint" id="homeHint" role="note" hidden><span class="ico" data-ic="plus" data-ics="18"></span><div><b>已经登录</b><p>把小鼠电视放到桌面：iPhone 点 Safari 的「分享」→「添加到主屏幕」，安卓在浏览器菜单里选「添加到主屏幕」。</p></div><button type="button" class="btn sm" id="homeHintOk">知道了</button></div>
       <div class="banner warn" id="notice" role="note" hidden><span class="ico" data-ic="warn"></span><div><b>YouTube</b><p id="noticeText"></p></div><a class="btn sm" id="noticeGo" href="#/settings/youtube" hidden>去设置</a></div>
+      <nav class="chips ssub vplatbar" id="videoPlatBar" aria-label="视频平台" hidden></nav>
 
       <!-- 首页：/api/home 拼出来的几排 -->
       <!-- 新版本已就绪（管理员；电脑客户端的更新，server/relay/updates.py、console.js 的 renderUpdate） -->
@@ -49,35 +57,59 @@
         <header class="ph"><h1 class="lt">直播</h1>
           <div class="segc" id="liveSeg" role="group" aria-label="显示方式"><button data-lv="grid" data-k="lv-grid" aria-pressed="true">频道</button><button data-lv="guide" data-k="lv-guide" aria-pressed="false">节目表</button></div>
           <p class="hint" id="liveHint"></p></header>
-        <div class="lgroups">
-          <div class="chips" id="groups" role="group" aria-label="分组"></div>
-          <!-- 按台名找台：跨所有分组，不分大小写、空格和横线（console.js 的 shownGroup） -->
-          <input type="search" class="field lfind" id="liveFind" placeholder="找台" autocomplete="off" spellcheck="false" aria-label="按台名找台">
-        </div>
-        <div id="liveGrid">
-          <div class="wgrid" id="channels"></div>
-          <p class="hint"><span id="tapHint">点一下，在「播放到」选的地方播放。</span>
-            <button class="linkbtn noguest" id="adjust">调整分组</button></p>
-        </div>
-        <div id="liveGuide" hidden>
-          <div class="gtools" id="guideTools">
-            <div class="segc" id="guideSpan" role="group" aria-label="往后看多久"><button data-span="3" data-k="gs-3" aria-pressed="false">后 3 小时</button><button data-span="6" data-k="gs-6" aria-pressed="true">后 6 小时</button><button data-span="12" data-k="gs-12" aria-pressed="false">后 12 小时</button></div>
-            <button class="btn sm" id="guideNow" data-k="gnow">回到现在</button>
+        <div class="chips" id="livePlatChips" role="group" aria-label="直播平台" style="margin:0 0 14px"></div>
+        <div id="liveTvWrap">
+          <div class="lgroups">
+            <div class="chips" id="groups" role="group" aria-label="分组"></div>
+            <!-- 按台名找台：跨所有分组，不分大小写、空格和横线（console.js 的 shownGroup） -->
+            <input type="search" class="field lfind" id="liveFind" placeholder="找台" autocomplete="off" spellcheck="false" aria-label="按台名找台">
           </div>
-          <div id="guide" class="guide"></div>
-          <p class="hint" id="guideHint"></p>
+          <div id="liveGrid">
+            <div class="wgrid" id="channels"></div>
+            <p class="hint"><span id="tapHint">点一下，在「播放到」选的地方播放。</span>
+              <button class="linkbtn noguest" id="adjust">调整分组</button></p>
+          </div>
+          <div id="liveGuide" hidden>
+            <div class="gtools" id="guideTools">
+              <div class="segc" id="guideSpan" role="group" aria-label="往后看多久"><button data-span="3" data-k="gs-3" aria-pressed="false">后 3 小时</button><button data-span="6" data-k="gs-6" aria-pressed="true">后 6 小时</button><button data-span="12" data-k="gs-12" aria-pressed="false">后 12 小时</button></div>
+              <button class="btn sm" id="guideNow" data-k="gnow">回到现在</button>
+            </div>
+            <div id="guide" class="guide"></div>
+            <p class="hint" id="guideHint"></p>
+          </div>
+        </div>
+        <div id="livePlatBox" hidden>
+          <div class="chbar">
+            <input type="search" class="field" id="livePlatQ" placeholder="搜直播间 / 主播" autocomplete="off" spellcheck="false" aria-label="搜直播间">
+            <button type="button" class="btn sm" id="livePlatFresh">刷新</button>
+            <small id="livePlatCount"></small>
+          </div>
+          <div class="wgrid" id="livePlatGrid"></div>
         </div>
       </section>
       <div class="gpop" id="gpop" role="dialog" aria-labelledby="gpopT" hidden></div>
 
-      <!-- 剧集与番剧：海报墙（#/series）和一部剧的资料页（#/series/<台 id>，console.js 的 renderDetail，detail.py） -->
-      <section class="page" data-route="series" aria-label="剧集与番剧">
+      <!-- 电影频道：聚合网盘/本地电影、私人网址电影与豆瓣跳转（#/movies） -->
+      <section class="page" data-route="movies" aria-label="电影">
+        <div id="moviesBox"></div>
+      </section>
+
+      <!-- 动画频道：聚合网盘/本地动画、B 站番剧与私人网址动画（#/anime） -->
+      <section class="page" data-route="anime" aria-label="动画">
+        <div id="animeBox"></div>
+      </section>
+
+      <!-- 剧集：聚合片库剧集 + B 站追剧/番剧 + YouTube 播放列表 + 网址片源（#/series） -->
+      <section class="page" data-route="series" aria-label="剧集">
        <div id="seriesMain">
-        <header class="ph"><h1 class="lt">剧集与番剧</h1><p class="hint" id="seriesCount"></p></header>
-        <nav class="chips" id="seriesChips" aria-label="看哪些"></nav>
+        <header class="ph"><h1 class="lt">剧集</h1><p class="hint" id="seriesCount"></p><span class="sp"></span><a class="ghost sm noguest" href="#/lib/local">管理片源</a></header>
+        <div id="seriesFilters" class="chfil">
+          <nav class="chips" id="seriesSourceChips" aria-label="片源平台"></nav>
+          <nav class="chips" id="seriesChips" aria-label="观看状态"></nav>
+        </div>
         <div class="pgrid" id="seriesGrid"></div>
         <div class="panel" style="margin-top:30px">
-          <h3>加一部剧 <small>B 站番剧、多集视频、合集，或 YouTube 播放列表</small></h3>
+          <h3>加一部追剧 <small>B 站番剧、多集视频、合集，或 YouTube 播放列表</small></h3>
           <div class="inline">
             <input type="text" id="seriesLink" placeholder="B 站番剧 / 多集视频 / 合集，或 YouTube 播放列表链接" autocomplete="off" spellcheck="false">
           </div>
@@ -85,7 +117,7 @@
             <input type="text" id="seriesName" placeholder="台名（可不填，自动取剧名）" maxlength="20" autocomplete="off">
             <button class="go" id="addSeries">添加</button>
           </div>
-          <p class="hint">每部剧是一个台（在「动画影视」组里），按顺序播，换台回来接着上次的地方。不知道链接？去<a class="linkbtn" href="#/search">搜索</a>，结果上就有「加为剧集」。选集、删除在点开一部剧以后。</p>
+          <p class="hint">每部追剧是一个台（在「动画影视」组里），按顺序播，换台回来接着上次的地方。不知道链接？去<a class="linkbtn" href="#/search">搜索</a>，结果上就有「加为剧集」；网盘或私人网址剧集请到<a class="linkbtn" href="#/lib/local">片库</a>管理。</p>
         </div>
        </div>
        <div class="dpage" id="seriesDetail" hidden></div>
@@ -145,25 +177,28 @@
         <header class="ph"><h1 class="lt">YouTube</h1><p class="hint" id="fpYtHint">YouTube 首页推荐（这台服务器登录的 YouTube 账号），看过的不再出现</p><span class="sp"></span><button class="btn sm" id="fpYtNext" data-k="fp-yt-next">换一批</button></header>
         <div id="fpYt"></div>
       </section>
-      <!-- 顶栏「网站」：粘贴 yt-dlp 认得的其他网站的视频网址，在这台电脑上看或放到小电视（websites.py）；本机 YouTube 模式、家人才有 -->
-      <section class="page" data-route="web" aria-label="网站">
-        <header class="ph"><h1 class="lt">网站</h1><p class="hint">粘贴其他视频网站的网址（央视、西瓜、Dailymotion……），在这台电脑上看或放到小电视</p></header>
-        <form class="webform" id="webForm" autocomplete="off"><input id="webUrl" type="text" inputmode="url" placeholder="粘贴视频网址" aria-label="视频网址" maxlength="2000"><button class="btn pri" type="submit" id="webGo" data-k="web-go">打开</button></form>
-        <div id="webOut"></div>
-      </section>
+      <!-- 私人片库：我的片库、网址片源、历史、豆瓣；旧路由 #/web 会自动切到「片库 → 网址片源」 -->
       <section class="page" data-route="lib" aria-label="片库">
-        <header class="ph"><h1 class="lt">片库</h1></header>
+        <header class="ph"><h1 class="lt">私人片库</h1><p class="hint">管理网盘同步目录、本机文件夹与网址片源</p></header>
         <nav class="chips ssub" id="libNav" aria-label="片库分类"></nav>
-        <div class="lpane" data-pane="history">
+        <div class="lpane" data-pane="local">
+          <div id="libBox"></div>
+        </div>
+        <div class="lpane" data-pane="web" hidden>
+          <div class="panel webpanel">
+            <h3>添加网址片源 <small>视频直链（.m3u8 / .mp4）或支持解析的影视网页</small></h3>
+            <form class="webform" id="webForm" autocomplete="off"><input id="webUrl" type="text" inputmode="url" placeholder="粘贴视频网页链接或 .m3u8 / .mp4 直链" aria-label="视频网址" maxlength="2000"><button class="btn pri" type="submit" id="webGo" data-k="web-go">解析并打开</button><button class="btn ghost" type="button" id="webSniffTop" hidden>应用内打开并捕获流</button></form>
+            <div id="webOut"></div>
+          </div>
+          <div id="webLibBox"></div>
+        </div>
+        <div class="lpane" data-pane="history" hidden>
           <div class="hbar">
             <div class="chips" id="histChips" role="group" aria-label="看哪些"></div>
             <span class="hsync" id="histSyncRow" hidden>同步到 B 站<button class="sw" role="switch" aria-checked="false" id="histSync" aria-label="同步到 B 站：在小鼠电视上看的记进 B 站历史"></button></span>
           </div>
           <div id="histBox"></div>
           <div class="bsmore"><button class="ghost" id="histMore" hidden>加载更多</button></div>
-        </div>
-        <div class="lpane" data-pane="local" hidden>
-          <div id="libBox"></div>
         </div>
         <div class="lpane" data-pane="douban" hidden>
           <div id="dbBox"></div>
@@ -368,6 +403,10 @@
        YouTube 是 DASH（server/relay/ytvod.py，画面、声音两条轨用 MediaSource 拼）；
        直播和放不了原文件的照旧是 server/relay/watch.py 转的 HLS（用 MediaSource 放） -->
   <div id="pcwin" role="region" aria-label="在电脑上看" hidden>
+    <div class="pcamb" id="pcAmb" aria-hidden="true">
+      <img id="pcAmbImg" alt="" referrerpolicy="no-referrer" hidden>
+      <canvas id="pcAmbCanvas" width="48" height="27"></canvas>
+    </div>
     <!-- 画面和（小窗里）选集并排：选集在画面右边（放不下时在下面），不盖住画面和控制条；放大、全屏时选集回到画面里
          靠右，停在控制条上面（console.js 的 placeParts） -->
     <div class="pcmain" id="pcMain">
@@ -378,7 +417,19 @@
       <canvas class="pcfreeze" id="pcFreeze" hidden></canvas>
       <!-- 点了马上开窗口：还没出画面时先放封面（console.js 的 pcOpening），出画面时收起 -->
       <img class="pcposter" id="pcPoster" alt="" referrerpolicy="no-referrer" hidden>
-      <div class="pcswitch" id="pcSwitch" hidden role="status"><i class="pcspin" aria-hidden="true"></i><b id="pcSwitchName"></b><span id="pcSwitchText">正在切换…</span><button type="button" class="pcrush" id="pcRush" hidden>先放（可能会卡）</button></div>
+      <div class="pcswitch" id="pcSwitch" hidden role="status">
+        <div class="pcload-art" aria-hidden="true">
+          <span class="pcload-halo"></span>
+          <span class="pcload-ring"></span>
+          <img id="pcSwitchMascot" src="player/loading.png" alt="">
+        </div>
+        <div class="pcload-meta">
+          <b id="pcSwitchName"></b>
+          <span id="pcSwitchText">正在切换…</span>
+          <div class="pcload-bar" aria-hidden="true"><i></i></div>
+        </div>
+        <button type="button" class="pcrush" id="pcRush" hidden>先放（可能会卡）</button>
+      </div>
       <div class="watchmsg" id="watchMsg"></div>
       <!-- 片源断了、缓存还在放（或者暂停着）：左上角一个小条，不挡画面，点画面照常暂停；后台在重连（console.js 的 lostRender） -->
       <div class="pcbanner pclost" id="pcLost" hidden role="status"><span id="pcLostText"></span><button class="pctxt" id="pcLostGo">重连</button></div>
@@ -387,6 +438,7 @@
       <div class="pcend" id="pcUpNext" hidden role="dialog" aria-label="放完了">
         <button class="pcendcard" id="pcEndPrev" type="button"><span class="art"></span><small></small><b></b></button>
         <div class="pcendmid">
+          <img class="pcend-mascot" src="player/ready.png" alt="" aria-hidden="true">
           <button class="pcendreplay" id="pcEndReplay" type="button" aria-label="重播"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg><span>重播</span></button>
           <div class="pcendcount" id="pcEndCount"><div class="pcring"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17"/><circle id="pcUpNextRing" cx="20" cy="20" r="17"/></svg><span id="pcUpNextN">5</span></div>
             <small id="pcUpNextKick">秒后播放下一个</small></div>
@@ -444,6 +496,19 @@
       </div>
     </div>
     </div>
+    <div class="pcside" id="pcSide">
+      <div class="pcsidedeck" id="pcSideDeck">
+        <div class="pcsidemeta">
+          <b id="pcSideTitle"></b>
+          <span id="pcSideSub"></span>
+        </div>
+        <div class="pcsidectl" id="pcSideCtl"></div>
+      </div>
+      <div class="pcsideq" id="pcSideQueue">
+        <div class="pcsideqh"><b id="pcSideQTitle">接下来播放</b><span id="pcSideQSub"></span></div>
+        <div class="pcsideql" id="pcSideQList"></div>
+      </div>
+    </div>
     <!-- 拖边、拖角改大小（画面的宽高比不变，console.js 的 pcResize）；左上角的那个也能用方向键调 -->
     <i class="pcgrip w" data-edge="w" aria-hidden="true"></i><i class="pcgrip e" data-edge="e" aria-hidden="true"></i>
     <i class="pcgrip sw" data-edge="sw" aria-hidden="true"></i><i class="pcgrip se" data-edge="se" aria-hidden="true"></i>
@@ -499,11 +564,20 @@
             <button class="btn sm" id="openEps" hidden>选集 · <span id="epnow"></span></button>
             <button class="btn sm" id="watchOpen" hidden title="用这台电脑看小电视正在播的台（画面和声音）">在电脑上看这个</button>
           </div>
+          <div class="rpc-box" id="rPcBox" hidden>
+            <div class="rpc-grid">
+              <button type="button" class="btn sm" id="rPcFull"><span data-ic="full" data-ics="16"></span><span id="rPcFullT">全屏</span></button>
+              <button type="button" class="btn sm" id="rPcBig"><span data-ic="expand" data-ics="16"></span><span id="rPcBigT">放大窗口</span></button>
+              <button type="button" class="btn sm" id="rPcMute"><span data-ic="vol" data-ics="16"></span><span id="rPcMuteT">静音</span></button>
+              <button type="button" class="btn sm" id="rPcStop"><span data-ic="x" data-ics="16"></span><span>关闭播放</span></button>
+            </div>
+            <div class="rpc-rate"><span>倍速</span><span class="seg" id="rPcRateSeg" role="group" aria-label="播放速度"></span></div>
+          </div>
           <div class="dials off" id="dials">
             <label class="dial"><span class="ico" data-ic="vol"></span><span>音量</span><input type="range" id="vol" min="0" max="100" step="10" value="0" aria-label="音量"><b id="volv">--</b></label>
-            <div class="dial"><span class="ico" data-ic="sun"></span><span>亮度</span><span class="seg" id="briSeg" role="group" aria-label="亮度"></span><b id="briv">--</b></div>
-            <div class="dial"><span class="ico" data-ic="ear"></span><span>只听</span><em id="listenNote">只放声音，屏幕只显示宠物</em><button class="sw" role="switch" aria-checked="false" id="listen" aria-label="只听"></button></div>
-            <div class="dial"><span class="ico" data-ic="moon"></span><span>定时关</span><span class="seg" id="sleepSeg" role="group" aria-label="定时关"></span><b id="sleepv"></b></div>
+            <div class="dial tvonly"><span class="ico" data-ic="sun"></span><span>亮度</span><span class="seg" id="briSeg" role="group" aria-label="亮度"></span><b id="briv">--</b></div>
+            <div class="dial tvonly"><span class="ico" data-ic="ear"></span><span>只听</span><em id="listenNote">只放声音，屏幕只显示宠物</em><button class="sw" role="switch" aria-checked="false" id="listen" aria-label="只听"></button></div>
+            <div class="dial tvonly"><span class="ico" data-ic="moon"></span><span>定时关</span><span class="seg" id="sleepSeg" role="group" aria-label="定时关"></span><b id="sleepv"></b></div>
           </div>
           <div class="rsec" id="pets" data-lite-off="pets"><b>宠物</b> <span class="hint" id="petNote"></span><div class="petgrid" id="petgrid" role="group" aria-label="宠物"></div></div>
           <div class="actions"><a class="btn ghost-t sm" href="#/live">频道和分组</a><a class="btn ghost-t sm" href="#/devices">设备</a></div>

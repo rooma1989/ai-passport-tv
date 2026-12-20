@@ -2,7 +2,7 @@
    （设计文档 docs/superpowers/specs/2026-10-24-media-center-ui-design.md 第 10 节）；这里只放管理页多出来的：
    分区标签、数字卡片、曲线、表格、频道表的编辑行。手机排版（.m）在最后。 */
 
-.adm .list, .adm .panel { max-width: 1180px; }
+.adm .list, .adm .panel { max-width: 1440px; }
 .adm .ph { margin-bottom: 14px; }
 
 /* 分区：概览、用户、设备、频道表、操作记录、系统 */
@@ -11,7 +11,7 @@
 .asub a em { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--brand); color: #fff; opacity: 1; font: 700 11px/18px var(--sans); text-align: center; }
 
 /* 数字卡片 */
-.astats { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 14px; margin: 0 0 26px; max-width: 1180px; }
+.astats { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 14px; margin: 0 0 26px; max-width: 1440px; }
 .astat { border-radius: 18px; padding: 16px 18px 14px; background: var(--bg-2); min-width: 0; }
 .astat > span { display: flex; align-items: center; gap: 8px; font: 600 13px var(--sans); color: var(--label-3); }
 .astat > span svg { color: var(--label-2); }
@@ -22,7 +22,7 @@
 .astat.bad b { color: var(--bad); }
 
 /* 曲线：一个量一张图（最近 24 小时，每分钟一个点），鼠标移上去看那一刻 */
-.acharts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0 0 22px; max-width: 1180px; }
+.acharts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0 0 22px; max-width: 1440px; }
 .achart { position: relative; border-radius: 18px; padding: 14px 16px 10px; background: var(--bg-2); min-width: 0; }
 .achart .ct { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font: 600 14px var(--sans); }
 .achart .ct small { font: 600 13px var(--sans); color: var(--label-2); font-variant-numeric: tabular-nums; }
@@ -36,7 +36,7 @@
                font: 600 12px var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; box-shadow: 0 8px 20px rgba(0,0,0,.3); }
 
 /* 表格：圆角面板里横着滑（窄屏上不把名字挤成一列一个字） */
-.tbl { overflow-x: auto; border-radius: 16px; background: var(--bg-2); max-width: 1180px; margin-bottom: 22px; scrollbar-width: thin; }
+.tbl { overflow-x: auto; border-radius: 16px; background: var(--bg-2); max-width: 1440px; margin-bottom: 22px; scrollbar-width: thin; }
 .tbl > h3 { margin: 0; padding: 14px 18px 6px; font: 600 13px var(--sans); color: var(--label-3); display: flex; gap: 10px; align-items: baseline; position: sticky; left: 0; }
 .tbl > h3 small { font-weight: 500; }
 .tbl table { width: 100%; border-collapse: collapse; }
@@ -68,12 +68,12 @@
 .li .acts .linkbtn { margin: -6px -4px; }
 
 /* 筛选行（操作记录） */
-.afilter { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 0 0 18px; max-width: 1180px; }
+.afilter { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 0 0 18px; max-width: 1440px; }
 .afilter select.field { width: auto; min-width: 160px; max-width: 100%; flex: 0 1 auto; padding-right: 30px; cursor: pointer;
                         background-image: linear-gradient(45deg, transparent 50%, var(--label-3) 50%), linear-gradient(135deg, var(--label-3) 50%, transparent 50%);
                         background-position: calc(100% - 17px) 20px, calc(100% - 12px) 20px; background-size: 5px 5px; background-repeat: no-repeat; }
 .afilter select.field:focus { outline: none; background-color: var(--fill-2); box-shadow: inset 0 0 0 2px var(--label); }
-.more-row { text-align: center; margin: -8px 0 22px; max-width: 1180px; }
+.more-row { text-align: center; margin: -8px 0 22px; max-width: 1440px; }
 
 /* 系统：一行一项（名字、值、说明） */
 .kv .li { align-items: flex-start; }
@@ -99,7 +99,7 @@ pre.nck-rules { margin: 4px 0 6px; padding: 10px 12px; border-radius: 8px; backg
 .chk input { width: 18px; height: 18px; accent-color: var(--brand); }
 
 /* 打不开（公网隧道上关着总后台）、正在读取 */
-.adm .empty { max-width: 1180px; }
+.adm .empty { max-width: 1440px; }
 .aload { padding: 40px 0; color: var(--label-3); text-align: center; }
 
 /* ---- 频道表 ---- */
@@ -123,7 +123,7 @@ pre.nck-rules { margin: 4px 0 6px; padding: 10px 12px; border-radius: 8px; backg
 .chedit td input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--brand); }
 .implist { max-height: 420px; }
 .implist table { min-width: 760px; }
-.problems { max-width: 1180px; margin: 0 0 18px; padding: 12px 16px 12px 18px; border-radius: 14px; background: rgba(255,90,78,.12); box-shadow: inset 3px 0 0 var(--bad); font-size: 14px; line-height: 1.7; }
+.problems { max-width: 1440px; margin: 0 0 18px; padding: 12px 16px 12px 18px; border-radius: 14px; background: rgba(255,90,78,.12); box-shadow: inset 3px 0 0 var(--bad); font-size: 14px; line-height: 1.7; }
 .problems.ok { background: rgba(52,199,106,.12); box-shadow: inset 3px 0 0 var(--ok); }
 .disclaimer { margin: 6px 0 12px; padding: 10px 14px; border-radius: 12px; background: rgba(255,179,64,.12); color: var(--label); font-size: 13px; line-height: 1.6; }
 .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 8px 0 4px; }
@@ -165,7 +165,7 @@ pre.nck-rules { margin: 4px 0 6px; padding: 10px 12px; border-radius: 8px; backg
 .epglook { display: grid; gap: 6px; justify-items: start; }
 .epglook .epgstat { margin: 0; }
 .epglook .bad { color: var(--bad); }
-.savebar { position: sticky; bottom: 100px; z-index: 3; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; max-width: 1180px; margin: 0 0 22px; padding: 12px 14px 12px 20px;
+.savebar { position: sticky; bottom: 100px; z-index: 3; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; max-width: 1440px; margin: 0 0 22px; padding: 12px 14px 12px 20px;
            border-radius: 18px; background: var(--mat-thick); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: 0 14px 40px rgba(0,0,0,.35), inset 0 0 0 1px var(--mat-line); }
 .savebar .state { flex: 1; min-width: 200px; font: 600 14px var(--sans); color: var(--label-2); }
 .savebar .state.dirty { color: var(--brand); }

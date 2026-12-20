@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0b0b0d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="小鼠电视">
+<meta name="apple-mobile-web-app-title" content="RooTV">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -16,12 +16,12 @@
      颜色变量、字体、按钮、列表、遥控面板、底部标签、底部弹出层都用电脑版的 console.css（web.py 换上内容散列当版本号，
      电脑版和手机共用一份缓存）；下面只放这一页自己的几样。不加载别的脚本和字体。 -->
 <link rel="stylesheet" href="console.css?v=__CONSOLE_CSS__">
-<title>小鼠电视</title>
+<title>RooTV</title>
 <style>
   /* 外框：手机排版（.m）固定用；电脑上打开时是居中的一条，不拉满宽屏。 */
   #app.m { max-width: 640px; margin: 0 auto; }
   @media (min-width: 680px) { #app.m { box-shadow: 0 0 0 1px var(--sep); } }
-  .m #top { background: var(--mat-thick); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: 0 1px 0 var(--mat-line); }
+  .m #top { background: var(--glass-bg); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: 0 1px 0 var(--mat-line); }
   .rbrand { display: flex; align-items: center; gap: 8px; font: 700 17px var(--sans); white-space: nowrap; }
   .rbrand i { width: 10px; height: 10px; border-radius: 3px; background: linear-gradient(135deg, var(--brand), var(--brand-2)); }
   #tvchip:disabled { opacity: 1; cursor: default; }
@@ -57,9 +57,10 @@
   .m #tabs button[aria-current=page] { color: var(--brand); }
   .m #tabs button:focus-visible { outline: 2px solid var(--label); outline-offset: -2px; }
 
-  /* 正在播放卡片：小电视自己的琥珀色屏幕，下面一条是节目进度（直播看节目单，点播看视频）。 */
-  .rscreen .prog { margin-top: 12px; height: 4px; border-radius: 2px; background: #2a2620; overflow: hidden; }
-  .rscreen .prog i { display: block; height: 100%; border-radius: 2px; background: var(--amber); }
+  /* 正在播放卡片：磨砂玻璃质感，下面一条是节目进度（直播看节目单，点播看视频）。 */
+  .rscreen { background: var(--glass-bg); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--glass-edge), var(--glass-sh); }
+  .rscreen .prog { margin-top: 12px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.14); overflow: hidden; }
+  .rscreen .prog i { display: block; height: 100%; border-radius: 2px; background: var(--brand); }
   .rscreen .seekrow input[type=range] { height: 44px; }
   .rscreen .rdev { margin-top: 10px; font: 12px var(--mono); color: #857a68; }
   .rpad { margin: 14px 0; }
@@ -153,20 +154,42 @@
   .pcode { margin: 0 0 12px; padding: 10px; border-radius: 12px; background: var(--fill); text-align: center; font: 600 26px/1.3 var(--mono); letter-spacing: 5px; color: var(--brand); }
   .tg .ic svg { margin: auto; }
 
-  .gate { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; padding: 32px; background: var(--page);
-          text-align: center; font: 17px/1.7 var(--sans); color: var(--label-2); }
+  .gate { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; padding: 28px; background: var(--page);
+          text-align: center; font: 16px/1.65 var(--sans); color: var(--label-2); overflow-y: auto; }
   .gate.on { display: flex; }
+  .gate-box { width: 100%; max-width: 380px; display: grid; gap: 12px; }
+  .gate-box h2 { margin: 0; font: 700 22px var(--sans); color: var(--label); }
+  .gate-box p { margin: 0; font-size: 14px; }
+  .gate-box .actions { display: flex; gap: 10px; }
+  .gate-box .actions .btn { flex: 1; }
+  .gate-box .bad { color: var(--bad); font-size: 14px; }
   #noticeMore ol { margin: 6px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.6; color: var(--label-2); }
   #noticeMore code { font: 12px var(--mono); background: var(--fill); padding: 1px 4px; border-radius: 4px; }
   #notice { cursor: default; }
   #notice.tap { cursor: pointer; }
+  .rbrand img { width: 26px; height: 26px; border-radius: 7px; display: block; flex: none; }
+  .homehint { flex-direction: column; align-items: stretch; gap: 8px; padding: 14px 16px; border-radius: 18px; }
+  .homehint-top { display: flex; align-items: center; gap: 10px; }
+  .homehint-top .ico { width: 30px; height: 30px; }
+  .homehint-top b { font: 700 15px var(--sans); }
+  .homehint-top .btn { margin-left: auto; width: auto; height: 32px; padding: 0 12px; font-size: 13px; border-radius: 999px; background: var(--fill-2); }
+  .homehint p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--label-2); }
+  .page.on { animation: pgInU .24s cubic-bezier(.22, 1, .36, 1); }
+  @keyframes pgInU { from { opacity: 0; transform: translate3d(0, 10px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+  #tabs button:active, .rpad button:active:not(:disabled) { transform: scale(.96); transition: transform .1s ease; }
+  #usePcBtn { margin-top: 12px; width: 100%; height: 42px; font-size: 14px; border-radius: 12px; background: rgba(255,107,61,.16); color: var(--brand); border: 1px solid rgba(255,107,61,.35); }
+  .pcstop-row { padding: 10px 0 6px; box-shadow: inset 0 1px 0 var(--sep); }
+  .pcstop-row .btn { width: 100%; height: 44px; font-size: 14px; color: var(--bad); background: rgba(255,90,78,.12); }
+  .pcctrl-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 10px 0 4px; box-shadow: inset 0 1px 0 var(--sep); }
+  .pcctrl-row .btn { width: 100%; height: 42px; font-size: 13.5px; margin-top: 0; }
+  .pcctrl-row .btn[aria-pressed="true"] { background: var(--brand); color: #fff; }
 </style>
 </head>
 <body>
 <div id="app" class="m onremote">
   <!-- 顶栏：字标，右边是「遥控哪台」（不止一台时点开选；只有一台时只显示它在不在线）。 -->
   <header id="top">
-    <div class="tl"><span class="rbrand"><i aria-hidden="true"></i>小鼠电视</span></div>
+    <div class="tl"><span class="rbrand"><img src="icon-180.png" width="26" height="26" alt="">RooTV</span></div>
     <div class="tr"><button class="tchip" id="tvchip" aria-haspopup="dialog" hidden><span class="dot off"></span><span class="nm" id="tvname"></span><small id="tvauto"></small></button></div>
   </header>
   <main id="main">
@@ -183,9 +206,10 @@
         </div>
       </div>
       <!-- 电脑版「让手机登录」进来（?home=1）、还不是桌面图标打开的：提示添加到主屏幕。 -->
-      <div class="banner" id="homehint" role="note" hidden><span class="ico" data-ic="plus"></span>
-        <div><b>已经登录</b><p>把遥控放到桌面：iPhone 点 Safari 的「分享」→「添加到主屏幕」，安卓在浏览器菜单里选「添加到主屏幕」；以后从「小鼠电视」图标打开。</p></div>
-        <button class="btn sm" id="homeok">知道了</button></div>
+      <div class="banner homehint" id="homehint" role="note" hidden>
+        <div class="homehint-top"><span class="ico" data-ic="plus" data-ics="16"></span><b>已经登录</b><button class="btn sm" id="homeok">知道了</button></div>
+        <p>把遥控放到桌面：iPhone 点 Safari 的「分享」→「添加到主屏幕」，安卓在浏览器菜单里选「添加到主屏幕」；以后从「小鼠电视」图标打开。</p>
+      </div>
 
       <!-- 遥控：正在播放卡片、按键、调节、宠物。 -->
       <section class="page on" id="remote" aria-labelledby="remoteTitle">
@@ -205,6 +229,7 @@
             <div class="times"><span id="pos">0:00</span><span id="dur">0:00</span></div>
           </div>
           <div class="rdev" id="scrdev"></div>
+          <button type="button" class="btn sm" id="usePcBtn" hidden></button>
         </div>
         <div class="rpad" id="controls">
           <button id="chUp" aria-label="上一个台"><span data-ic="upc"></span>上一台</button>
@@ -220,9 +245,9 @@
         </div>
         <div class="dials off" id="dials">
           <label class="dial"><span class="ico" data-ic="vol"></span><span>音量</span><input type="range" id="vol" min="0" max="100" step="10" value="0" aria-label="音量"><b id="volv">--</b></label>
-          <div class="dial stack"><span class="ico" data-ic="sun"></span><span>亮度</span><b id="briv">--</b><span class="seg" id="briSeg" role="group" aria-label="亮度"></span></div>
-          <div class="dial"><span class="ico" data-ic="ear"></span><span>只听</span><em id="listenNote">只放声音，屏幕只显示宠物</em><button class="sw" role="switch" aria-checked="false" id="listen" aria-label="只听"></button></div>
-          <div class="dial stack"><span class="ico" data-ic="moon"></span><span>定时关</span><b id="sleepv"></b><span class="seg" id="sleepSeg" role="group" aria-label="定时关"></span></div>
+          <div class="dial stack tvonly"><span class="ico" data-ic="sun"></span><span>亮度</span><b id="briv">--</b><span class="seg" id="briSeg" role="group" aria-label="亮度"></span></div>
+          <div class="dial tvonly"><span class="ico" data-ic="ear"></span><span>只听</span><em id="listenNote">只放声音，屏幕只显示宠物</em><button class="sw" role="switch" aria-checked="false" id="listen" aria-label="只听"></button></div>
+          <div class="dial stack tvonly"><span class="ico" data-ic="moon"></span><span>定时关</span><b id="sleepv"></b><span class="seg" id="sleepSeg" role="group" aria-label="定时关"></span></div>
           <!-- 用手机听（server/listen.py）：声音从手机或蓝牙耳机出来，电视静音、画面晚几秒对上。 -->
           <div class="dial" id="earRow" hidden><span class="ico" data-ic="remote"></span><span>用手机听</span><em id="earNote">用手机或蓝牙耳机听，电视静音</em><button class="btn" id="ear">用手机听</button></div>
           <div class="earmore" id="earMore" hidden>
@@ -237,8 +262,15 @@
             </div>
           </div>
           <audio id="earAudio" preload="none" playsinline></audio>
+          <div class="pcctrl-row" id="pcCtrlRow" hidden>
+            <button type="button" class="btn sm" id="pcFullBtn">全屏</button>
+            <button type="button" class="btn sm" id="pcBigBtn">放大窗口</button>
+            <button type="button" class="btn sm" id="pcMuteBtn">静音</button>
+            <button type="button" class="btn sm" id="pcRateBtn">倍速 1×</button>
+          </div>
+          <div class="pcstop-row" id="pcStopRow" hidden><button type="button" class="btn sm" id="pcStopBtn">关闭电脑播放窗口</button></div>
         </div>
-        <div class="list nolite" style="margin-top:14px">
+        <div class="list nolite" id="petsBox" style="margin-top:14px">
           <button class="li pets-li" id="petline"><span class="pv"><img class="pix" id="petface" width="32" height="32" alt=""></span><span class="tx">宠物<small>等待、暂停、出错时它出现在电视上</small></span><em id="petname">--</em><i class="chev" aria-hidden="true">›</i></button>
         </div>
       </section>
@@ -368,6 +400,7 @@
           </div>
         </div>
         <div class="list"><h3>更多</h3>
+          <button class="li" id="openFullApp"><span class="tx">完整媒体中心<small>网盘片库、手机直接播放、全功能界面</small></span><i class="chev" aria-hidden="true">›</i></button>
           <a class="li" href="/TV/" target="_blank" rel="noreferrer"><span class="tx">使用说明</span><i class="chev" aria-hidden="true">›</i></a>
           <button class="li" id="newcode"><span class="tx">换一个扫码码<small id="newcodeNote">旧码作废，要重新扫</small></span><i class="chev" aria-hidden="true">›</i></button>
         </div>
@@ -429,7 +462,21 @@
   </div>
   <div id="toast" role="status" aria-live="polite"></div>
 </div>
-<div class="gate" id="gate"><div id="gateText">登录已失效。<br>请用小电视状态页上的二维码重新扫一下。</div></div>
+<div class="gate" id="gate">
+  <div class="gate-box" id="gateText">
+    <h2>登录已失效</h2>
+    <p>换了手机或清除了浏览记录？向家里的电脑发一次请求即可重新连上。</p>
+    <button type="button" class="btn pri" id="gateReqBtn">向电脑请求一键重连</button>
+    <div id="gateWait" hidden>
+      <p>请在电脑上的「小鼠电视」核对下面这 4 位数字并点「允许连接」：</p>
+      <div class="pcode" id="gateCode">----</div>
+      <p id="gateCount"></p>
+    </div>
+    <p class="bad" id="gateErr" hidden></p>
+    <div class="actions"><a class="btn" href="/tv/p">输入 8 位登录码</a><a class="btn" href="/tv/reconnect">更多找回方式</a></div>
+    <p>也可以用小电视「状态」页上的二维码重新扫一下。</p>
+  </div>
+</div>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -476,6 +523,7 @@ const IC = {
   pause: '<rect x="6" y="4" width="4.5" height="16" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.5" y="4" width="4.5" height="16" rx="1.2" fill="currentColor" stroke="none"/>',
   next: '<path d="M4 5.5v13a1 1 0 0 0 1.6.8l9-6.5a1 1 0 0 0 0-1.6l-9-6.5A1 1 0 0 0 4 5.5zM17 5h2.5v14H17z" fill="currentColor" stroke="none"/>',
   tv: '<rect x="2" y="5" width="20" height="13" rx="3"/><path d="M8 21h8"/>',
+  pc: '<rect x="2" y="4" width="20" height="13" rx="2.5"/><path d="M8 21h8M12 17v4"/>',
   check: '<path d="M5 12l5 5 9-10"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
@@ -528,6 +576,67 @@ async function call(method, path, body) {
   }
   return response.json();
 }
+
+let gatePollTimer = 0, gateTickTimer = 0;
+function stopGateTimers() {
+  if (gatePollTimer) { clearTimeout(gatePollTimer); gatePollTimer = 0; }
+  if (gateTickTimer) { clearInterval(gateTickTimer); gateTickTimer = 0; }
+}
+async function requestLanReconnect() {
+  stopGateTimers();
+  const btn = $("gateReqBtn"), err = $("gateErr");
+  err.hidden = true;
+  btn.disabled = true;
+  try {
+    const resp = await fetch("/tv/api/lan-auth/request", { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json" }, body: "{}" });
+    let ans = null;
+    try { ans = await resp.json(); } catch (e) { ans = null; }
+    if (!resp.ok || !ans || !ans.ok) {
+      err.textContent = (ans && ans.error) || (resp.status === 404 ? "当前不在家庭局域网直连模式下，请使用 8 位登录码或小电视恢复。" : "请求失败，请确认手机和电脑在同一个家里网络。");
+      err.hidden = false;
+      btn.disabled = false;
+      return;
+    }
+    $("gateCode").textContent = ans.code || "----";
+    $("gateWait").hidden = false;
+    let left = Math.max(0, Number(ans.expires_in) || 180);
+    const updateCount = () => {
+      $("gateCount").textContent = left > 0 ? "等待电脑端确认（" + left + " 秒内有效）…" : "请求已过期，请点击重新发起。";
+      if (left <= 0) { stopGateTimers(); btn.disabled = false; btn.textContent = "重新发起请求"; }
+      left -= 1;
+    };
+    updateCount();
+    gateTickTimer = setInterval(updateCount, 1000);
+    const pollNext = () => {
+      gatePollTimer = setTimeout(async () => {
+        try {
+          const pr = await fetch("/tv/api/lan-auth/poll?id=" + encodeURIComponent(ans.req_id) + "&s=" + encodeURIComponent(ans.secret), { credentials: "same-origin", cache: "no-store" });
+          const p = pr.ok ? await pr.json() : null;
+          if (p && p.state === "approved") {
+            stopGateTimers();
+            location.replace(p.redirect || "/tv/");
+            return;
+          }
+          if (p && (p.state === "rejected" || p.state === "expired")) {
+            stopGateTimers();
+            err.textContent = p.state === "rejected" ? "电脑端已拒绝这次请求。" : "请求已过期，请重新发起。";
+            err.hidden = false;
+            btn.disabled = false;
+            btn.textContent = "重新发起请求";
+            return;
+          }
+        } catch (e) {}
+        pollNext();
+      }, 2000);
+    };
+    pollNext();
+  } catch (e) {
+    err.textContent = "网络不通，请检查是否连接到家里的 Wi-Fi。";
+    err.hidden = false;
+    btn.disabled = false;
+  }
+}
+if ($("gateReqBtn")) $("gateReqBtn").onclick = requestLanReconnect;
 
 function el(tag, cls, text) {
   const node = document.createElement(tag);
@@ -621,10 +730,76 @@ function clock(seconds) {
   return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(sec).padStart(2, "0");
 }
 
+let pcMode = false;
+try { pcMode = localStorage.getItem("remote.target") === "pc"; } catch (error) {}
+function pcInfo() { return data && data.pc ? data.pc : null; }
+function autoIsPc() {
+  const pc = pcInfo();
+  return !!(pc && pc.online && data && data.auto && !(data.devices || []).some((d) => d.online));
+}
+function pcActive() { return !!(pcInfo() && (pcMode || autoIsPc())); }
+function setPcMode(on) {
+  pcMode = !!on;
+  try {
+    if (pcMode) localStorage.setItem("remote.target", "pc");
+    else localStorage.removeItem("remote.target");
+  } catch (error) {}
+  if (pcMode && ear && ear.on) earStop(true);
+}
+async function pcCommand(action, payload, okText) {
+  let answer;
+  try {
+    answer = await call("POST", "api/pc/command", Object.assign({ action }, payload || {}));
+  } catch (error) {
+    toast(error.message, true);
+    return null;
+  }
+  if (!answer || !answer.ok) {
+    toast((answer && answer.error) || "指令没发出去", true);
+    return answer;
+  }
+  if (okText) toast(okText);
+  setTimeout(refresh, 350);
+  schedule(1200);
+  return answer;
+}
+
 // 两次刷新之间进度条自己往前走；拖动时不动。
 let fetchedAt = 0;
 let dragging = false;
 function renderPlayer() {
+  if (pcActive()) {
+    const pc = pcInfo();
+    const online = !!pc.online;
+    const st = pc.state || {};
+    const playing = online && !!st.playing;
+    const seekable = playing && !!st.seekable;
+    $("player").hidden = !seekable;
+    $("epline").hidden = true;
+    $("chUp").disabled = $("chDown").disabled = !online;
+    $("pause").disabled = !playing;
+    $("back").disabled = $("fwd").disabled = !seekable;
+    $("next").disabled = !playing;
+    $("prev").hidden = !(playing && st.episode > 1);
+    $("prev").disabled = !(playing && st.episode > 1);
+    $("nextT").textContent = st.episode ? "下一集" : "下一个";
+    const paused = !!(playing && st.paused);
+    $("pause").firstElementChild.innerHTML = ic(paused ? "play" : "pause");
+    $("pauseT").textContent = paused ? "继续" : "暂停";
+    renderMini();
+    if (!seekable) return;
+    const position = paused ? (st.position || 0) : (st.position || 0) + (Date.now() - fetchedAt) / 1000;
+    const duration = st.duration || 0;
+    const bar = $("seek");
+    bar.disabled = !duration;
+    if (!dragging) {
+      bar.max = String(Math.max(1, Math.floor(duration)));
+      bar.value = String(Math.min(Math.floor(position), Math.floor(duration)));
+      $("pos").textContent = clock(position);
+    }
+    $("dur").textContent = duration ? clock(duration) : "--:--";
+    return;
+  }
   const online = !!data.now.online;
   const v = online ? data.now.video : null;
   $("player").hidden = !v;
@@ -676,6 +851,34 @@ function nowTitle(now) {
 }
 
 function renderScreen() {
+  const usePcBtn = $("usePcBtn");
+  if (pcActive()) {
+    const pc = pcInfo();
+    const st = pc.state || {};
+    const screen = $("screen");
+    let cls = "rscreen", ch = st.n ? "CH " + pad(st.n) : "PC", grp = st.group || "电脑播放", nm = "", ti = "";
+    if (!pc.online) {
+      cls += " off"; ch = "— —"; grp = "电脑";
+      nm = (pc.name || "这台电脑") + "没在线";
+      ti = "请先在电脑上打开小鼠电视客户端";
+    } else if (!st.playing) {
+      cls += " off"; ch = "PC"; grp = "已连接";
+      nm = pc.name || "这台电脑";
+      ti = "去下方「直播」或「搜索」点任意内容，直接在电脑上播放";
+    } else {
+      nm = st.name || st.title || "正在播放";
+      ti = (st.paused ? "已暂停 · " : "") + (st.subtitle || st.title || "");
+    }
+    screen.className = cls;
+    $("ch").textContent = ch;
+    $("grp").textContent = grp;
+    $("nm").textContent = nm;
+    $("ti").textContent = ti;
+    $("prog").hidden = true;
+    $("scrdev").textContent = pc.online ? (pc.name || "这台电脑") : "";
+    usePcBtn.hidden = true;
+    return;
+  }
   const now = data.now;
   const screen = $("screen");
   let cls = "rscreen", ch = "CH " + pad(now.n || 0), grp = now.group, nm = now.name || now.channel, ti = nowTitle(now);
@@ -710,31 +913,52 @@ function renderScreen() {
   }
   const many = (data.devices || []).length > 1;
   $("scrdev").textContent = many && !cls.includes("off") ? devName() : "";
+  const pc = pcInfo();
+  if (!now.online && pc && pc.online) {
+    usePcBtn.textContent = "切换到「" + (pc.name || "这台电脑") + "」播放";
+    usePcBtn.hidden = false;
+  } else {
+    usePcBtn.hidden = true;
+  }
 }
 
 // 遥控的是哪台：设备名用在「××没在线」之类的提示里。
 function devName() {
+  if (pcActive()) return pcInfo().name || "这台电脑";
   const d = data && data.devices ? data.devices.find((x) => x.target) : null;
   return d ? d.name : "小电视";
 }
 
-// 顶栏的「遥控哪台」：不止一台时点开选；「自动」跟着最近换过台的那台，也可以点名遥控某一台。
+// 顶栏的「遥控哪台」：不止一台时点开选；「自动」跟着最近换过台的那台，也可以点名遥控某一台（含电脑）。
 function renderDevices() {
+  if (pcMode && !pcInfo()) setPcMode(false);
   const list = data.devices || [];
+  const pc = pcInfo();
+  const totalTargets = list.length + (pc ? 1 : 0);
   const chip = $("tvchip");
-  const target = list.find((d) => d.target);
-  chip.hidden = !list.length;
-  chip.disabled = list.length < 2;
-  chip.querySelector(".dot").className = "dot" + (target && target.online ? "" : " off");
-  $("tvname").textContent = target ? target.name : devName();
-  $("tvauto").textContent = list.length > 1 && data.auto ? "自动" : "";
-  chip.setAttribute("aria-label", "遥控的是" + (target ? target.name : "") + (target && target.online ? "，在线" : "，离线")
-    + (list.length > 1 ? (data.auto ? "（自动）" : "") + "，点这里换一台" : ""));
+  chip.hidden = !totalTargets;
+  chip.disabled = totalTargets < 2;
+  if (pcActive()) {
+    chip.querySelector(".dot").className = "dot" + (pc.online ? "" : " off");
+    $("tvname").textContent = pc.name || "这台电脑";
+    $("tvauto").textContent = !pcMode && autoIsPc() ? "自动" : "";
+    chip.setAttribute("aria-label", "遥控的是" + (pc.name || "这台电脑") + (pc.online ? "，在线" : "，离线")
+      + (!pcMode && autoIsPc() ? "（自动）" : "")
+      + (totalTargets > 1 ? "，点这里切换设备" : ""));
+  } else {
+    const target = list.find((d) => d.target);
+    chip.querySelector(".dot").className = "dot" + (target && target.online ? "" : " off");
+    $("tvname").textContent = target ? target.name : (list.length ? devName() : (pc ? pc.name : "小电视"));
+    $("tvauto").textContent = list.length > 1 && data.auto ? "自动" : "";
+    chip.setAttribute("aria-label", "遥控的是" + (target ? target.name : "") + (target && target.online ? "，在线" : "，离线")
+      + (totalTargets > 1 ? (data.auto ? "（自动）" : "") + "，点这里换一台" : ""));
+  }
   if (!$("tvsheet").hidden) renderTvList();
 }
 
 function renderTvList() {
   const list = data.devices || [];
+  const pc = pcInfo();
   const box = $("tvlist");
   const row = (id, name, sub, on, icon, online) => {
     const button = el("button", "tg");
@@ -753,14 +977,34 @@ function renderTvList() {
     button.onclick = () => pickTv(id);
     return button;
   };
-  const rows = [row("", "自动", data.auto ? "现在是「" + devName() + "」" : "跟着最近换过台的那台", !!data.auto, "auto")];
+  const tvAutoName = (list.find((x) => x.target) || {}).name || "小电视";
+  const autoName = autoIsPc() && pc ? (pc.name || "这台电脑") : tvAutoName;
+  const rows = [];
+  if (list.length || (pc && pc.online)) {
+    rows.push(row("", "自动", data.auto ? "现在是「" + autoName + "」" : "跟着最近换过台的那台，小电视离线时自动连电脑", !pcMode && !!data.auto, "auto"));
+  }
+  if (pc) {
+    const st = pc.state || {};
+    const sub = !pc.online ? "离线 · 在电脑上打开小鼠电视即可控制"
+      : st.playing ? "在线 · 正在播 " + (st.name || st.title || "节目")
+      : "在线 · 直接在这台电脑上播放并控制";
+    rows.push(row("pc", pc.name || "这台电脑", sub, pcMode, "pc", !!pc.online));
+  }
   for (const d of list) {
-    rows.push(row(d.id, d.name, d.online ? "在线" : "离线 · 看看电源和 Wi-Fi", !data.auto && d.target, "tv", d.online));
+    rows.push(row(d.id, d.name, d.online ? "在线" : "离线 · 看看电源和 Wi-Fi", !pcMode && !data.auto && d.target, "tv", d.online));
   }
   box.replaceChildren(...rows);
 }
 
 async function pickTv(id) {
+  if (id === "pc") {
+    setPcMode(true);
+    closeSheets();
+    render();
+    toast("现在遥控「" + devName() + "」");
+    return;
+  }
+  setPcMode(false);
   try {
     const answer = await call("POST", "api/target", { device: id });
     if (!answer.ok) toast(answer.error, true);
@@ -836,13 +1080,14 @@ function renderChannels() {
   // 投屏台、UP 主、常看和找台的结果不能在这里调整分组。
   const movable = !current.found && movableGroup(current.name);
   const minute = Math.floor(Date.now() / 60000);
+  const pcCh = pcActive() && pcInfo().online && pcInfo().state && pcInfo().state.playing ? pcInfo().state.channel : "";
   const sig = JSON.stringify([current.name, liveFilter, adjusting && movable, current.channels.map((c) => c.id + c.name), data.now.channel,
-                              data.now.online, pending && pending.channel, epgAt, minute]);
+                              data.now.online, pcActive(), pcCh, pending && pending.channel, epgAt, minute]);
   if (sig === channelsSig) return;
   channelsSig = sig;
   const rows = [];
   for (const c of current.channels) {
-    const air = !pending && c.id === data.now.channel && data.now.online;
+    const air = pcActive() ? (c.id === pcCh) : (!pending && c.id === data.now.channel && data.now.online);
     const going = pending && c.id === pending.channel;
     const row = el(adjusting && movable ? "div" : "button", "li" + (air ? " air" : "") + (going ? " pending" : ""));
     const p = epgNow(c.id);
@@ -885,8 +1130,12 @@ function renderChannels() {
   list.replaceChildren(...rows);
 }
 
-// 换台：直播台、UP 主、剧集、投屏台都一样（/api/switch）。
+// 换台：直播台、UP 主、剧集、投屏台都一样（/api/switch，或控制电脑）。
 async function switchTo(id, name) {
+  if (pcActive()) {
+    await pcCommand("play", { item: { kind: "channel", channel: id }, label: name }, "已在电脑上播放「" + name + "」");
+    return;
+  }
   const answer = await call("POST", "api/switch", { channel: id });
   if (answer.ok) { toast("换到「" + name + "」"); startPending(id, name, answer.at, isRelay(id)); }
   else toast(answer.error, true);
@@ -894,6 +1143,10 @@ async function switchTo(id, name) {
 
 // 上一台 / 下一台：按频道表的顺序（各组连起来）挨着换，和小电视上的 ▲▼ 一样。
 async function stepTv(delta) {
+  if (pcActive()) {
+    await pcCommand(delta < 0 ? "ch_up" : "ch_down", {});
+    return;
+  }
   if (!data || !data.now.online || pending) return;
   const list = data.groups.flatMap((g) => g.channels);
   if (!list.length) return;
@@ -909,6 +1162,11 @@ function renderHistory() {
   for (const h of data.history) {
     const row = el("div", "li tap");
     const play = async () => {
+      if (pcActive()) {
+        await pcCommand("play", { item: { kind: "history", site: h.site, id: h.id }, label: h.title || h.id },
+                        "正在电脑上播放《" + (h.title || h.id) + "》");
+        return;
+      }
       const answer = await call("POST", "api/history/play", { site: h.site, id: h.id });
       if (answer.ok) { toast("小电视马上播放《" + answer.title + "》"); startPending("cast", "我的投屏", answer.at, true); }
       else toast(answer.error, true);
@@ -1083,6 +1341,15 @@ async function playEpisode(n) {
   if (!eps || epPending) return;
   if (n === eps.playing) { toast("正在播这一集"); return; }
   const id = eps.id, name = eps.name;
+  if (pcActive()) {
+    epPending = n;
+    renderEpisodes(false);
+    try {
+      await pcCommand("play", { item: { kind: "episode", channel: id, episode: n }, label: name + " · 第 " + n + " 集" },
+                      "正在电脑上播第 " + n + " 集");
+    } finally { epPending = 0; renderEpisodes(false); }
+    return;
+  }
   epPending = n;
   renderEpisodes(false);
   try {
@@ -1109,6 +1376,37 @@ $("epline").onclick = () => { if (data && data.now.total) openEpisodes(data.now.
 // 调节：小电视报告的音量和亮度；拖动音量时不被刷新覆盖。亮度是一排按钮（设备有几档就几个）。
 let adjusting_dial = "";
 function renderDials() {
+  const pc = pcActive();
+  for (const row of document.querySelectorAll("#dials .tvonly")) row.hidden = pc;
+  if (pc) {
+    const online = !!pcInfo().online;
+    const st = pcInfo().state || {};
+    $("dials").className = "dials" + (online ? "" : " off");
+    $("vol").disabled = !online;
+    if (adjusting_dial !== "vol") {
+      const volNum = typeof st.volume === "number" ? st.volume : 100;
+      $("vol").value = String(volNum);
+      $("volv").textContent = online ? (st.muted ? "静音" : volNum + "%") : "--";
+    }
+    $("pcCtrlRow").hidden = !online;
+    if (online) {
+      $("pcFullBtn").disabled = !st.playing;
+      $("pcFullBtn").setAttribute("aria-pressed", String(!!(st.playing && st.fullscreen)));
+      $("pcFullBtn").textContent = st.playing && st.fullscreen ? "退出全屏" : "全屏";
+      $("pcBigBtn").disabled = !st.playing;
+      $("pcBigBtn").setAttribute("aria-pressed", String(!!(st.playing && st.big)));
+      $("pcBigBtn").textContent = st.playing && st.big ? "还原窗口" : "放大窗口";
+      $("pcMuteBtn").setAttribute("aria-pressed", String(!!st.muted));
+      $("pcMuteBtn").textContent = st.muted ? "取消静音" : "静音";
+      $("pcRateBtn").disabled = !st.playing;
+      const curRate = st.rate || 1;
+      $("pcRateBtn").textContent = "倍速 " + (Math.round(curRate * 100) / 100) + "×";
+    }
+    $("pcStopRow").hidden = !(online && st.playing);
+    return;
+  }
+  $("pcCtrlRow").hidden = true;
+  $("pcStopRow").hidden = true;
   const d = data.now.online ? data.now.device : null;
   $("dials").className = "dials" + (d ? "" : " off");
   $("vol").disabled = !d;
@@ -1184,6 +1482,8 @@ function currentPet() {
 }
 
 function renderPets() {
+  const pc = pcActive();
+  if ($("petsBox")) $("petsBox").hidden = pc;
   const cur = currentPet();
   $("petname").textContent = cur === null ? "--" : PETS[cur][1];
   const face = "pets/" + PETS[cur === null ? 0 : cur][0] + "_mood0.png";
@@ -1232,6 +1532,7 @@ function showPage(id) {
 // 点了开关、小电视还没换过去的那段时间：{ want, deadline }。
 let listenPending = null;
 function renderListen() {
+  if (pcActive()) { $("listen").setAttribute("aria-checked", "false"); return; }
   const d = data.now.online ? data.now.device : null;
   const button = $("listen");
   const known = d && typeof d.audio_only === "number";
@@ -1428,6 +1729,7 @@ function earStop(quiet) {
 
 function renderEar() {
   if (!data) return;
+  if (pcActive()) { $("earRow").hidden = true; $("earMore").hidden = true; return; }
   const info = data.now.online ? data.now.listen : null;
   const row = $("earRow");
   if (LITE) { row.hidden = true; return; }    // 精简版没有用手机听（/api/listen 是 410）
@@ -1479,6 +1781,38 @@ let lastEarOffered = false;
 function renderMini() {
   const box = $("mini");
   if (!data) { box.hidden = true; return; }
+  if (pcActive()) {
+    const pc = pcInfo();
+    const st = pc.state || {};
+    const playing = pc.online && !!st.playing;
+    box.hidden = $("remote").classList.contains("on") || !pc;
+    if (box.hidden) return;
+    const title = playing ? (st.name || st.title || "正在播放") : (pc.online ? (pc.name || "这台电脑") : (pc.name || "这台电脑") + "没在线");
+    const sub = playing ? (st.paused ? "已暂停 · " : "") + (st.subtitle || st.title || "电脑播放") : "点这里看遥控";
+    const sig = JSON.stringify(["pc", title, sub, pc.online, st.n, playing, !!st.paused]);
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    const open = el("button", "mart");
+    open.setAttribute("aria-label", "打开遥控");
+    open.appendChild(el("span", "mch" + (playing ? "" : " off"), playing ? (st.n ? "CH " + pad(st.n) : "PC") : "PC"));
+    open.onclick = () => goTab("remote");
+    const text = el("button", "mtx");
+    text.style.textAlign = "left";
+    const line = el("span");
+    line.append(el("span", "dot" + (pc.online ? "" : " off")), (pc.name || "这台电脑") + " · " + sub);
+    text.append(el("b", "", title), line);
+    text.onclick = () => goTab("remote");
+    const ctl = el("div", "mctl");
+    if (playing) {
+      const pp = el("button", "iconbtn big");
+      pp.innerHTML = ic(st.paused ? "play" : "pause", 18);
+      pp.setAttribute("aria-label", st.paused ? "继续" : "暂停");
+      pp.onclick = () => pcCommand(st.paused ? "resume" : "pause");
+      ctl.appendChild(pp);
+    }
+    box.replaceChildren(open, text, ctl);
+    return;
+  }
   const now = data.now;
   const list = data.devices || [];
   box.hidden = $("remote").classList.contains("on") || (!list.length && !now.online);
@@ -1991,6 +2325,11 @@ async function openHit(it) {
   if (it.kind === "up") { await switchTo(it.play.channel, it.title); return; }
   if (it.kind === "series") { await openEpisodes(it.series.id, "search"); return; }
   if (it.open && it.open.item) {
+    if (pcActive()) {
+      await pcCommand("play", { item: { kind: "library", id: it.open.item }, label: it.title },
+                      "正在电脑上播放《" + it.title + "》");
+      return;
+    }
     const answer = await call("POST", "api/play", { item: { kind: "library", id: it.open.item } });
     if (answer.ok) { toast("小电视马上播放《" + answer.title + "》"); startPending("cast", "我的投屏", answer.at, true); }
     else toast(answer.error, true);
@@ -2031,6 +2370,18 @@ function render() {
 async function refresh() {
   try { data = await call("GET", "api/state"); } catch (error) { return; }
   applyLite(data && data.edition);
+  {
+    const qs = new URLSearchParams(location.search);
+    if (qs.get("classic") === "1") {
+      try { localStorage.setItem("remote.classic", "1"); } catch (e) {}
+    }
+    let classic = false;
+    try { classic = localStorage.getItem("remote.classic") === "1"; } catch (e) {}
+    if (qs.get("classic") !== "1" && !classic && data && data.me && data.me.role !== "guest" && data.pc && !LITE) {
+      location.replace("console" + (qs.get("home") === "1" ? "?home=1" : "") + "#/home");
+      return;
+    }
+  }
   // 别的手机通过设备「恢复登录」登进了这个账号：提示一次（按 id 记在这台手机上）。
   if (data && data.notice) {
     let seen = "";
@@ -2071,7 +2422,8 @@ function schedule(delay) {
   clearTimeout(timer);
   timer = setTimeout(async () => {
     if (!document.hidden) await refresh();
-    schedule(pending || listenPending ? 1000 : 5000);
+    const pcFast = pcActive() && pcInfo().online && (pcInfo().state || {}).playing;
+    schedule(pending || listenPending || pcFast ? 1500 : 5000);
   }, delay);
 }
 
@@ -2217,6 +2569,12 @@ async function busy(button, work) {
 }
 
 $("play").onclick = () => busy($("play"), async () => {
+  if (pcActive()) {
+    const url = $("q").value;
+    const ans = await pcCommand("play", { item: { kind: "cast", url }, label: "" }, "正在电脑上加载这个视频…");
+    if (ans && ans.ok) { $("q").value = ""; onSearchInput(); }
+    return;
+  }
   toast("正在取视频…");
   const answer = await call("POST", "api/cast", { url: $("q").value });
   if (answer.ok) { $("q").value = ""; onSearchInput(); toast("小电视马上播放《" + answer.title + "》"); startPending("cast", "我的投屏", answer.at, true); }
@@ -2371,6 +2729,16 @@ $("newcode").onclick = async () => {
 
 // 按钮不锁：连着点也行，每次都立刻告诉你跳到了哪里。
 async function control(path, body) {
+  if (pcActive()) {
+    const map = { "api/pause": "pause", "api/resume": "resume", "api/next": "next", "api/previous": "previous", "api/seek": "seek" };
+    const action = map[path];
+    if (action) {
+      const okMsg = action === "pause" ? "已暂停电脑播放" : action === "resume" ? "电脑继续播放"
+        : action === "seek" && body && typeof body.position === "number" ? "已跳到 " + clock(body.position) : "";
+      await pcCommand(action, body || {}, okMsg);
+      return;
+    }
+  }
   const answer = await call("POST", path, body || {});
   if (!answer.ok) { toast(answer.error, true); return; }
   if (path === "api/pause") { toast("已暂停"); refresh(); return; }
@@ -2393,7 +2761,48 @@ $("back").onclick = () => control("api/seek", { delta: -30 });
 $("fwd").onclick = () => control("api/seek", { delta: 30 });
 $("next").onclick = () => control("api/next");
 $("prev").onclick = () => control("api/previous");
-$("pause").onclick = () => control(data.now.video && data.now.video.paused ? "api/resume" : "api/pause");
+$("pause").onclick = () => {
+  if (pcActive()) {
+    const st = pcInfo().state || {};
+    control(st.paused ? "api/resume" : "api/pause");
+    return;
+  }
+  control(data.now.video && data.now.video.paused ? "api/resume" : "api/pause");
+};
+$("usePcBtn").onclick = () => {
+  if (!pcInfo()) return;
+  setPcMode(true);
+  render();
+  toast("已切换到「" + devName() + "」");
+};
+const PC_RATES = [0.75, 1, 1.25, 1.5, 2];
+$("pcFullBtn").onclick = () => {
+  const st = (pcInfo() && pcInfo().state) || {};
+  const want = !st.fullscreen;
+  pcCommand("fullscreen", { on: want }, want ? "已切换电脑全屏" : "已退出电脑全屏");
+};
+$("pcBigBtn").onclick = () => {
+  const st = (pcInfo() && pcInfo().state) || {};
+  const want = !st.big;
+  pcCommand("big", { on: want }, want ? "已放大电脑窗口" : "已还原电脑窗口");
+};
+$("pcMuteBtn").onclick = () => {
+  const st = (pcInfo() && pcInfo().state) || {};
+  const want = !st.muted;
+  pcCommand("mute", { muted: want }, want ? "已静音" : "已取消静音");
+};
+$("pcRateBtn").onclick = () => {
+  const st = (pcInfo() && pcInfo().state) || {};
+  const cur = st.rate || 1;
+  const idx = PC_RATES.findIndex((r) => Math.abs(r - cur) < 0.05);
+  const next = PC_RATES[(idx < 0 ? 1 : idx + 1) % PC_RATES.length];
+  pcCommand("rate", { rate: next }, "已切换播放速度 " + next + "×");
+};
+$("openFullApp").onclick = () => {
+  try { localStorage.removeItem("remote.classic"); } catch (e) {}
+  location.href = "console#/home";
+};
+$("pcStopBtn").onclick = () => pcCommand("stop", {}, "已关闭电脑播放窗口");
 $("chUp").onclick = () => stepTv(-1);
 $("chDown").onclick = () => stepTv(1);
 $("seek").addEventListener("input", () => { dragging = true; $("pos").textContent = clock(Number($("seek").value)); });
@@ -2404,7 +2813,15 @@ $("seek").addEventListener("change", () => {
 setInterval(() => { if (data && !document.hidden) renderPlayer(); }, 1000);
 
 $("vol").addEventListener("input", () => { adjusting_dial = "vol"; $("volv").textContent = $("vol").value + "%"; });
-$("vol").addEventListener("change", () => setDevice({ volume: Number($("vol").value) }));
+$("vol").addEventListener("change", () => {
+  const vol = Number($("vol").value);
+  if (pcActive()) {
+    pcCommand("volume", { volume: vol });
+    setTimeout(() => { adjusting_dial = ""; refresh(); }, 600);
+    return;
+  }
+  setDevice({ volume: vol });
+});
 $("briSeg").onclick = (event) => {
   const b = event.target.closest("button");
   if (!b || b.disabled) return;
