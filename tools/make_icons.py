@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import math
 import os
 import re
 import shutil
@@ -234,10 +235,64 @@ def mac_body(image, size: int):
     return Image.alpha_composite(canvas, layer)
 
 
-def png_bytes(image) -> bytes:
+def png_bytes(image, quantize: bool = False) -> bytes:
+    from PIL import Image
+    out = image
+    if quantize and out.mode in ("RGBA", "RGB"):
+        dither = Image.Dither.FLOYDSTEINBERG
+        out = out.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=dither)
     buffer = io.BytesIO()
-    image.save(buffer, "PNG", optimize=True)
+    out.save(buffer, "PNG", optimize=True)
     return buffer.getvalue()
+
+
+def squircle_mask(size: int = MASTER):
+    """Exact Apple-style n=5 superellipse mask rendered at 2x for clean edges."""
+    from PIL import Image, ImageDraw
+    hi = size * 2
+    r = hi / 2.0
+    n = 5.0
+    steps = 360
+    pts = []
+    for i in range(steps):
+        t = (i / steps) * 2.0 * math.pi
+        c, s = math.cos(t), math.sin(t)
+        x = r + r * (1.0 if c >= 0 else -1.0) * (abs(c) ** (2.0 / n))
+        y = r + r * (1.0 if s >= 0 else -1.0) * (abs(s) ** (2.0 / n))
+        pts.append((x, y))
+    mask = Image.new("L", (hi, hi), 0)
+    ImageDraw.Draw(mask).polygon(pts, fill=255)
+    return mask.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def apply_squircle(image):
+    from PIL import ImageChops
+    out = image.convert("RGBA").copy()
+    mask = squircle_mask(out.size[0])
+    out.putalpha(ImageChops.multiply(out.getchannel("A"), mask))
+    return out
+
+
+def fluffy_maskable(bleed_image, scale: float = MASKABLE_SCALE):
+    """Shrink full-bleed fluffy master into PWA maskable safe zone with smooth vignette edge."""
+    from PIL import Image, ImageDraw, ImageFilter
+    w, h = bleed_image.size
+    corner = bleed_image.getpixel((4, 4))
+    bg = Image.new("RGBA", (w, h), (corner[0], corner[1], corner[2], 255))
+    inner_size = round(w * scale)
+    art = scaled(bleed_image, inner_size).convert("RGBA")
+    fade = Image.new("L", (inner_size, inner_size), 0)
+    margin = max(8, round(inner_size * 0.08))
+    ImageDraw.Draw(fade).rounded_rectangle(
+        [margin, margin, inner_size - margin, inner_size - margin],
+        radius=margin * 2,
+        fill=255,
+    )
+    fade = fade.filter(ImageFilter.GaussianBlur(margin * 0.75))
+    art.putalpha(fade)
+    offset = (w - inner_size) // 2
+    bg.alpha_composite(art, (offset, offset))
+    return bg
 
 
 def write(path: Path, data: bytes, made: list) -> None:
@@ -255,8 +310,7 @@ def ico_bytes(images: dict) -> bytes:
     return buffer.getvalue()
 
 
-def icns_bytes(images: dict, work: Path) -> bytes:
-    """.icns via iconutil (macOS), else Pillow's own writer."""
+def _build_icns_raw(images: dict, work: Path, quantize_large: bool) -> bytes:
     entries = {16: "icon_16x16", 32: "icon_16x16@2x", 64: "icon_32x32@2x", 128: "icon_128x128",
                256: "icon_128x128@2x", 512: "icon_256x256@2x", 1024: "icon_512x512@2x"}
     if shutil.which("iconutil"):
@@ -265,11 +319,12 @@ def icns_bytes(images: dict, work: Path) -> bytes:
             shutil.rmtree(iconset)
         iconset.mkdir(parents=True)
         for size, name in entries.items():
-            (iconset / f"{name}.png").write_bytes(png_bytes(images[size]))
+            q = quantize_large and size >= 512
+            (iconset / f"{name}.png").write_bytes(png_bytes(images[size], quantize=q))
         # The @1x entries that share a pixel size with an @2x one.
         (iconset / "icon_32x32.png").write_bytes(png_bytes(images[32]))
         (iconset / "icon_256x256.png").write_bytes(png_bytes(images[256]))
-        (iconset / "icon_512x512.png").write_bytes(png_bytes(images[512]))
+        (iconset / "icon_512x512.png").write_bytes(png_bytes(images[512], quantize=quantize_large))
         target = work / "rootv.icns"
         subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(target)], check=True)
         return target.read_bytes()
@@ -278,20 +333,48 @@ def icns_bytes(images: dict, work: Path) -> bytes:
     return buffer.getvalue()
 
 
+def icns_bytes(images: dict, work: Path) -> bytes:
+    """.icns via iconutil (macOS), else Pillow's own writer; stays under 1 MiB."""
+    data = _build_icns_raw(images, work, quantize_large=False)
+    if len(data) >= 950_000:
+        data = _build_icns_raw(images, work, quantize_large=True)
+    return data
+
+
 # ------------------------------------------------------------------ the set
 
-def build(renderer: str, work: Path, out_root: Path = ROOT) -> list[Path]:
+def build(renderer: str | None, work: Path, out_root: Path = ROOT, keep_template_tray: bool = False) -> list[Path]:
+    from PIL import Image, ImageEnhance
     def at(path: Path) -> Path:
         return out_root / path.relative_to(ROOT)
 
-    master_svg, small_svg, tray_svg = _read("icon-b.svg"), _read("icon-b-small.svg"), _read("tray-b.svg")
-    print(f"rendering with {renderer} ...", flush=True)
-    master = rasterise(master_svg, renderer, work, "master")
-    small = rasterise(small_svg, renderer, work, "small")
-    bleed = rasterise(full_bleed(master_svg), renderer, work, "full-bleed")
-    mask = rasterise(maskable(master_svg), renderer, work, "maskable")
-    small_lit = rasterise(lit(small_svg), renderer, work, "small-lit")
-    tray = template(rasterise(tray_svg, renderer, work, "tray"))
+    fluffy_png = BRAND / "icon-fluffy-master.png"
+    fluffy_small_svg = BRAND / "icon-fluffy-small.svg"
+    use_fluffy = fluffy_png.is_file() and fluffy_small_svg.is_file()
+
+    if use_fluffy:
+        bleed = Image.open(fluffy_png).convert("RGBA")
+        if bleed.size != (MASTER, MASTER):
+            bleed = scaled(bleed, MASTER)
+        master = apply_squircle(bleed)
+        small = master
+        mask = fluffy_maskable(bleed)
+        small_lit = ImageEnhance.Brightness(master).enhance(1.14)
+        svg_bytes = (fluffy_small_svg.read_text(encoding="utf-8").strip() + "\n").encode("utf-8")
+        tray = None
+        if not keep_template_tray and renderer:
+            tray_svg = _read("tray-b.svg")
+            tray = template(rasterise(tray_svg, renderer, work, "tray"))
+    else:
+        master_svg, small_svg, tray_svg = _read("icon-b.svg"), _read("icon-b-small.svg"), _read("tray-b.svg")
+        print(f"rendering with {renderer} ...", flush=True)
+        master = rasterise(master_svg, renderer, work, "master")
+        small = rasterise(small_svg, renderer, work, "small")
+        bleed = rasterise(full_bleed(master_svg), renderer, work, "full-bleed")
+        mask = rasterise(maskable(master_svg), renderer, work, "maskable")
+        small_lit = rasterise(lit(small_svg), renderer, work, "small-lit")
+        tray = template(rasterise(tray_svg, renderer, work, "tray"))
+        svg_bytes = (small_svg.replace(' role="img" aria-label="RooTV"', "") + "\n").encode("utf-8")
 
     def app(size: int):
         """The right drawing for a pixel size: the simplified one up to 32 px."""
@@ -307,23 +390,30 @@ def build(renderer: str, work: Path, out_root: Path = ROOT) -> list[Path]:
 
     # --- tray: template (macOS) and colour (Windows, Linux), three states
     unit = MASTER / 32
-    shapes = {"idle": tray, "watching": tray_lit(tray, unit),
-              "problem": with_badge(tray, (0, 0, 0, 255), 26 * unit, 26 * unit, 4.6 * unit, 1.6 * unit)}
+    if tray is not None:
+        shapes = {"idle": tray, "watching": tray_lit(tray, unit),
+                  "problem": with_badge(tray, (0, 0, 0, 255), 26 * unit, 26 * unit, 4.6 * unit, 1.6 * unit)}
+        for state in STATES:
+            write(at(TRAY / f"tray-template-{state}.png"), png_bytes(template(scaled(shapes[state], TEMPLATE_PT))), made)
+            write(at(TRAY / f"tray-template-{state}@2x.png"),
+                  png_bytes(template(scaled(shapes[state], TEMPLATE_PT * 2))), made)
+    else:
+        for state in STATES:
+            for suffix in ("", "@2x"):
+                src = TRAY / f"tray-template-{state}{suffix}.png"
+                if src.is_file():
+                    write(at(src), src.read_bytes(), made)
     colour = {"idle": small, "watching": small_lit,
               "problem": with_badge(small, BADGE, 800, 800, 210, 60)}
     for state in STATES:
-        write(at(TRAY / f"tray-template-{state}.png"), png_bytes(template(scaled(shapes[state], TEMPLATE_PT))), made)
-        write(at(TRAY / f"tray-template-{state}@2x.png"),
-              png_bytes(template(scaled(shapes[state], TEMPLATE_PT * 2))), made)
         for size in (16, 32):
             write(at(TRAY / f"tray-{state}-{size}.png"), png_bytes(scaled(colour[state], size)), made)
 
     # --- web: relay pages (phone remote, admin, console...) and the website
     favicon = ico_bytes({s: app(s) for s in (16, 32, 48)})
-    svg_icon = (small_svg.replace(' role="img" aria-label="RooTV"', "") + "\n").encode("utf-8")
     web = {
         "favicon.ico": favicon,
-        "favicon.svg": svg_icon,
+        "favicon.svg": svg_bytes,
         # Opaque: iOS masks the corners itself and would show transparent ones black.
         "apple-touch-icon.png": png_bytes(scaled(bleed, 180).convert("RGB")),
         "icon-180.png": png_bytes(app(180)),
@@ -348,12 +438,13 @@ def main(argv: list[str] | None = None) -> int:
         from PIL import Image  # noqa: F401
     except ImportError:
         raise SystemExit("make_icons: needs Pillow (pip install pillow)")
-    renderer = pick_renderer(args.renderer)
+    fluffy_mode = (BRAND / "icon-fluffy-master.png").is_file() and (BRAND / "icon-fluffy-small.svg").is_file()
+    renderer = None if fluffy_mode else pick_renderer(args.renderer)
     with tempfile.TemporaryDirectory(prefix="rootv-icons-") as tmp:
         work = Path(tmp) / "work"
         if args.check:
             from PIL import Image
-            fresh = build(renderer, work, Path(tmp) / "out")
+            fresh = build(renderer, work, Path(tmp) / "out", keep_template_tray=fluffy_mode)
             problems = 0
             for path in fresh:
                 tracked = ROOT / path.relative_to(Path(tmp) / "out")
@@ -365,7 +456,7 @@ def main(argv: list[str] | None = None) -> int:
                     problems += 1
             print("icons: OK" if not problems else f"icons: {problems} problem(s)")
             return 1 if problems else 0
-        made = build(renderer, work)
+        made = build(renderer, work, keep_template_tray=fluffy_mode)
     total = 0
     for path in made:
         size = path.stat().st_size

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="rfbg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#14151c"/>
+      <stop offset="1" stop-color="#0b0c10"/>
+    </linearGradient>
+    <linearGradient id="rffur" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff743d"/>
+      <stop offset="1" stop-color="#ee4d1d"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="230" fill="url(#rfbg)"/>
+  <circle cx="240" cy="252" r="188" fill="url(#rffur)"/>
+  <circle cx="240" cy="252" r="112" fill="#ffc4ab"/>
+  <circle cx="784" cy="252" r="188" fill="url(#rffur)"/>
+  <circle cx="784" cy="252" r="112" fill="#ffc4ab"/>
+  <rect x="64" y="246" width="896" height="690" rx="240" fill="url(#rffur)"/>
+  <rect x="172" y="370" width="680" height="448" rx="146" fill="#131520"/>
+  <circle cx="364" cy="564" r="68" fill="#fff6ee"/>
+  <circle cx="660" cy="564" r="68" fill="#fff6ee"/>
+  <ellipse cx="512" cy="656" rx="50" ry="34" fill="#ff6b85"/>
+</svg>
