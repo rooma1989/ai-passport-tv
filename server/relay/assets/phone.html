@@ -4,39 +4,60 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#1c1915">
+<meta name="theme-color" content="#0b0b0d">
 <title>手机登录 · 小鼠电视</title>
 <style>
-  :root { --ink: #1c1915; --ink-deep: #0f0d0b; --rule: #3a342b; --paper: #e6dcc8; --paper-hi: #efe5d0;
-          --dim: #8c8170; --faint: #6e6455; --red: #d2553f; --amber: #ffb547;
-          --serif: "Songti SC", "STSong", "Noto Serif SC", serif; --mono: "Menlo", "SF Mono", ui-monospace, monospace; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--ink); color: var(--paper); font: 15px/1.6 -apple-system, "PingFang SC", sans-serif; }
-  main { max-width: 480px; margin: 0 auto; padding: calc(28px + env(safe-area-inset-top)) 20px 32px; }
-  h1 { margin: 0 0 6px; font: 700 24px/1.3 var(--serif); letter-spacing: 3px; color: var(--paper-hi); }
-  .tag { font-size: 12px; color: var(--red); letter-spacing: 3px; }
-  p { font: 16px/1.7 var(--serif); margin: 12px 0; }
-  .dim { color: var(--dim); font-size: 14px; }
-  .bad { color: var(--red); font-size: 14px; }
-  .warn { border-left: 2px solid var(--amber); padding: 6px 0 6px 12px; color: var(--paper); font-size: 15px; }
-  dl { margin: 16px 0; border-top: 1px dotted var(--rule); }
-  dl div { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px dotted var(--rule); }
-  dt { flex: none; width: 56px; color: var(--dim); font: 14px var(--serif); }
-  dd { margin: 0; flex: 1; min-width: 0; font: 15px var(--serif); color: var(--paper-hi); word-break: break-all; }
-  input { width: 100%; background: var(--ink-deep); border: 1px solid var(--rule); color: var(--amber);
-          font: 600 24px var(--mono); letter-spacing: 5px; text-align: center; text-transform: uppercase;
-          padding: 10px 12px; border-radius: 0; }
-  input::placeholder { color: var(--faint); font: 15px -apple-system, "PingFang SC", sans-serif; letter-spacing: 0; text-transform: none; }
-  button { display: block; width: 100%; margin-top: 12px; background: var(--red); color: #fff4e6; border: 0;
-           padding: 12px; font: 17px var(--serif); letter-spacing: 4px; border-radius: 0; }
-  button:disabled { opacity: .5; }
+  :root { color-scheme: dark;
+          --bg: #0b0b0d; --card: #16161a; --fill: rgba(255,255,255,.07); --fill-2: rgba(255,255,255,.12);
+          --line: rgba(255,255,255,.10); --label: #f5f5f7; --label-2: rgba(235,235,245,.68); --label-3: rgba(235,235,245,.48);
+          --brand: #ff6b3d; --brand-2: #ffb05a; --warn: #ffb340; --bad: #ff5a4e;
+          --sans: -apple-system, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
+          --mono: Menlo, "SF Mono", ui-monospace, monospace; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; min-height: 100%; background: radial-gradient(560px 320px at 50% -60px, rgba(255,107,61,.16), transparent 72%), var(--bg);
+               color: var(--label); font: 15px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
+  main { max-width: 460px; margin: 0 auto; padding: calc(28px + env(safe-area-inset-top)) 16px calc(36px + env(safe-area-inset-bottom)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 24px; padding: 24px 20px;
+          box-shadow: 0 24px 60px rgba(0,0,0,.45); animation: cardIn .28s cubic-bezier(.22, 1, .36, 1); }
+  @keyframes cardIn { from { opacity: 0; transform: translateY(12px) scale(.985); } }
+  .brandbar { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+  .brandbar img { width: 40px; height: 40px; border-radius: 10px; display: block; flex: none; box-shadow: 0 4px 12px rgba(0,0,0,.35); }
+  .brandbar b { font: 700 17px var(--sans); letter-spacing: -.01em; }
+  .tag { margin-left: auto; font: 600 12px var(--sans); color: var(--brand); background: rgba(255,107,61,.14); padding: 4px 10px; border-radius: 999px; }
+  h1 { margin: 0 0 10px; font: 700 22px/1.3 var(--sans); letter-spacing: -.01em; color: var(--label); }
+  p { font: 14px/1.65 var(--sans); margin: 10px 0; color: var(--label-2); }
+  .dim { color: var(--label-3); font-size: 13px; }
+  .bad { color: var(--bad); font-size: 14px; font-weight: 500; }
+  .warn { border-radius: 12px; background: rgba(255,179,64,.12); border: 1px solid rgba(255,179,64,.26); padding: 10px 14px; color: var(--label); font-size: 14px; }
+  dl { margin: 14px 0; background: var(--fill); border-radius: 14px; padding: 2px 14px; border: 1px solid rgba(255,255,255,.06); }
+  dl div { display: flex; align-items: baseline; gap: 12px; padding: 11px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+  dl div:last-child { border-bottom: 0; }
+  dt { flex: none; width: 52px; color: var(--label-3); font: 500 13px var(--sans); }
+  dd { margin: 0; flex: 1; min-width: 0; font: 600 15px var(--sans); color: var(--label); word-break: break-all; }
+  input { width: 100%; height: 54px; background: var(--bg); border: 1px solid rgba(255,255,255,.14); color: var(--brand-2);
+          font: 700 24px var(--mono); letter-spacing: 5px; text-align: center; text-transform: uppercase;
+          padding: 0 14px; border-radius: 14px; outline: none; transition: border-color .15s, box-shadow .15s; }
+  input:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(255,107,61,.22); }
+  input::placeholder { color: var(--label-3); font: 500 15px var(--sans); letter-spacing: 0; text-transform: none; }
+  button { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 50px; margin-top: 12px;
+           background: linear-gradient(135deg, #ff7847, #ff5629); color: #fff; border: 0; border-radius: 14px;
+           padding: 0 18px; font: 700 16px var(--sans); cursor: pointer; box-shadow: 0 8px 24px rgba(255,107,61,.26);
+           transition: transform .14s, opacity .14s; }
+  button:active:not(:disabled) { transform: scale(.98); }
+  button:disabled { opacity: .48; cursor: default; box-shadow: none; }
 </style>
 </head>
 <body>
 <main>
-  <div class="tag">小鼠电视 · 手机登录</div>
-  <h1 id="title">正在打开…</h1>
-  <div id="body"></div>
+  <div class="card">
+    <div class="brandbar">
+      <img src="/tv/icon-180.png" width="40" height="40" alt="">
+      <b>小鼠电视</b>
+      <span class="tag">手机登录</span>
+    </div>
+    <h1 id="title">正在打开…</h1>
+    <div id="body"></div>
+  </div>
 </main>
 <script>
 "use strict";
@@ -127,7 +148,19 @@ function confirmView(info, by) {
 }
 
 async function byToken() {
-  const info = await api("GET", "api/phone-link/info?t=" + encodeURIComponent(token));
+  const [st, info] = await Promise.all([
+    api("GET", "api/login/status").catch(() => null),
+    api("GET", "api/phone-link/info?t=" + encodeURIComponent(token)),
+  ]);
+  if (st && st.signed_in && st.me && st.me.role !== "guest") {
+    if (!info || !info.ok || info.name === st.me.name) {
+      if (info && info.ok && info.name === st.me.name) {
+        await api("POST", "api/phone-link/dismiss", { token }).catch(() => {});
+      }
+      location.replace("/tv/console#/home");
+      return;
+    }
+  }
   if (!info || !info.ok) { gone(info && info.error); return; }
   confirmView(info, { token });
 }

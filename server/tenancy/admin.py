@@ -8,6 +8,8 @@
     invite [--name 名字] [--admin]  生成一个邀请链接（7 天内有效，用一次）
     login-link <用户 id>        给这个用户一个手机登录链接（5 分钟内有效，用一次）：他的手机全退出了、
                                 设备也不在手边时的最后办法（平时用设备状态页上的「恢复登录」）
+    local-login [--user-id ID]  生成一个本机电脑版一次性登录链接（/tv/local-login?t=...，默认管理员）
+    key-info [--key-file PATH] [--reset]  查看或轮换中转密钥文件
     adopt <旧设备 id> <新 id>   旧设备刷了新固件：把旧记录的主人、遥控码、投屏位搬到真 id 上
     unbind <设备 id>            解绑（回到未绑定，换绑定码和遥控码）
     repair <设备 id>            10 分钟内接受这台设备的新密钥（擦过 flash 之后）
@@ -22,8 +24,11 @@
 from __future__ import annotations
 
 import argparse
+import os
+import secrets
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 from .accounts import Accounts
@@ -33,6 +38,36 @@ from .phonelinks import PhoneLinks
 
 def _when(at: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(at)) if at else "-"
+
+
+def _resolve_key_file(db_path: Path, explicit: Path | None) -> Path | None:
+    if explicit is not None:
+        return explicit.expanduser().resolve()
+    for candidate in (
+        db_path.parent / "secrets" / "relay-key",
+        db_path.parent / "secrets" / "relay.key",
+        Path("/etc/ai-passport-tv/relay-key"),
+        Path("/etc/ai-passport-tv/relay.key"),
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _write_key_file(path: Path, value: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as handle:
+            handle.write(value + "\n")
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    os.replace(tmp, path)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,6 +84,11 @@ def main(argv: list[str] | None = None) -> int:
     invite.add_argument("--name", default="")
     invite.add_argument("--admin", action="store_true", help="被邀请的人也是管理员")
     commands.add_parser("login-link").add_argument("user_id", type=int)
+    local_login = commands.add_parser("local-login")
+    local_login.add_argument("--user-id", type=int, default=None)
+    key_info = commands.add_parser("key-info")
+    key_info.add_argument("--key-file", type=Path, default=None)
+    key_info.add_argument("--reset", action="store_true", help="生成新的中转密钥并替换原文件")
     adopt = commands.add_parser("adopt")
     adopt.add_argument("legacy_id")
     adopt.add_argument("device_id")
@@ -61,6 +101,27 @@ def main(argv: list[str] | None = None) -> int:
     audit = commands.add_parser("audit")
     audit.add_argument("--limit", type=int, default=30)
     args = parser.parse_args(argv)
+
+    if args.command == "key-info":
+        key_path = _resolve_key_file(args.db, args.key_file)
+        if args.reset:
+            target = key_path or (args.db.parent / "secrets" / "relay-key")
+            new_key = secrets.token_urlsafe(32)
+            _write_key_file(target, new_key)
+            print(f"密钥文件：{target}")
+            print(f"新密钥：{new_key}")
+            print("如中转正在运行，请重启服务以使新密钥生效。")
+            return 0
+        if key_path is None or not key_path.is_file():
+            print("找不到密钥文件（请用 --key-file 指定路径）。", file=sys.stderr)
+            return 2
+        current = key_path.read_text(encoding="utf-8").strip()
+        if not current:
+            print(f"密钥文件为空：{key_path}", file=sys.stderr)
+            return 1
+        print(f"密钥文件：{key_path}")
+        print(f"当前密钥：{current}")
+        return 0
 
     if not args.db.is_file():
         print(f"{args.db} 不存在：先运行 python3 -m server.tenancy.migrate", file=sys.stderr)
@@ -92,6 +153,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{site.upper()}/TV/P/{link['token']}")
             print(f"以「{name}」登录一台手机：{link['ttl'] // 60} 分钟内有效，只能用一次。在那台手机上打开"
                   "（相机扫码或粘贴到 Safari），点「在这台手机上登录」。已记入操作记录。")
+        elif args.command == "local-login":
+            target_id = args.user_id if args.user_id is not None else admin
+            if target_id is None:
+                raise ValueError("没有可用的管理员账号")
+            link = PhoneLinks(accounts).create_local(target_id)
+            site = accounts.meta("public_url", "").rstrip("/")
+            port = urllib.parse.urlsplit(site).port if site else None
+            path = f"/tv/local-login?t={link['token']}"
+            print(f"http://localhost:{port or 8080}{path}")
+            print(f"路径：{path}")
+            print(f"仅限在这台电脑的浏览器上打开（{link['ttl']} 秒内有效，只能用一次）。已记入操作记录。")
         elif args.command == "adopt":
             accounts.adopt(args.legacy_id, args.device_id, admin)
             print(f"{args.legacy_id} 的主人、遥控码和投屏位已经搬到 {args.device_id}；{args.legacy_id} 已退役。")

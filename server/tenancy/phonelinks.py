@@ -170,6 +170,19 @@ class PhoneLinks:
             return None
         return row["user_id"]
 
+    def dismiss(self, user_id: int, token: str, ip: str = "", user_agent: str = "") -> bool:
+        """已登录的同一个用户在手机上扫了电脑的二维码：只把链接标成已用，好让电脑端关闭弹窗，不另建新会话。"""
+        accounts = self.accounts
+        with accounts.lock, db.transaction(accounts.conn) as conn:
+            row = self._live(token, None)
+            if row is None or row["user_id"] != user_id:
+                return False
+            used = conn.execute("UPDATE phone_link SET used_at=?, phone_ip_prefix=?, phone_user_agent=? "
+                                "WHERE token_sha256=? AND used_at IS NULL AND user_id=?",
+                                (self.clock(), db.ip_prefix(ip), (user_agent or "")[:160],
+                                 row["token_sha256"], user_id)).rowcount
+        return used == 1
+
     # ---- 设备上的「恢复登录」、管理员的登录链接 ----
 
     def _insert(self, conn, user_id: int, origin: str, device_id: str | None, ip: str, now: float) -> str:
