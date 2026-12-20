@@ -663,6 +663,29 @@ def view_parts(bvid: str, view: dict) -> tuple[str, str, list[Video]] | None:
     return None
 
 
+_ANIME_TIDS = frozenset((1, 13, 167, 24, 25, 47, 86, 27, 32, 33, 51, 152, 153, 168, 169, 170, 195))
+
+
+def pgc_category(pgc_type: int) -> str:
+    """B 站 PGC season.type → 统一分类：1 番剧 / 4 国创 → anime，2 电影 → movie，3/5/7 → drama。"""
+    if pgc_type in (1, 4):
+        return "anime"
+    if pgc_type == 2:
+        return "movie"
+    if pgc_type in (3, 5, 7):
+        return "drama"
+    return ""
+
+
+def _keep_pgc_type(table: dict, key: str, value: int) -> None:
+    if not value:
+        return
+    table.pop(key, None)
+    table[key] = value
+    while len(table) > COVERS_MAX:
+        table.pop(next(iter(table)))
+
+
 class Bilibili:
     def __init__(self, fetch_json=None, resolve=None, quality: int = DEFAULT_QUALITY, clock=time.time):
         self.quality = quality if quality in QUALITIES else DEFAULT_QUALITY
@@ -680,6 +703,8 @@ class Bilibili:
         self._faces: dict[str, str] = {}
         # 剧集的简介（番剧 ss… 的 evaluate、多集视频 BV 号的 desc），剧集资料页（detail.py）用；也只在内存里。
         self._descs: dict[str, str] = {}
+        # 剧集分类（番剧 ss… 的 season.type、多集视频 BV 号的分区推断）；也只在内存里。
+        self._pgc_types: dict[str, int] = {}
         # 刚取过的视频信息（BV 号 → (时刻, view)）：投到电脑时 video() 和 parts() 只访问一次 B 站。
         self._views: dict[str, tuple[float, dict]] = {}
 
@@ -703,6 +728,10 @@ class Bilibili:
     def desc(self, key: str) -> str:
         """剧集（ss…、BV 号）的简介；没记下来时为空串。"""
         return self._descs.get(str(key), "")
+
+    def category(self, key: str) -> str:
+        """剧集（ss…、BV 号）的分类（anime / movie / drama）；未知时为空串。"""
+        return pgc_category(self._pgc_types.get(str(key), 0))
 
     def _keep_desc(self, key: str, raw) -> None:
         text = raw.strip()[:DESC_KEEP] if isinstance(raw, str) else ""
@@ -1007,6 +1036,9 @@ class Bilibili:
         name = str(season.get("season_title") or season.get("title") or "")
         self._keep(self._covers, f"ss{season_id}", season.get("cover"))
         self._keep_desc(f"ss{season_id}", season.get("evaluate"))
+        st = _number(season.get("type") or season.get("season_type"))
+        if st:
+            _keep_pgc_type(self._pgc_types, f"ss{season_id}", st)
         episodes = []
         for e in season.get("episodes") or []:
             # status 2 是免费；13 是会员专享（大会员登录了才留）；别的（付费、下架）都不要。
@@ -1028,6 +1060,12 @@ class Bilibili:
         view = self._call("/x/web-interface/view", bvid=bvid)
         self._keep(self._covers, bvid, view.get("pic"))
         self._keep_desc(bvid, view.get("desc"))
+        tname = str(view.get("tname") or "")
+        tid = _number(view.get("tid"))
+        if any(w in tname for w in ("动画", "番剧", "国创")) or tid in _ANIME_TIDS:
+            _keep_pgc_type(self._pgc_types, bvid, 1)
+        elif tname:
+            _keep_pgc_type(self._pgc_types, bvid, 5)
         found = view_parts(bvid, view)
         if found is None:
             raise BilibiliError(f"{bvid}: 只有一集，不是剧集", permanent=True)

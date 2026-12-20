@@ -55,6 +55,7 @@ YouTube 会拦机房 IP（要求登录证明不是机器人），所以 yt-dlp �
 from __future__ import annotations
 
 import argparse
+import atexit
 import base64
 import dataclasses
 import hmac
@@ -62,6 +63,7 @@ import ipaddress
 import json
 import os
 import re
+import select
 import socket
 import socketserver
 import ssl
@@ -950,6 +952,229 @@ NETWORK_HINTS = ("Unable to download", "Failed to resolve", "Connection refused"
                  "No route to host", "Temporary failure in name resolution", "nodename nor servname")
 
 
+_GENERIC_TITLE = "youtube video #"
+_DEFINITIVE_ERRORS = (
+    "not a bot",
+    "Sign in to confirm",
+    "Video unavailable",
+    "Private video",
+    "This video is available to this channel's members",
+    "members-only",
+    "This live event will begin",
+)
+
+# 常驻 yt_dlp 工作进程（本机模式）：复用 YoutubeIE._player_cache 与 HTTP 长连接，
+# 跳过 webpage/initial_data 后热解析从 ~13–15s 降到 ~4.3s；stdout 只输出单行 JSON 协议。
+_WARM_WORKER_CODE = r"""
+import contextlib, json, sys
+sys.path.insert(0, sys.argv[1])
+import yt_dlp
+
+KEEP = (
+    "id", "title", "duration", "channel_url", "url", "http_headers",
+    "vcodec", "acodec", "requested_formats", "is_live", "_version",
+)
+ydls = {}
+real_out = sys.stdout
+
+def get_ydl(fast, cookies, proxy, deno, fmt):
+    key = (bool(fast), cookies or "", proxy or "", deno or "", fmt or "")
+    y = ydls.get(key)
+    if y is not None:
+        return y
+    yt_args = {"player_client": ["tv_downgraded"]}
+    if fast:
+        yt_args["player_skip"] = ["webpage", "initial_data"]
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "socket_timeout": 15,
+        "format": fmt,
+        "extractor_args": {"youtube": yt_args},
+        "js_runtimes": {"deno": {"path": deno}},
+    }
+    if cookies:
+        opts["cookiefile"] = cookies
+    if proxy:
+        opts["proxy"] = proxy
+    y = yt_dlp.YoutubeDL(opts)
+    ydls[key] = y
+    return y
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        req = json.loads(line)
+        vid = req["id"]
+        fast = bool(req.get("fast"))
+        y = get_ydl(fast, req.get("cookies"), req.get("proxy"), req.get("deno"), req.get("format"))
+        with contextlib.redirect_stdout(sys.stderr):
+            info = y.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+        if not isinstance(info, dict):
+            raise RuntimeError("empty extractor result")
+        out = {k: info[k] for k in KEEP if k in info}
+        out["formats"] = [
+            f for f in (info.get("formats") or [])
+            if isinstance(f, dict) and (f.get("url") or f.get("manifest_url"))
+        ]
+        msg = {"ok": True, "info": out}
+    except Exception as exc:
+        msg = {"ok": False, "error": str(exc)}
+    real_out.write(json.dumps(msg, ensure_ascii=True) + "\n")
+    real_out.flush()
+"""
+
+
+class _WarmYtWorker:
+    """常驻 yt_dlp 子进程封装：本机模式热解析视频格式与直连地址，异常或不支持时返回 None 交由 CLI 兜底。"""
+
+    def __init__(self, popen=subprocess.Popen):
+        self._popen = popen
+        self._lock = threading.Lock()
+        self._proc = None
+        self._sig = None
+
+    @staticmethod
+    def eligible(tools: Tools) -> bool:
+        return (
+            not getattr(sys, "frozen", False)
+            and tools.ytdlp.endswith(ZIPAPP_SUFFIX)
+            and bool(tools.cookies)
+            and os.path.isfile(tools.cookies)
+        )
+
+    @staticmethod
+    def _tools_sig(tools: Tools) -> tuple:
+        target = zipapp_folder(tools.ytdlp) or tools.ytdlp
+        try:
+            st = os.stat(tools.cookies)
+            cookie_sig = (st.st_mtime, st.st_size)
+        except OSError:
+            cookie_sig = (0.0, 0)
+        return (target, tools.deno, tools.cookies, cookie_sig[0], cookie_sig[1], tools.proxy)
+
+    def _start_locked(self, tools: Tools, sig: tuple) -> None:
+        self._close_locked()
+        target = sig[0]
+        cmd = [sys.executable, "-I", "-X", "utf8", "-u", "-c", _WARM_WORKER_CODE, target]
+        self._proc = self._popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+        )
+        self._sig = sig
+
+    def _close_locked(self) -> None:
+        proc = self._proc
+        self._proc = None
+        self._sig = None
+        if proc is None:
+            return
+        for stream in (getattr(proc, "stdin", None), getattr(proc, "stdout", None)):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=2)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_locked()
+
+    def resolve(self, tools: Tools, video_id: str, *, fast: bool,
+                timeout: float = RUN_TIMEOUT_S) -> tuple[int, dict | str] | None:
+        if not self.eligible(tools):
+            return None
+        with self._lock:
+            sig = self._tools_sig(tools)
+            if self._proc is None or self._proc.poll() is not None or self._sig != sig:
+                try:
+                    self._start_locked(tools, sig)
+                except OSError:
+                    self._close_locked()
+                    return None
+            proc = self._proc
+            if proc is None or proc.stdin is None or proc.stdout is None:
+                return None
+            req = {
+                "id": video_id,
+                "fast": bool(fast),
+                "cookies": tools.cookies,
+                "proxy": tools.proxy,
+                "deno": tools.deno,
+                "format": FORMAT,
+            }
+            try:
+                proc.stdin.write(json.dumps(req) + "\n")
+                proc.stdin.flush()
+            except OSError:
+                self._close_locked()
+                return None
+            try:
+                if hasattr(select, "select"):
+                    ready, _, _ = select.select([proc.stdout], [], [], timeout)
+                    if not ready:
+                        self._close_locked()
+                        return 504, "yt-dlp timed out"
+                line = proc.stdout.readline()
+            except (OSError, ValueError):
+                self._close_locked()
+                return None
+            if not line:
+                self._close_locked()
+                return None
+        try:
+            data = json.loads(line)
+        except ValueError:
+            self.close()
+            return None
+        if not isinstance(data, dict):
+            return None
+        if not data.get("ok"):
+            err = str(data.get("error") or "")
+            if any(hint in err for hint in _DEFINITIVE_ERRORS):
+                return error_status(err), hide_password(err.splitlines()[-1][:200])
+            return None
+        info = data.get("info")
+        if not isinstance(info, dict):
+            return None
+        formats = [f for f in (info.get("formats") or []) if isinstance(f, dict)]
+        has_playable = bool(
+            info.get("url")
+            or info.get("requested_formats")
+            or any(f.get("url") for f in formats)
+        )
+        if not has_playable:
+            return None
+        if info.get("is_live"):
+            has_m3u8 = any(
+                "m3u8" in str(f.get("protocol") or f.get("ext") or "") and f.get("url")
+                for f in formats
+            )
+            if not has_m3u8:
+                return None
+        if not fast:
+            title = str(info.get("title") or "").strip()
+            if not title or title.lower().startswith(_GENERIC_TITLE):
+                return None
+        return 200, info
+
+
 class Node:
     def __init__(self, tools: Tools, key: str, run=_run, popen=_popen, log=print,
                  tools_dir: str | None = None, remux: bool = False, ffmpeg_env: dict | None = None,
@@ -986,6 +1211,15 @@ class Node:
         self._gate = threading.Lock()
         self._waiting = 0
         self._prefetch: _Prefetch | None = None
+        # 本机模式下常驻 yt_dlp 热解析进程：播放与预取各走一道，预取不再挡住点击起播。
+        self._use_warm = (tools_dir is not None and run is _run and start is _start)
+        self._play_worker: _WarmYtWorker | None = _WarmYtWorker() if self._use_warm else None
+        self._prefetch_worker: _WarmYtWorker | None = _WarmYtWorker() if self._use_warm else None
+        self._prefetch_lock = threading.Lock()
+        self._prefetch_id: str | None = None
+        self._prefetch_ev: threading.Event | None = None
+        if self._use_warm:
+            atexit.register(self.close)
         self.clock = time.monotonic
         # 最近一次 YouTube 解析的结果，给中转判断 cookies 是否过期：
         # unknown（还没解析过）、ok、login（要求登录）、error（其他失败）；broken：失败像是 yt-dlp 跟不上了
@@ -1000,11 +1234,16 @@ class Node:
         self.health = {"state": state, "at": time.time(),
                        "version": version or self.health.get("version", ""), "broken": bool(broken)}
 
+    def close(self) -> None:
+        for worker in (self._play_worker, self._prefetch_worker):
+            if worker is not None:
+                worker.close()
+
     def busy(self) -> bool:
         """这会儿有 yt-dlp 在跑或在排队（起播、预取、列表、搜索）：中转不在这时换 yt-dlp。"""
         with self._gate:
             waiting = self._waiting
-        return bool(waiting) or self._play.locked() or self._ytdlp.locked()
+        return bool(waiting) or self._play.locked() or self._ytdlp.locked() or self._prefetch_lock.locked()
 
     def current_tools(self) -> Tools | None:
         """这次调用用的工具。本机模式现找 yt-dlp、deno（还没装好时 None），cookies 文件在才带上。"""
@@ -1103,32 +1342,111 @@ class Node:
                 del self._info[min(self._info, key=lambda k: self._info[k][0])]
         return info
 
-    def video_info(self, video_id: str, prefetch: bool = False, fresh: bool = False) -> tuple[int, dict | str]:
+    def _note_status(self, code: int, data: dict | str) -> None:
+        if code == 200 and isinstance(data, dict):
+            version = (data.get("_version") or {}).get("version", "")
+            self._record("ok", version)
+            return
+        err = str(data or "")
+        if err:
+            self.last_error = err[:200]
+        if code == 504:
+            return
+        self._record({503: "login", 404: "ok"}.get(code, "error"),
+                     broken=code != 404 and looks_broken(err))
+
+    @staticmethod
+    def _has_real_title(info: dict | None) -> bool:
+        if not isinstance(info, dict):
+            return False
+        title = str(info.get("title") or "").strip()
+        return bool(title) and not title.lower().startswith(_GENERIC_TITLE)
+
+    def _cached_for(self, video_id: str, need_title: bool) -> dict | None:
+        info = self._cached(video_id)
+        if info is None:
+            return None
+        if need_title and not self._has_real_title(info):
+            return None
+        return info
+
+    def video_info(self, video_id: str, prefetch: bool = False, fresh: bool = False,
+                   need_title: bool = False) -> tuple[int, dict | str]:
         """解析一个视频（缓存 INFO_CACHE_S）。prefetch：中转的预取，yt-dlp 正忙、有真正的请求在等时马上 503 busy，
-        跑的时候来了真正的请求就被杀掉（也是 503 busy）。fresh：先扔掉缓存里的这一个（地址过期了）。"""
+        跑的时候来了真正的请求就被杀掉（也是 503 busy）。fresh：先扔掉缓存里的这一个（地址过期了）。
+        need_title：/yt/info 需要真实标题，不复用跳过 webpage 的占位标题。"""
         if fresh:
             with self._info_lock:
                 self._info.pop(video_id, None)
-        info = self._cached(video_id)
+        info = self._cached_for(video_id, need_title)
         if info is not None:
             return 200, info
         tools = self.current_tools()
         if tools is None:
             return 503, "tools missing"
         if prefetch:
+            if self._prefetch_worker is not None and self._prefetch_worker.eligible(tools):
+                return self._warm_prefetch_info(tools, video_id)
             return self._prefetch_info(tools, video_id)
+        if not fresh:
+            with self._gate:
+                ev = self._prefetch_ev if self._prefetch_id == video_id else None
+            if ev is not None:
+                ev.wait(timeout=RUN_TIMEOUT_S)
+                info = self._cached_for(video_id, need_title)
+                if info is not None:
+                    return 200, info
         self._take(video_id)
         try:
             # 等锁期间别的请求（或同一个视频的预取）可能已经解析好了。
-            info = self._cached(video_id)
+            info = self._cached_for(video_id, need_title)
             if info is not None:
                 return 200, info
-            code, info = self._ytdlp_json(info_args(tools, video_id))
+            res = None
+            if self._play_worker is not None and self._play_worker.eligible(tools):
+                t0 = self.clock()
+                res = self._play_worker.resolve(tools, video_id, fast=not need_title)
+                if res is not None:
+                    code, info = res
+                    self._note_status(code, info)
+                    if code == 200:
+                        self.log(f"解析了 {video_id} ({self.clock() - t0:.1f}s)")
+            if res is None:
+                code, info = self._ytdlp_json(info_args(tools, video_id))
         finally:
             self._play.release()
         if code == 200:
             info = self._remember(video_id, info)
         return code, info
+
+    def _warm_prefetch_info(self, tools: Tools, video_id: str) -> tuple[int, dict | str]:
+        with self._gate:
+            if self._waiting or not self._prefetch_lock.acquire(blocking=False):
+                return 503, "busy"
+            ev = threading.Event()
+            self._prefetch_id = video_id
+            self._prefetch_ev = ev
+        res = None
+        t0 = self.clock()
+        try:
+            info = self._cached(video_id)
+            if info is not None:
+                return 200, info
+            res = self._prefetch_worker.resolve(tools, video_id, fast=True)
+            if res is not None and res[0] == 200:
+                data = self._remember(video_id, res[1])
+                self._record("ok", (data.get("_version") or {}).get("version", ""))
+                self.log(f"预取了 {video_id} ({self.clock() - t0:.1f}s)")
+                return 200, data
+        finally:
+            with self._gate:
+                self._prefetch_id = None
+                self._prefetch_ev = None
+            ev.set()
+            self._prefetch_lock.release()
+        if res is not None:
+            return res
+        return self._prefetch_info(tools, video_id)
 
     def _prefetch_info(self, tools: Tools, video_id: str) -> tuple[int, dict | str]:
         job = _Prefetch(video_id)
@@ -1196,6 +1514,53 @@ class Node:
             self._searches = {k: v for k, v in self._searches.items() if now - v[0] < SEARCH_CACHE_S}
             self._searches[key] = (now, summary)
         return 200, summary if full else _plain(summary)
+
+    def live(self, query: str = "", n: int = 18) -> tuple[int, dict | str]:
+        """搜索 YouTube 正在直播（sp=EgJAAQ==）；默认搜新闻/音乐/综合直播，缓存 90 秒。"""
+        q = " ".join(str(query or "").split())[:60] or "live 直播 news music"
+        count = max(1, min(24, int(n or 18)))
+        key = ("live", q.lower(), count)
+        with self._info_lock:
+            cached = self._searches.get(key)
+            if cached and self.clock() - cached[0] < 90.0:
+                return 200, cached[1]
+        tools = self.current_tools()
+        if tools is None:
+            return 503, "tools missing"
+        if not self._take(timeout=SEARCH_WAIT_S, lane=self._ytdlp):
+            return 503, "busy"
+        try:
+            url = (f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(q)}"
+                   "&sp=EgJAAQ%253D%253D")
+            args = _base(tools) + ["--flat-playlist", "-J", "--playlist-end", str(count), "--", url]
+            code, data = self._ytdlp_json(args)
+        finally:
+            self._ytdlp.release()
+        if code != 200:
+            return code, data
+        listing = data if isinstance(data, dict) else {}
+        items = []
+        seen: set[str] = set()
+        for e in listing.get("entries") or []:
+            if not isinstance(e, dict):
+                continue
+            vid = str(e.get("id") or "")
+            if not _ID.match(vid) or vid in seen:
+                continue
+            if e.get("live_status") not in ("is_live", None, ""):
+                continue
+            seen.add(vid)
+            items.append({
+                "id": vid,
+                "title": " ".join(str(e.get("title") or vid).split())[:100],
+                "channel": " ".join(str(e.get("channel") or e.get("uploader") or "").split())[:60],
+                "viewers": int(e.get("concurrent_view_count") or e.get("view_count") or 0),
+            })
+        result = {"items": items}
+        now = self.clock()
+        with self._info_lock:
+            self._searches[key] = (now, result)
+        return 200, result
 
     def subscriptions(self) -> tuple[int, dict | str]:
         """cookies 那个账号订阅的频道。没有 cookies、没登录时 401 login；先 feed/channels，没读出频道再
@@ -1397,14 +1762,14 @@ def _handler(node: Node):
                     self._json(400, "bad id")
                     return
                 code, data = node.video_info(video_id, prefetch=query.get("prefetch") == "1",
-                                             fresh=query.get("fresh") == "1")
+                                             fresh=query.get("fresh") == "1", need_title=False)
                 self._json(code, formats_summary(data) if code == 200 else data)
             elif parts.path == "/yt/info":
                 video_id = query.get("id", "")
                 if not _ID.match(video_id):
                     self._json(400, "bad id")
                     return
-                code, data = node.video_info(video_id)
+                code, data = node.video_info(video_id, need_title=True)
                 self._json(code, info_summary(data) if code == 200 else data)
             elif parts.path == "/yt/search":
                 text, n = clean_query(query.get("q", "")), query.get("n", "10")
@@ -1414,6 +1779,11 @@ def _handler(node: Node):
                     self._json(400, "bad query")
                     return
                 code, data = node.search(text, int(n), kind, full=query.get("full") == "1")
+                self._json(code, data)
+            elif parts.path == "/yt/live":
+                n_raw = query.get("n", "18")
+                n = int(n_raw) if n_raw.isdigit() else 18
+                code, data = node.live(query.get("q", ""), n)
                 self._json(code, data)
             elif parts.path == "/yt/stream":
                 self._stream(query)
@@ -1499,7 +1869,7 @@ def _handler(node: Node):
                 self._json(503, "busy")
                 return
             try:
-                code, info = node.video_info(video_id)
+                code, info = node.video_info(video_id, need_title=False)
                 if code != 200:
                     self._json(code, info)
                     return

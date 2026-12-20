@@ -413,5 +413,178 @@ class NodeTests(unittest.TestCase):
             answer.read()
 
 
+class WarmWorkerTests(unittest.TestCase):
+    def _tools_with_cookie(self, tmp: Path):
+        cookie = tmp / "cookies.txt"
+        cookie.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+        return ytnode.Tools(
+            ytdlp=str(tmp / "yt-dlp-2026.12.12.pyz"),
+            deno=str(tmp / "deno"),
+            ffmpeg="/usr/bin/ffmpeg",
+            cookies=str(cookie),
+        )
+
+    def _fake_popen(self, lines):
+        it = iter(lines)
+
+        class FakeProc:
+            def __init__(self):
+                self.stdin = io.StringIO()
+                self.stdout = self
+                self._closed = False
+
+            def poll(self):
+                return None
+
+            def readline(self):
+                return next(it, "")
+
+            def fileno(self):
+                raise io.UnsupportedOperation("fake")
+
+            def kill(self):
+                self._closed = True
+
+            def wait(self, timeout=None):
+                return 0
+
+            def close(self):
+                pass
+
+        return lambda *a, **kw: FakeProc()
+
+    def test_need_title_bypasses_generic_cached_title(self):
+        calls = []
+
+        def fake_run(args):
+            calls.append(args)
+            return 0, json.dumps(INFO), ""
+
+        node = ytnode.Node(TOOLS, KEY, run=fake_run, log=lambda *_: None)
+        generic = {
+            "id": "jNQXAC9IVRw",
+            "title": "youtube video #jNQXAC9IVRw",
+            "duration": 19,
+            "url": "https://v.example/both",
+            "formats": [{"url": "https://v.example/both", "format_id": "18"}],
+        }
+        node._remember("jNQXAC9IVRw", generic)
+
+        code, data = node.video_info("jNQXAC9IVRw", need_title=False)
+        self.assertEqual(code, 200)
+        self.assertEqual(data["title"], "youtube video #jNQXAC9IVRw")
+        self.assertEqual(len(calls), 0)
+
+        code, data = node.video_info("jNQXAC9IVRw", need_title=True)
+        self.assertEqual(code, 200)
+        self.assertEqual(data["title"], "Me at the zoo")
+        self.assertEqual(len(calls), 1)
+
+    def test_warm_worker_fallback_and_definitive_errors(self):
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            tools = self._tools_with_cookie(Path(td))
+            with mock.patch.object(ytnode.select, "select", lambda r, w, x, t: (r, [], [])):
+                # Empty formats -> None (fall back to CLI)
+                empty_ok = json.dumps({"ok": True, "info": {"id": "jNQXAC9IVRw", "title": "x", "formats": []}}) + "\n"
+                w_empty = ytnode._WarmYtWorker(popen=self._fake_popen([empty_ok]))
+                self.assertIsNone(w_empty.resolve(tools, "jNQXAC9IVRw", fast=True))
+
+                # Transient/unknown error -> None (fall back to CLI)
+                unknown_err = json.dumps({"ok": False, "error": "temporary glitch"}) + "\n"
+                w_unknown = ytnode._WarmYtWorker(popen=self._fake_popen([unknown_err]))
+                self.assertIsNone(w_unknown.resolve(tools, "jNQXAC9IVRw", fast=True))
+
+                # Definitive login/bot error -> short-circuit with HTTP status
+                bot_err = json.dumps({"ok": False, "error": "ERROR: Sign in to confirm you're not a bot"}) + "\n"
+                w_bot = ytnode._WarmYtWorker(popen=self._fake_popen([bot_err]))
+                res = w_bot.resolve(tools, "jNQXAC9IVRw", fast=True)
+                self.assertIsNotNone(res)
+                self.assertEqual(res[0], 503)
+
+                # Non-fast with generic title -> None (fall back to CLI for real title)
+                gen_ok = json.dumps({"ok": True, "info": {
+                    "id": "jNQXAC9IVRw",
+                    "title": "youtube video #jNQXAC9IVRw",
+                    "url": "https://v.example/both",
+                    "formats": [{"url": "https://v.example/both"}],
+                }}) + "\n"
+                w_gen = ytnode._WarmYtWorker(popen=self._fake_popen([gen_ok]))
+                self.assertIsNone(w_gen.resolve(tools, "jNQXAC9IVRw", fast=False))
+
+    def test_video_info_uses_warm_worker_and_shares_inflight_prefetch(self):
+        import tempfile
+        import time
+
+        with tempfile.TemporaryDirectory() as td:
+            tools = self._tools_with_cookie(Path(td))
+            cli_calls = []
+            node = ytnode.Node(tools, KEY, run=lambda a: (cli_calls.append(a), (0, json.dumps(INFO), ""))[1],
+                               log=lambda *_: None)
+            node.current_tools = lambda: tools
+
+            entered = threading.Event()
+            release = threading.Event()
+
+            class FakeWorker:
+                def __init__(self, payload):
+                    self.payload = payload
+                    self.calls = 0
+
+                def eligible(self, t):
+                    return True
+
+                def resolve(self, t, vid, *, fast, timeout=ytnode.RUN_TIMEOUT_S):
+                    self.calls += 1
+                    entered.set()
+                    release.wait(timeout=3)
+                    return 200, self.payload
+
+                def close(self):
+                    pass
+
+            fast_info = {
+                "id": "jNQXAC9IVRw",
+                "title": "youtube video #jNQXAC9IVRw",
+                "duration": 19,
+                "url": "https://v.example/both",
+                "formats": [{"url": "https://v.example/both", "format_id": "18"}],
+                "_version": {"version": "2026.12.12"},
+            }
+            pf_worker = FakeWorker(fast_info)
+            play_worker = FakeWorker(INFO)
+            node._prefetch_worker = pf_worker
+            node._play_worker = play_worker
+
+            pf_result = []
+            t = threading.Thread(target=lambda: pf_result.append(node.video_info("jNQXAC9IVRw", prefetch=True)))
+            t.start()
+            self.assertTrue(entered.wait(timeout=2))
+
+            play_result = []
+            t2 = threading.Thread(target=lambda: play_result.append(node.video_info("jNQXAC9IVRw", need_title=False)))
+            t2.start()
+            time.sleep(0.05)
+            release.set()
+            t.join(timeout=2)
+            t2.join(timeout=2)
+
+            self.assertEqual(pf_result[0][0], 200)
+            self.assertEqual(play_result[0][0], 200)
+            self.assertEqual(pf_worker.calls, 1)
+            self.assertEqual(play_worker.calls, 0)
+            self.assertEqual(len(cli_calls), 0)
+            self.assertEqual(node.health["state"], "ok")
+
+            # Requesting a different video hits play_worker directly
+            entered.set()
+            code, data = node.video_info("aaaaaaaaaaa", need_title=False)
+            self.assertEqual(code, 200)
+            self.assertEqual(play_worker.calls, 1)
+            self.assertEqual(len(cli_calls), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

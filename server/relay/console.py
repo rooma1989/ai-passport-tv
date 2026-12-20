@@ -15,7 +15,9 @@
 from __future__ import annotations
 
 import hashlib
+import platform
 import re
+import shutil
 import urllib.parse
 from pathlib import Path
 
@@ -47,8 +49,10 @@ def _stamp(data: bytes) -> bytes:
 
 
 # 样式表的版本号：电脑版和手机遥控页（web.PAGE）的地址里都写它。
+_ICON_VER = _stamp((_ASSET_DIR / "icon-180.png").read_bytes())
 CONSOLE_CSS_STAMP = _stamp(CONSOLE_CSS).decode()
 CONSOLE_PAGE = (_ASSET_DIR / "console.html").read_bytes() \
+    .replace(b"__ICON_VER__", _ICON_VER) \
     .replace(b"__CONSOLE_CSS__", _stamp(CONSOLE_CSS)).replace(b"__CONSOLE_JS__", _stamp(CONSOLE_JS)) \
     .replace(b"__ADMIN_CSS__", _stamp(CONSOLE_ADMIN_CSS)).replace(b"__ADMIN_JS__", _stamp(CONSOLE_ADMIN_JS))
 CONSOLE_ASSETS = {"/console.css": ("text/css; charset=utf-8", CONSOLE_CSS),
@@ -60,10 +64,12 @@ LEGACY_REDIRECTS = {"/console/": "/tv/console", "/console-classic": "/tv/console
                     "/admin": "/tv/console#/admin", "/admin/": "/tv/console#/admin"}
 LOGIN_PAGE = (_ASSET_DIR / "login.html").read_bytes()
 PHONE_PAGE = (_ASSET_DIR / "phone.html").read_bytes()
+RECONNECT_PAGE = (_ASSET_DIR / "reconnect.html").read_bytes()
 # 这几个页面也只压一次（static.py）：浏览器收 gzip 就给压过的。
 _HTML = "text/html; charset=utf-8"
 PACKED_PAGES = {name: static.pack(_HTML, data) for name, data in
-                (("console", CONSOLE_PAGE), ("login", LOGIN_PAGE), ("phone", PHONE_PAGE))}
+                (("console", CONSOLE_PAGE), ("login", LOGIN_PAGE), ("phone", PHONE_PAGE),
+                 ("reconnect", RECONNECT_PAGE))}
 # 登录确认页和电脑版都不许被别的网站嵌进框里（防止骗点「确认」）。
 # 脚本只许本站的（'self'：扫码登录时才加载的 /tv/scan.js、/tv/jsqr.js）；相机画面是 srcObject，不受 media-src 管。
 # media-src：电脑版「在电脑上看」的播放器（watch.py）——本站的 HLS，或者 MediaSource 的 blob: 地址。
@@ -121,6 +127,25 @@ def _base(relay, handler) -> str:
     host = handler.headers.get("Host") or "localhost"
     local = host.startswith(("127.", "localhost", "[::1]"))
     return ("http://" if local or not _https(handler) else "https://") + host
+
+
+def friendly_url(relay, handler) -> str:
+    """局域网 mDNS 友好入口（如 http://rootv.local:8080/tv/）；只在自建且支持 mDNS 时给出。"""
+    if getattr(relay, "selfhost", None) is None:
+        return ""
+    if platform.system() == "Darwin" or shutil.which("avahi-publish-address"):
+        port = 0
+        for candidate in (relay.public_url or "", handler.headers.get("Host") or ""):
+            if not candidate:
+                continue
+            parsed = urllib.parse.urlsplit(candidate if "://" in candidate else "//" + candidate)
+            if parsed.port:
+                port = parsed.port
+                break
+        if port == 80:
+            return "http://rootv.local/tv/"
+        return f"http://rootv.local:{port or 8080}/tv/"
+    return ""
 
 
 def _session(relay, handler) -> dict | None:
@@ -277,7 +302,11 @@ def _new_phone_link(handler, relay) -> None:
         return
     base = _base(relay, handler)
     link = f"{base.upper()}/TV/P/{made.pop('token')}"
-    handler._json({"ok": True, "svg": qr.svg(link), "link": link, "typed": f"{base}/tv/p", **made})
+    answer = {"ok": True, "svg": qr.svg(link), "link": link, "typed": f"{base}/tv/p", **made}
+    friendly = friendly_url(relay, handler)
+    if friendly:
+        answer["friendly_url"] = friendly
+    handler._json(answer)
 
 
 def _accept_phone_link(handler, relay, body: dict) -> None:
@@ -310,6 +339,20 @@ def _accept_phone_link(handler, relay, body: dict) -> None:
     # 网址里带着会话：从这一页「添加到主屏幕」，图标记住它（见 web.py 的 _login）；home=1 让遥控提示添加。
     handler._json({"ok": True, "redirect": f"/tv/?s={session}&home=1"},
                   headers={"Set-Cookie": cookie_header(session, "phone", _https(handler))})
+
+
+def _dismiss_phone_link(handler, relay, body: dict) -> None:
+    """手机上已经登录了，再扫电脑的「手机遥控」二维码：不重复发会话，只通知电脑关闭弹窗。"""
+    member = _member_session(relay, handler)
+    if member is None:
+        handler._not_found()
+        return
+    token = body.get("token")
+    if not isinstance(token, str) or not token.strip():
+        handler._json({"ok": False, "error": "请求格式不对"}, 400)
+        return
+    relay.phone_links.dismiss(member["user_id"], token, ip=handler._ip(), user_agent=handler._agent())
+    handler._json({"ok": True})
 
 
 def devices(relay, caller, base: str) -> list[dict]:
@@ -357,7 +400,7 @@ def post(handler, relay, path: str) -> bool:
             _new_phone_link(handler, relay)
         return True
     if path not in ("/api/login/poll", "/api/login/confirm", "/api/logout", "/api/sessions/revoke", "/api/qr",
-                    "/api/phone-link/accept"):
+                    "/api/phone-link/accept", "/api/phone-link/dismiss"):
         return False
     body = handler._body()
     if body is None and path != "/api/logout":
@@ -377,6 +420,8 @@ def post(handler, relay, path: str) -> bool:
         _revoke(handler, relay, body)
     elif path == "/api/phone-link/accept":
         _accept_phone_link(handler, relay, body)
+    elif path == "/api/phone-link/dismiss":
+        _dismiss_phone_link(handler, relay, body)
     else:
         caller = handler._caller()
         text = body.get("text")

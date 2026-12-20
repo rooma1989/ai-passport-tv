@@ -76,12 +76,21 @@ class Creator:
     positions: dict[str, float] = field(default_factory=dict)
     # "up" 或 "series"；旧状态文件里没有这个字段，都是 UP 主。
     kind: str = "up"
+    # 剧集分类（B 站 PGC）："anime"（番剧/国创）、"movie"（电影）、"drama"（电视剧/纪录片/综艺），旧数据为空串。
+    category: str = ""
 
 
 def _creator_from(raw: dict) -> Creator:
     raw = dict(raw)
     raw["videos"] = [Video(**v) for v in raw.get("videos", [])]
     return Creator(**raw)
+
+
+def _creator_dict(c: Creator) -> dict:
+    d = dataclasses.asdict(c)
+    if not d.get("category"):
+        d.pop("category", None)
+    return d
 
 
 def _cast_from(cast) -> tuple[Video | None, float, bool]:
@@ -155,7 +164,7 @@ class State:
     def snapshot(self) -> dict:
         """要存的内容。文件里的格式和以前一样；存进数据库的只有这个用户自己的部分。"""
         with self.lock:
-            data = {"creators": [dataclasses.asdict(c) for c in self.creators]}
+            data = {"creators": [_creator_dict(c) for c in self.creators]}
             totals = {c.id: self.totals[c.id] for c in self.creators if c.id in self.totals}
             if totals:
                 data["totals"] = totals

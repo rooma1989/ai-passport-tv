@@ -207,10 +207,19 @@ def _poster(relay, creator, marks: Marks) -> dict:
     """海报墙的一张（拿着状态的锁调；在哪台小电视上播由调用者放锁以后补上 on_tv）。"""
     summary = marks.channel(creator)
     art = _series_art(relay, creator)
-    if not art:
+    cat = getattr(creator, "category", "") or ""
+    if not cat:
+        getter = getattr(relay.clients.get(creator.site), "category", None)
+        if getter is not None:
+            try:
+                found = getter(creator.source)
+                cat = found if isinstance(found, str) else ""
+            except Exception:  # noqa: BLE001
+                cat = ""
+    if not art or (creator.site == "bilibili" and not cat and creator.source.startswith("ss")):
         home._warm(relay, "series", creator.site, creator.source)
     return {"id": creator.id, "name": creator.name, "site": creator.site, "key": "ch:" + creator.id,
-            "art": art, "progress": summary, "on_tv": []}
+            "art": art, "progress": summary, "on_tv": [], "category": cat}
 
 
 def series_list(relay, caller: Caller) -> dict:

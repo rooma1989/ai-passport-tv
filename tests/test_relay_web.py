@@ -1188,7 +1188,9 @@ class PageFieldTests(unittest.TestCase):
                   # POST /api/sleep in home.py) and the search tab (GET /api/search/local, localsearch.py).
                   "frequent", "sleep", "sections",
                   # GET /api/state: which product (server/edition.py); the lite edition hides its turned-off parts.
-                  "edition"}
+                  "edition",
+                  # Phone -> PC remote control (server/relay/pcremote.py): data.pc in GET /api/state.
+                  "pc"}
         self.assertTrue(used, "no field reads found; the pattern no longer matches the page")
         self.assertLessEqual(used, served)
 

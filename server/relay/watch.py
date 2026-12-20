@@ -322,7 +322,9 @@ def ffmpeg_args(ffmpeg: str, source: Source, url: str, mode: Mode, lenient: bool
         args += ["-ss", f"{source.offset:.3f}"]
     elif source.offset >= 1:
         args += ["-ss", str(int(source.offset))]
-    if not piped and is_live(source):
+    if not piped and source.site == "web":
+        args += ("-probesize", "500000", "-analyzeduration", "500000")
+    elif not piped and (is_live(source) or source.site == "bilibili"):
         args += LIVE_PROBE
     if lenient and not piped:
         args += live_routes.LENIENT_OPTION

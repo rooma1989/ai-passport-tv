@@ -81,7 +81,9 @@ def raw_cover(relay, site: str, *keys) -> str:
     """封面的原图地址（B 站图床、i.ytimg.com，还没经缩略图代理）：按顺序试 keys（一集的 id、它所在的视频、
     剧集的 ss…），给第一个记得的；都不知道时为空串。只查内存，不访问网站。"""
     if site == "web":
-        return ""       # 其他网站（websites.py）的封面不经缩略图代理，继续观看用占位图
+        from . import websites
+        url, _ = websites.web_cover_of(relay, *keys)
+        return url
     getter = None if site == "youtube" else getattr(relay.clients.get("bilibili"), "cover", None)
     for key in keys:
         key = str(key or "")
@@ -103,8 +105,11 @@ def raw_cover(relay, site: str, *keys) -> str:
     return ""
 
 
-def stored_cover(raw) -> str:
-    """记在 pc-progress.json 里的封面地址：只认 B 站图床和 i.ytimg.com 的（和缩略图代理同一条规则）。"""
+def stored_cover(raw, site: str = "") -> str:
+    """记在 pc-progress.json 里的封面地址：B 站/YouTube 只认各自图床，web 站认安全的原图或代理地址。"""
+    if site == "web":
+        from . import websites
+        return websites.unwrap_thumb_url(raw) if isinstance(raw, str) and raw else ""
     from .bilibili import cover_url
     from .bilisearch import youtube_thumb_url
     return cover_url(raw) or youtube_thumb_url(raw) if isinstance(raw, str) and raw else ""
@@ -185,6 +190,30 @@ class CoverWarm:
             try:
                 if kind == "series":
                     client.series(source)
+                    cat = getattr(client, "category", lambda _: "")(source)
+                    if cat:
+                        states = []
+                        if getattr(self.relay, "tenant", False):
+                            cache_lock = getattr(self.relay, "_cache_lock", None)
+                            users = getattr(self.relay, "_users", None)
+                            if users is not None:
+                                if cache_lock is not None:
+                                    with cache_lock:
+                                        states = list(users.values())
+                                else:
+                                    states = list(users.values())
+                        elif getattr(self.relay, "state", None) is not None:
+                            states = [self.relay.state]
+                        for st in states:
+                            changed = False
+                            with st.lock:
+                                for c in st.creators:
+                                    if (c.kind == "series" and c.site == "bilibili"
+                                            and c.source == source and not c.category):
+                                        c.category = cat
+                                        changed = True
+                                if changed:
+                                    st.save()
                 elif kind == "video":
                     client.video(source)          # 电脑上看过的一个视频（继续观看）：视频信息里有封面
                 else:
@@ -266,7 +295,7 @@ class PcProgress:
         """给还没有封面（或记的不是能用的图床地址）的记录补上（首页上找到了封面的旧记录）；有了就不改，不动 at。"""
         with self.lock:
             record = self._data.get(str(user), {}).get(key)
-            if not isinstance(record, dict) or stored_cover(record.get("cover")) or not url:
+            if not isinstance(record, dict) or stored_cover(record.get("cover"), record.get("site") or "") or not url:
                 return
             record["cover"] = url
             self._save()
@@ -388,6 +417,10 @@ def _pc_body(item: dict) -> dict | None:
     channel = item.get("channel")
     if kind in ("live", "channel") and isinstance(channel, str) and channel:
         return {"channel": channel}
+    if kind == "bililive" and item.get("room"):
+        return {"bililive": str(item["room"]), "title": str(item.get("title") or ""), "uname": str(item.get("uname") or "")}
+    if kind == "ytlive" and item.get("id"):
+        return {"ytlive": str(item["id"]), "title": str(item.get("title") or ""), "uname": str(item.get("uname") or "")}
     if kind in ("episode", "video") and isinstance(channel, str) and channel[:2] in channel_groups.RELAY_PREFIXES:
         n = _int(item.get("episode") if kind == "episode" else item.get("index"))
         return {"channel": channel, "episode": n} if n else {"channel": channel}
@@ -623,16 +656,22 @@ def _continue_rows(relay, caller: Caller, account) -> list[dict]:
                 # 番剧、电视剧的集名常常只是「1」：标题用剧名，下面写第几集。
                 title, subtitle = rec["name"], f"第 {title.strip()} 集"
             # 放的时候记下的封面（rec 的 cover）；旧记录没有：内存里知道就补进去，不知道就后台取一次（CoverWarm）。
-            art = stored_cover(rec.get("cover"))
+            art = stored_cover(rec.get("cover"), site)
             if not art:
                 art = raw_cover(relay, site, *covers)
                 if art and hasattr(store, "set_cover"):
                     store.set_cover(caller.user, key, art)
-                elif not art:
+                elif not art and site != "web":
                     _warm(relay, warm[0], site, warm[1])
+            if site == "web" and art:
+                from . import websites
+                _, page_ref = websites.web_cover_of(relay, *covers)
+                art_url = websites.thumbs_of(relay).add(art, page_ref or rec.get("item") or bvid or art)
+            else:
+                art_url = thumb(art)
             rows.append({"id": f"pc:{key}", "kind": "episode" if key[:2] in ("sr", "fv") else "video",
                          "title": title, "subtitle": subtitle, "source": site,
-                         "art": {"url": thumb(art), "ratio": "wide"},
+                         "art": {"url": art_url, "ratio": "wide"},
                          "progress": {"position": int(position), "duration": int(duration), "device": PC_NAME,
                                       "updated_at": rec.get("at") or 0},
                          "play": play})
@@ -728,6 +767,34 @@ def _hero(series: list[dict], live: list[dict], creators: list[dict]) -> list[di
     return hero[:3]
 
 
+def _library_recent_rows(library, rows: list[dict]) -> list[dict]:
+    """确保首页「我的片库」每条带 source_id、folder 与 open（保留 show / item 约定）。"""
+    from .library import version_folder
+    enriched = []
+    for row in rows:
+        item_id = (row.get("play") or {}).get("id")
+        item = library.item(item_id) if isinstance(item_id, str) else None
+        if item is not None:
+            episode = item.get("kind") == "episode"
+            folder = item["path"].rpartition("/")[0]
+            if episode:
+                folder = version_folder(item["path"], item.get("show") or "") or folder
+            source_id = item.get("source") or ""
+            row = dict(row)
+            row.setdefault("source_id", source_id)
+            row.setdefault("folder", folder)
+            open_obj = dict(row.get("open") or {})
+            if episode:
+                open_obj.setdefault("show", library.show_key(item.get("show") or ""))
+            else:
+                open_obj.setdefault("item", item["id"])
+            open_obj.setdefault("source_id", source_id)
+            open_obj.setdefault("folder", folder)
+            row["open"] = open_obj
+        enriched.append(row)
+    return enriched
+
+
 def home(relay, caller: Caller) -> dict:
     cache = relay._home_cache
     now = time.monotonic()
@@ -759,7 +826,7 @@ def home(relay, caller: Caller) -> dict:
         if library is not None and not caller.guest and caller.user is not None:
             # 我的片库（library.py）：最近加进来的；还没有来源时页面放一个「去添加」。
             from .library import home_rows
-            answer["library_recent"] = home_rows(relay, caller)
+            answer["library_recent"] = _library_recent_rows(library, home_rows(relay, caller))
             answer["library"] = {"enabled": True, "count": len(library.items()), "admin": caller.role == "admin"}
             # 想看的片子到了（libdouban.py）：豆瓣「想看」里的，片库后来有了，没点开过的。
             from .libdouban import home_rows as wished_rows

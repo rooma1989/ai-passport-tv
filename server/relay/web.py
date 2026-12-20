@@ -25,6 +25,7 @@ from pathlib import Path
 from .. import channel_groups, edition, listen as listen_audio, now_playing
 from ..tenancy import db as tenancy_db, files as tenancy_files
 from ..tenancy.claimguard import ClaimGuard
+from ..tenancy.lanauth import LanAuth, is_lan_ip
 from ..tenancy.phonelinks import PhoneLinks
 from ..tenancy.signup import SignUp
 from ..tenancy.tickets import Limited, LoginTickets
@@ -32,10 +33,13 @@ from . import admin, bilisearch, console, epg, events, home, setup, stream, tabl
     vod, watch as watch_pc, wifi as wifi_api, youtube as youtube_links
 from . import accountfeeds, bilidash, bilifav, bililogin, bilivod, follows, static, updates, wallpaper, websites, \
     ytsearch, ytsettings, ytvod
+from . import libbrowse
 from . import library as library_api
 from . import libdouban
 from . import localsearch
 from . import detail
+from . import pcremote
+from . import platlive
 from .bilibili import EPISODE_MEMBER_HINT, PC_QUALITY, PC_QUALITY_VIP, REFERER as BILIBILI_REFERER, \
     UA as BILIBILI_UA, BilibiliError, MemberOnly, SourceError, parse_series_link, pgc_refusal
 from .state import KINDS, RESUME_BACK_S, SESSION_S, CastSlot, State, Video, is_fav
@@ -208,6 +212,10 @@ class Relay:
         # 自建的绑定码只有 6 位数字：收绑定码的接口先过错码限流（server/tenancy/claimguard.py）。云端没有。
         self.claim_guard = (ClaimGuard(accounts, log=lambda message: self.log(message))
                             if accounts is not None and selfhost is not None else None)
+        # 局域网一键重连队列（server/tenancy/lanauth.py）：自建 / 电脑客户端上用。
+        self.lan_auth = (LanAuth(accounts=accounts if accounts is not None else None,
+                                 state=state if accounts is None else None, clock=clock)
+                         if selfhost is not None else None)
         # 每个网站一个客户端；YouTube 只经 cstone 节点，没配置时为 None。
         self.clients = {"bilibili": client, "youtube": youtube}
         self.events_out = Path(events_out) if events_out is not None else None
@@ -239,6 +247,8 @@ class Relay:
         if self.watch is not None:
             # 直播台的备用线路和上次好用的线路记在全局频道表旁边的 meta 里（server/routes.py）。
             self.watch.routes_path = lambda: self.main_channels
+        self.pc_remote = (pcremote.PcRemoteBridge(clock=clock)
+                          if selfhost is not None and accounts is not None else None)
         # 点播（vod.py）：B 站的视频在电脑上直接放原文件（浏览器的 <video>，中转按 Range 转发），名额和 watch 一起算。
         self.vod = (vod.VodService(vod.derive_secret(key), watch=self.watch, log=lambda m: self.log(m))
                     if self.watch is not None else None)
@@ -1424,6 +1434,8 @@ class Relay:
                 # 用时 / 好坏（给播放器头上的线路菜单，不带地址）。
                 extra.setdefault("route", stream.route)
                 extra.setdefault("lines", self.watch.routes.lines(source.key[1], list(source.routes)))
+        if getattr(source, "bounded", False):
+            extra.setdefault("bounded", True)
         return {"ok": True, "sid": stream.sid, "title": source.label, "kind": source.key[0], "mode": "hls",
                 "url": f"watch/{stream.sid}/{self.watch.token(stream)}/",
                 "start": round(float(source.start), 1) if video else 0.0,
@@ -1501,11 +1513,14 @@ class Relay:
         不能时选中的格式是一个地址（HLS、FLV……）、这个站直连的，中转自己的 ffmpeg 读它转 HLS；
         再不行用节点的流（/web/stream）。放不了（DRM、删了……）是给人看的原因。"""
         client = self.clients.get("web")
-        if client is None:
+        direct_url = websites.safe_url(video.bvid)
+        hint = websites.hints_of(self).get(direct_url) if direct_url else None
+        is_direct = bool(direct_url and (hint is not None or websites.is_direct_media_url(direct_url)))
+        if client is None and not is_direct:
             return self._web_off()
         webvod = getattr(self, "webvod", None)
         info = None
-        if webvod is not None:
+        if client is not None and webvod is not None:
             try:
                 if prefer is not None:
                     found = webvod.source(key, video, position, getattr(prefer, "yt", ytvod.DEFAULT_QUALITY),
@@ -1518,11 +1533,47 @@ class Relay:
                     return websites.message_of(error)
                 self.log(f"在电脑上看网站 {websites.site_key(video.bvid)} 取不到地址"
                          f"（{getattr(error, 'reason', '') or 'error'}），用节点的流")
+        elif is_direct and direct_url is not None:
+            if hint is not None:
+                dur = int(getattr(video, "duration", 0) or hint.get("duration") or 0)
+                if dur < websites.MIN_TRUSTED_HLS_DURATION:
+                    probed_dur = websites.ensure_hint_duration(
+                        websites.hints_of(self), direct_url, hint,
+                        proxy=websites.proxy_url(self, hint.get("page_url") or direct_url),
+                        library=websites.web_library_of(self),
+                    )
+                    dur = probed_dur if probed_dur > 0 else (dur if dur >= websites.MIN_TRUSTED_HLS_DURATION else 0)
+                info = websites._direct_media_info(
+                    direct_url,
+                    title=hint.get("title") or "",
+                    thumb=hint.get("thumb") or "",
+                    referer=hint.get("referer") or hint.get("page_url") or "",
+                    user_agent=hint.get("user_agent") or "",
+                    kind=hint.get("kind") or "",
+                    duration=dur,
+                )
+            else:
+                info = websites.sniff_html_media(direct_url)
         found = websites.hls_input(info) if info is not None else None
-        if found is not None and not websites.proxy_url(self, video.bvid):
+        site_proxy = websites.proxy_url(self, (hint or {}).get("page_url") or video.bvid)
+        if found is not None:
             url, agent, referer = found
-            return watch_pc.Source(key, url=url, user_agent=agent, referer=referer, offset=position,
-                                   label=video.title, site="web", start=position)
+            stream_kind = (hint or {}).get("kind") or websites.is_direct_media_url(url)
+            if is_direct and stream_kind == "hls":
+                url = websites.hls_bridge_of(self).wrap(url, referer=referer, user_agent=agent, proxy=site_proxy)
+            elif site_proxy:
+                url = ""
+            if url:
+                dur = int(getattr(video, "duration", 0) or (info or {}).get("duration") or 0)
+                if (info or {}).get("duration") and dur < websites.MIN_TRUSTED_HLS_DURATION:
+                    dur = int(info["duration"])
+                elif dur < websites.MIN_TRUSTED_HLS_DURATION and hint is not None:
+                    dur = 0
+                is_vod = dur > 0
+                return watch_pc.Source(key, url=url, user_agent=agent, referer=referer, offset=position,
+                                       paced=not is_vod, bounded=is_vod, label=video.title, site="web", start=position)
+        if client is None:
+            return self._web_off()
         return watch_pc.Source(key, opener=lambda: client.open(video.bvid, position), paced=False,
                                label=video.title, site="web", start=position)
 
@@ -2071,6 +2122,59 @@ class Relay:
             # caps：页面能不能放 HEVC（MediaSource、<video>）；remux：直接放出了错，要求换一种放法。
             return self._pc_library(caller, viewer, body.get("library"), start, body.get("caps"),
                                     body.get("remux") is True, body.get("why"))
+        if body.get("bililive") is not None:
+            room = str(body.get("bililive") or "").strip()
+            title = str(body.get("title") or f"B 站直播 {room}")
+            uname = str(body.get("uname") or "B 站直播")
+            try:
+                stream_url = platlive.bilibili_live_url(room, login=self.bili_login(caller.user))
+            except SourceError as error:
+                return {"ok": False, "error": str(error)}
+            source = watch_pc.Source(
+                ("live", f"blive:{room}"),
+                url=stream_url,
+                user_agent=BILIBILI_UA,
+                referer=f"https://live.bilibili.com/{room}",
+                paced=False,
+                label=title,
+                site="bilibili",
+            )
+            try:
+                stream = self.watch.open(self._pc_slot(caller, viewer), source, user=caller.user, keep_old=False)
+            except watch_pc.Busy as busy:
+                return {"ok": False, "error": self._watch_busy(busy)}
+            if self.vod is not None:
+                self.vod.close(self._pc_slot(caller, viewer))
+            return self._watch_answer(stream, channel=f"blive:{room}", name=uname)
+        if body.get("ytlive") is not None:
+            vid = str(body.get("ytlive") or "").strip()
+            title = str(body.get("title") or f"YouTube 直播 {vid}")
+            uname = str(body.get("uname") or "YouTube 直播")
+            yt = self.clients.get("youtube")
+            if yt is None:
+                return {"ok": False, "error": self._youtube_off("YouTube 还没配置好")}
+            source = None
+            try:
+                fmt = yt.formats(vid)
+                hls_url = next(
+                    (f.get("url") for f in (fmt.get("formats") or [])
+                     if isinstance(f, dict) and str(f.get("url") or "").startswith("http")
+                     and "m3u8" in str(f.get("protocol") or f.get("ext") or "")),
+                    None,
+                )
+                if hls_url:
+                    source = watch_pc.Source(("live", f"ytlive:{vid}"), url=hls_url, paced=False, label=title, site="youtube")
+            except Exception:  # noqa: BLE001
+                source = None
+            if source is None:
+                source = watch_pc.Source(("live", f"ytlive:{vid}"), opener=lambda: yt.open(vid, 0), paced=False, label=title, site="youtube")
+            try:
+                stream = self.watch.open(self._pc_slot(caller, viewer), source, user=caller.user, keep_old=False)
+            except watch_pc.Busy as busy:
+                return {"ok": False, "error": self._watch_busy(busy)}
+            if self.vod is not None:
+                self.vod.close(self._pc_slot(caller, viewer))
+            return self._watch_answer(stream, channel=f"ytlive:{vid}", name=uname)
         cid, name, extra, meta, key, duration = "cast", table.CAST_LABEL, {}, {}, "", 0
         if body.get("url") is not None or body.get("video") is not None:
             planned = self._pc_cast_item(caller, account, dev, body.get("url"), body.get("video"), part, start,
@@ -2314,10 +2418,36 @@ class Relay:
             if entry is None:
                 return "历史里没有这个视频"
             if self.clients.get(site) is None:
+                hint = websites.hints_of(self).get(vid) if site == "web" else None
+                if site == "web" and (hint is not None or websites.is_direct_media_url(vid)):
+                    dur = int((hint or {}).get("duration") or 0)
+                    if hint is not None and dur < websites.MIN_TRUSTED_HLS_DURATION:
+                        dur = websites.ensure_hint_duration(
+                            websites.hints_of(self), vid, hint,
+                            proxy=websites.proxy_url(self, hint.get("page_url") or vid),
+                            library=websites.web_library_of(self),
+                        )
+                    title_use = (hint or {}).get("title") or entry.get("title", "") or vid
+                    item = Video(bvid=vid, title=title_use, duration=dur, pubdate=0, site="web")
+                    found = {"item": item, "parts": [], "kind": "", "name": "", "default": 1, "asked": None, "list": ""}
+                    self._keep_item(dict(found, asked=None))
+                    return found
                 return self._youtube_off("YouTube 还没配置好")
             cached = self._pc_items.get((site, vid))
             if cached is not None and self.monotonic() - cached[0] < PC_ITEM_KEEP_S:
-                return dict(cached[1])
+                res = dict(cached[1])
+                if site == "web" and res["item"].duration < websites.MIN_TRUSTED_HLS_DURATION:
+                    hint = websites.hints_of(self).get(vid)
+                    if hint is not None:
+                        dur = websites.ensure_hint_duration(
+                            websites.hints_of(self), vid, hint,
+                            proxy=websites.proxy_url(self, hint.get("page_url") or vid),
+                            library=websites.web_library_of(self),
+                        )
+                        if dur != res["item"].duration:
+                            res["item"] = Video(bvid=res["item"].bvid, title=res["item"].title,
+                                                duration=dur, pubdate=res["item"].pubdate, site="web")
+                return res
             saved = self._pc_saved(user, f"v:{site}:{vid}") or {}
             found = self._pc_resolve(site, vid, entry.get("title", ""), playlist=saved.get("list") or "",
                                      user=user, fallback=True)
@@ -2329,6 +2459,30 @@ class Relay:
         site = _site_of(text)
         client = self.clients.get(site)
         if client is None:
+            direct = websites.safe_url(text) if site == "web" else None
+            hint = websites.hints_of(self).get(direct) if direct else None
+            if direct and (hint is not None or websites.is_direct_media_url(direct)):
+                if hint is not None:
+                    info = websites._direct_media_info(
+                        direct, title=hint.get("title") or "", thumb=hint.get("thumb") or "",
+                        referer=hint.get("referer") or hint.get("page_url") or "",
+                        user_agent=hint.get("user_agent") or "", kind=hint.get("kind") or "",
+                    )
+                else:
+                    info = websites.sniff_html_media(direct)
+                dur = int((hint or {}).get("duration") or (info or {}).get("duration") or 0)
+                if hint is not None and dur < websites.MIN_TRUSTED_HLS_DURATION:
+                    dur = websites.ensure_hint_duration(
+                        websites.hints_of(self), direct, hint,
+                        proxy=websites.proxy_url(self, hint.get("page_url") or direct),
+                        library=websites.web_library_of(self),
+                    )
+                item = Video(bvid=direct, title=str((info or {}).get("title") or direct), duration=dur, pubdate=0, site="web")
+                account.remember(item, at=self.clock())
+                account.save()
+                found = {"item": item, "parts": [], "kind": "", "name": "", "default": 1, "asked": None, "list": ""}
+                self._keep_item(dict(found, asked=None))
+                return found
             return self._web_off() if site == "web" else self._youtube_off("YouTube 还没配置好，暂时只能看 B 站视频")
         try:
             vid = client.video_id(text)
@@ -2763,6 +2917,11 @@ class Relay:
             creator = state.add(site, source, name, episodes, self.clock(), kind="series")
         except ValueError as error:
             return {"ok": False, "error": str(error)}
+        cat_getter = getattr(client, "category", None)
+        cat = cat_getter(source) if cat_getter is not None else ""
+        if cat:
+            with state.lock:
+                creator.category = cat
         state.save()
         if login is None:
             self._cache_videos(creator, creator.videos, creator.fetched_at)
@@ -3032,6 +3191,10 @@ def _site_of(text: str) -> str:
     return "web" if websites.is_web_link(text) else "bilibili"
 
 
+def _pc_user_key(caller: Caller) -> str:
+    return str(caller.user) if caller.user is not None else "default"
+
+
 def _stream_handler(relay: Relay):
     class StreamHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"
@@ -3181,6 +3344,27 @@ def _manage_handler(relay: Relay):
             self._send(code, json.dumps(data, ensure_ascii=False).encode(),
                        "application/json; charset=utf-8", headers)
 
+        def _is_local_loopback(self) -> bool:
+            if self.headers.get("X-Front-Local") == "1":
+                peer = (self.client_address or ("",))[0]
+                return peer in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+            return library_api.loopback(self)
+
+        def _send_reconnect(self) -> None:
+            if self._is_local_loopback():
+                page = console.RECONNECT_PAGE.replace(
+                    b"<head>", b'<head>\n<meta name="tv-local-hint" content="1">', 1
+                )
+                self._send(200, page, "text/html; charset=utf-8", console.PAGE_HEADERS)
+            else:
+                static.send(self, console.PACKED_PAGES["reconnect"], console.PAGE_HEADERS)
+
+        def _library_progress(self, caller: Caller) -> dict | None:
+            store = getattr(relay, "pc_progress", None)
+            if store is None or caller.user is None:
+                return None
+            return {k[4:]: rec for k, rec in store.rows(caller.user) if k.startswith("lib:")}
+
         def _not_found(self) -> None:
             self._send(404, NOT_FOUND.encode(), "text/html; charset=utf-8")
 
@@ -3271,6 +3455,7 @@ def _manage_handler(relay: Relay):
             if relay.tenant and (console.get(self, relay, path) or admin.get(self, relay, path)
                                  or ytsettings.get(self, relay, path) or bililogin.get(self, relay, path)
                                  or websites.get(self, relay, path) or updates.get(self, relay, path)
+                                 or platlive.get(self, relay, path)
                                  or bilifav.get(self, relay, path)
                                  or accountfeeds.get(self, relay, path) or follows.get(self, relay, path)
                                  or wallpaper.get(self, relay, path)):
@@ -3313,12 +3498,64 @@ def _manage_handler(relay: Relay):
                 # 从桌面图标打开：网址里的会话有效，补上 cookie，后续接口调用就带着它。
                 static.send(self, PACKED_PAGES["remote"], {"Set-Cookie": self._cookie_header(session)})
                 return
+            if relay.selfhost is not None and not setup.pending(relay) and relay.lan_auth is not None:
+                if path == "/reconnect":
+                    if not is_lan_ip(self._ip()):
+                        self._not_found()
+                        return
+                    self._send_reconnect()
+                    return
+                if path == "/api/lan-auth/poll":
+                    if not is_lan_ip(self._ip()):
+                        self._not_found()
+                        return
+                    q = self._query()
+                    ans = relay.lan_auth.poll(q.get("id") or "", q.get("s") or "")
+                    if ans.get("state") == "approved" and ans.get("token"):
+                        token = ans["token"]
+                        self._json({"ok": True, "state": "approved", "token": token,
+                                    "redirect": f"/tv/?s={token}"},
+                                   headers={"Set-Cookie": self._cookie_header(token)})
+                    else:
+                        self._json({"ok": True, **ans})
+                    return
             caller = self._caller()
             if caller is None:
+                if path == "/" and relay.selfhost is not None and not setup.pending(relay) \
+                        and relay.lan_auth is not None:
+                    accept = (self.headers.get("Accept") or "").lower()
+                    if "text/html" in accept and is_lan_ip(self._ip()):
+                        self._send_reconnect()
+                        return
                 self._not_found()
                 return
             device = self._query().get("device") or None
             caller = self._device_scoped(caller, path, device)
+            if path in ("/api/library/browse", "/api/library/recent"):
+                library = getattr(relay, "library", None)
+                if library is None or caller.guest or caller.user is None:
+                    self._not_found()
+                    return
+                q = self._query()
+                progress = self._library_progress(caller)
+                if path == "/api/library/browse":
+                    ans = libbrowse.browse(
+                        library,
+                        source_id=q.get("source") or q.get("source_id") or "",
+                        rel_dir=q.get("dir") or "",
+                        sort=q.get("sort") or "recent",
+                        progress=progress,
+                    )
+                    self._json(ans, 200 if ans.get("ok") else 400)
+                else:
+                    try:
+                        limit = max(1, min(100, int(q.get("limit") or 40)))
+                    except ValueError:
+                        limit = 40
+                    self._json(libbrowse.recent(library, limit=limit, progress=progress))
+                return
+            if websites.library_get(self, relay, caller, path):
+                return
             if library_api.get(self, relay, caller, path):
                 # 我的片库（library.py）：页面、文件、海报；只给登录的家里人，访客和云端 404。
                 return
@@ -3327,12 +3564,39 @@ def _manage_handler(relay: Relay):
             elif path == "/api/state":
                 summary = relay.summary(caller, device)
                 summary["edition"] = edition.current()
+                if relay.watch is not None and relay.pc_remote is not None and not caller.guest:
+                    summary["pc"] = relay.pc_remote.status(_pc_user_key(caller))
+                if relay.selfhost is not None and not caller.guest:
+                    if relay.public_url:
+                        summary["lan_url"] = relay.public_url.rstrip("/") + "/tv/"
+                    friendly = console.friendly_url(relay, self)
+                    if friendly:
+                        summary["friendly_url"] = friendly
                 if relay.tenant and not caller.guest and caller.user is not None:
                     # 别的手机通过设备「恢复登录」登进了这个账号：遥控页提示一次（console.recovery_notice）。
                     notice = console.recovery_notice(relay, caller.user, self._cookie() or self._query().get("s"))
                     if notice:
                         summary["notice"] = notice
                 self._json(summary)
+            elif path == "/api/pc/poll" and relay.watch is not None and relay.pc_remote is not None and not caller.guest:
+                q = self._query()
+                try:
+                    after_id = int(q.get("after") or 0)
+                except ValueError:
+                    after_id = 0
+                try:
+                    wait_s = float(q.get("wait") or 15.0)
+                except ValueError:
+                    wait_s = 15.0
+                name = q.get("name") or ""
+                client_id = q.get("client") or "pc"
+                kind = q.get("kind") or "pc"
+                self._json(relay.pc_remote.poll(
+                    _pc_user_key(caller), after_id=after_id, wait_s=wait_s,
+                    name=name, client_id=client_id, kind=kind,
+                ))
+            elif path == "/api/lan-auth/pending" and relay.lan_auth is not None and not caller.guest:
+                self._json({"ok": True, "items": relay.lan_auth.pending()})
             elif path == "/api/listen/time":
                 # 用手机听的对时（NTP 式，网页取往返最短的一次）：和电视服务同一台机器、同一个时钟。
                 self._json({"t": relay.clock() * 1000})
@@ -3485,6 +3749,40 @@ def _manage_handler(relay: Relay):
                 else:
                     self._accept_invite(body)
                 return
+            if relay.selfhost is not None and not setup.pending(relay) and relay.lan_auth is not None:
+                if path == "/api/lan-auth/request":
+                    if (self.headers.get("Content-Length") or "0").strip("0 "):
+                        self._body()
+                    try:
+                        made = relay.lan_auth.request(self._ip(), self._agent())
+                    except PermissionError as error:
+                        self._json({"ok": False, "error": str(error)}, 403)
+                    except Limited as error:
+                        self._json({"ok": False, "error": str(error)}, 429)
+                    else:
+                        self._json({"ok": True, **made})
+                    return
+                if path == "/api/local-recover":
+                    if (self.headers.get("Content-Length") or "0").strip("0 "):
+                        self._body()
+                    if not self._is_local_loopback():
+                        self._not_found()
+                        return
+                    if relay.tenant:
+                        admin_id = relay.accounts.admin_id()
+                        if admin_id is None:
+                            self._not_found()
+                            return
+                        token = relay.accounts.new_session(admin_id, "pc", user_agent=self._agent(), ip=self._ip())
+                        relay.accounts.audit("login.local_recover", admin_id, self._ip())
+                        dest = "/tv/console"
+                    else:
+                        token = relay.state.new_session(relay.clock())
+                        relay.state.save()
+                        dest = "/tv/"
+                    self._json({"ok": True, "redirect": dest},
+                               headers={"Set-Cookie": self._cookie_header(token)})
+                    return
             caller = self._caller()
             if caller is None:
                 self._not_found()
@@ -3492,6 +3790,33 @@ def _manage_handler(relay: Relay):
             body = self._body()
             if body is None:
                 self._json({"ok": False, "error": "请求格式不对"}, 400)
+                return
+            if path == "/api/lan-auth/decide" and relay.lan_auth is not None and not caller.guest:
+                req_id = body.get("req_id")
+                accept = body.get("accept")
+                if not isinstance(req_id, str) or not isinstance(accept, bool):
+                    self._json({"ok": False, "error": "请求格式不对"}, 400)
+                    return
+                ans = relay.lan_auth.decide(
+                    req_id, accept,
+                    approver_user_id=caller.user if relay.tenant else None,
+                    approver_ip=self._ip(),
+                )
+                self._json(ans)
+                return
+            if path == "/api/pc/state" and relay.watch is not None and relay.pc_remote is not None and not caller.guest:
+                name = body.get("name") if isinstance(body.get("name"), str) else ""
+                state = body.get("state") if isinstance(body.get("state"), dict) else None
+                client_id = body.get("client") if isinstance(body.get("client"), str) else "pc"
+                kind = body.get("kind") if isinstance(body.get("kind"), str) else "pc"
+                relay.pc_remote.heartbeat(_pc_user_key(caller), name=name, state=state, client_id=client_id, kind=kind)
+                self._json({"ok": True})
+                return
+            if path == "/api/pc/command" and relay.watch is not None and relay.pc_remote is not None and not caller.guest:
+                action = body.get("action")
+                client_id = body.get("client") if isinstance(body.get("client"), str) else None
+                payload = {k: v for k, v in body.items() if k not in ("action", "client")}
+                self._json(relay.pc_remote.enqueue(_pc_user_key(caller), action, payload, client_id=client_id))
                 return
             device = body.get("device")
             if device is not None and device != "" and not isinstance(device, str):
@@ -3581,6 +3906,8 @@ def _manage_handler(relay: Relay):
                 return
             if path == "/api/watch/prepare":
                 self._json(relay.watch_prepare(caller, body))
+                return
+            if websites.library_post(self, relay, caller, path, body):
                 return
             if path == "/api/library/preread":
                 self._json(relay.library_preread(caller, body))
@@ -3760,6 +4087,9 @@ ASSETS.update(console.CONSOLE_ASSETS)
 # 宠物图（设计稿导出的 3 倍图），手机遥控页的「我的宠物」用。
 ASSETS.update({f"/pets/{p.name}": ("image/png", p.read_bytes())
                for p in sorted((_ASSET_DIR / "pets").glob("*.png"))})
+# 播放器毛绒吉祥物状态图与进度滑块（player/*.png）。
+ASSETS.update({f"/player/{p.name}": ("image/png", p.read_bytes())
+               for p in sorted((_ASSET_DIR / "player").glob("*.png"))})
 # 启动时各压一次 gzip、算好 ETag（static.py）：回答时只挑一份，不再花 CPU。图片不压（本来就压过）。
 PACKED = {path: static.pack(kind, data) for path, (kind, data) in ASSETS.items()}
 # 遥控页和落地页也一样（电脑版的几个页面在 console.PACKED_PAGES）。

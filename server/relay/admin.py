@@ -135,6 +135,12 @@ def get(handler, relay, path: str) -> bool:
         # 我的片库的来源（library.py）：路径、地址、用户名；密码从不给页面。
         library = getattr(relay, "library", None)
         handler._json(library.admin_view() if library is not None else {"ok": False, "error": LIBRARY_OFF})
+    elif path == "/api/admin/library/dirs":
+        # 列出某个片库来源里的子目录（管理员选同步目录用）。
+        library = getattr(relay, "library", None)
+        handler._json(library.list_source_dirs(query.get("id") or "", query.get("dir") or "")
+                      if library is not None else {"ok": False, "error": LIBRARY_OFF},
+                      headers={"Cache-Control": "no-store"})
     elif path == "/api/admin/library/douban":
         # 片库的在线资料（library.py、libmeta.py）：按片名搜豆瓣的候选，给「匹配豆瓣」的小框。
         library = getattr(relay, "library", None)
@@ -765,8 +771,9 @@ def post(handler, relay, path: str) -> bool:
             relay.accounts.audit(action, caller.user, ip, "channels", sid[:8], "")
         handler._json(answer)
         return True
-    if path in ("/api/admin/library", "/api/admin/library/delete", "/api/admin/library/scan"):
-        # 我的片库（library.py，自建 / 电脑客户端）：加来源（先试连得上）、删来源、扫描（不给 id 是全部）。
+    if path in ("/api/admin/library", "/api/admin/library/delete", "/api/admin/library/scan",
+                "/api/admin/library/paths"):
+        # 我的片库（library.py，自建 / 电脑客户端）：加来源（先试连得上）、删来源、扫描（不给 id 是全部）、改同步目录。
         library = getattr(relay, "library", None)
         if library is None:
             handler._json({"ok": False, "error": LIBRARY_OFF})
@@ -779,6 +786,9 @@ def post(handler, relay, path: str) -> bool:
         elif path == "/api/admin/library/delete":
             answer, action = library.remove(sid), "library.delete"
             detail = answer.get("name", "")
+        elif path == "/api/admin/library/paths":
+            answer, action = library.set_source_paths(sid, body.get("paths")), "library.paths"
+            detail = f"{len(answer.get('paths') or [])} 个目录" if answer.get("ok") else ""
         else:
             answer, action = library.scan(sid or None, again=True), "library.scan"
             detail = ""

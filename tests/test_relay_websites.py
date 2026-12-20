@@ -359,5 +359,504 @@ class ThumbTests(unittest.TestCase):
         self.assertIsNone(websites.fetch_thumb("https://i/x", opener=lambda r, timeout: Answer("image/png", big)))
 
 
+class SniffAndWebLibraryTests(unittest.TestCase):
+    selfhost = True
+    setUp_relay = tw.RelayWatchTests.setUp
+    tearDown_relay = tw.RelayWatchTests.tearDown
+    online = tw.RelayWatchTests.online
+    request = tw.RelayWatchTests.request
+
+    def setUp(self):
+        self.setUp_relay()
+        self.data = tempfile.TemporaryDirectory()
+        self.relay.selfhost_data = Path(self.data.name)
+        self.cookies["carol"] = "tvs=" + self.accounts.new_session(self.carol if hasattr(self, "carol") else self.alice, "pc")
+
+    def tearDown(self):
+        bridge = getattr(self.relay, "_hls_bridge", None)
+        if bridge is not None:
+            bridge.close()
+        self.tearDown_relay()
+        self.data.cleanup()
+
+    def test_direct_media_urls_work_without_ytnode(self):
+        self.assertEqual(websites.is_direct_media_url("https://cdn.example.com/live/stream.m3u8?token=1"), "hls")
+        self.assertEqual(websites.is_direct_media_url("https://cdn.example.com/movie.mp4"), "mp4")
+        self.assertEqual(websites.is_direct_media_url("https://www.dailymotion.com/video/x8abcd"), "")
+
+        info = websites.sniff_html_media("https://cdn.example.com/cinema/matrix.m3u8")
+        self.assertEqual(info["kind"], "video")
+        self.assertEqual(info["formats"][0]["protocol"], "m3u8_native")
+        self.assertEqual(info["formats"][0]["url"], "https://cdn.example.com/cinema/matrix.m3u8")
+
+        client = websites.Web()
+        vid = client.video("https://cdn.example.com/clips/trailer.mp4")
+        self.assertEqual((vid.bvid, vid.title, vid.site), ("https://cdn.example.com/clips/trailer.mp4", "trailer", "web"))
+
+    def test_html5_sniff_fallback_and_cloudflare_antibot(self):
+        html_ok = ('<html><head><meta property="og:title" content="Test Film">'
+                   '<meta property="og:image" content="https://img.example.com/poster.jpg"></head>'
+                   '<body><video src="https://cdn.example.com/video/hls/index.m3u8"></video></body></html>')
+
+        def unsupported_node(path, params, timeout=None):
+            raise NodeError(400, json.dumps({"error": "unsupported", "kind": "unsupported"}))
+
+        client = websites.Web(
+            fetch_json=unsupported_node,
+            sniffer=lambda url, proxy="": websites.sniff_html_media(url, fetcher=lambda _u: html_ok),
+        )
+        info = client.info("https://example.org/watch/123")
+        self.assertEqual(info["title"], "Test Film")
+        self.assertEqual(info["formats"][0]["url"], "https://cdn.example.com/video/hls/index.m3u8")
+
+        cf_html = '<html><body><div data-auth=\'{"provider":"CLOUDFLARE"}\'></div></body></html>'
+        with self.assertRaises(SourceError) as caught:
+            websites.sniff_html_media("https://www.kubb.tv/play/abc", fetcher=lambda _u: cf_html)
+        self.assertEqual(caught.exception.reason, "antibot")
+        self.assertEqual(websites.message_of(caught.exception), websites.MESSAGES["antibot"])
+
+    def test_web_library_crud_http(self):
+        # Guest receives 404.
+        st, _, _ = self.request("GET", "/tv/api/library/web-items", "guest")
+        self.assertEqual(st, 404)
+
+        # Signed-in user can add, list, and delete web library items.
+        st, _, raw = self.request("POST", "/tv/api/library/web-items", "carol", {
+            "url": "https://cdn.example.com/movie/dune.m3u8",
+            "title": "Dune",
+            "channel": "movie",
+        })
+        self.assertEqual(st, 200)
+        added = json.loads(raw)
+        self.assertTrue(added["ok"], added)
+        wid = added["item"]["id"]
+        self.assertEqual((added["item"]["title"], added["item"]["channel"]), ("Dune", "movie"))
+
+        st, _, raw = self.request("GET", "/tv/api/library/web-items", "carol")
+        self.assertEqual(st, 200)
+        items = json.loads(raw)["items"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["id"], wid)
+
+        st, _, raw = self.request("POST", "/tv/api/library/web-items/delete", "carol", {"id": wid})
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(raw)["items"], [])
+
+    def test_capture_endpoint_and_stream_hints_referer(self):
+        # Guest receives 404.
+        st, _, _ = self.request("POST", "/tv/api/websites/capture", "guest", {
+            "url": "https://cdn.example.com/hls/master.m3u8",
+            "kind": "hls",
+        })
+        self.assertEqual(st, 404)
+
+        # Private/LAN IP rejected.
+        st, _, raw = self.request("POST", "/tv/api/websites/capture", "carol", {
+            "url": "http://192.168.1.50/live.m3u8",
+            "kind": "hls",
+        })
+        self.assertEqual(st, 200)
+        self.assertFalse(json.loads(raw)["ok"])
+
+        # Capture a stream whose path does not end with .m3u8 (type=hls) + Referer + page_url.
+        stream_url = "https://cdn.example.com/stream/998877?token=abc"
+        page_url = "https://www.kubb.tv/play/dmGpkLDQfO6"
+        st, _, raw = self.request("POST", "/tv/api/websites/capture", "carol", {
+            "url": stream_url,
+            "kind": "hls",
+            "title": "Captured Movie",
+            "thumb": "https://img.kubb.tv/poster.jpg",
+            "referer": page_url,
+            "page_url": page_url,
+            "user_agent": "CustomSafariUA",
+        })
+        self.assertEqual(st, 200)
+        ans = json.loads(raw)
+        self.assertTrue(ans["ok"], ans)
+        self.assertEqual(ans["url"], stream_url)
+        self.assertEqual(ans["referer"], page_url)
+        self.assertEqual(ans["page_url"], page_url)
+        self.assertEqual(ans["stream_kind"], "hls")
+        self.assertTrue(ans["thumb"].startswith("api/websites/thumb?u="))
+
+        # StreamHints feeds Web.info / Web.formats / hls_input with Referer & UA.
+        client = websites.Web(hints_of_fn=lambda: websites.hints_of(self.relay))
+        fmt_info = client.formats(stream_url)
+        self.assertEqual(websites.hls_input(fmt_info), (stream_url, "CustomSafariUA", page_url))
+
+        # Save into WebLibrary and verify metadata persists and reloads into a fresh StreamHints.
+        st, _, raw = self.request("POST", "/tv/api/library/web-items", "carol", {
+            "url": stream_url,
+            "title": "Captured Movie",
+            "channel": "movie",
+            "referer": page_url,
+            "page_url": page_url,
+            "stream_kind": "hls",
+        })
+        self.assertEqual(st, 200)
+        saved_item = json.loads(raw)["item"]
+        self.assertEqual(saved_item["referer"], page_url)
+        self.assertEqual(saved_item["page_url"], page_url)
+        self.assertEqual(saved_item["stream_kind"], "hls")
+
+        delattr(self.relay, "_web_hints")
+        reloaded_hint = websites.hints_of(self.relay).get(stream_url)
+        self.assertIsNotNone(reloaded_hint)
+        self.assertEqual(reloaded_hint["referer"], page_url)
+        self.assertEqual(reloaded_hint["kind"], "hls")
+
+    def test_probe_m3u8_duration(self):
+        class FakeResp:
+            def __init__(self, body: bytes):
+                self._body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, _n=None):
+                return self._body
+
+        master = (
+            "#EXTM3U\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=800000\n"
+            "low/index.m3u8\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=2400000\n"
+            "high/index.m3u8\n"
+        ).encode()
+        vod_media = (
+            "#EXTM3U\n"
+            "#EXTINF:10.5,\nseg0.ts\n"
+            "#EXTINF:10.5,\nseg1.ts\n"
+            "#EXTINF:9.0,\nseg2.ts\n"
+            "#EXT-X-ENDLIST\n"
+        ).encode()
+        live_short = (
+            "#EXTM3U\n"
+            "#EXTINF:6.0,\nseg0.ts\n"
+            "#EXTINF:6.0,\nseg1.ts\n"
+        ).encode()
+
+        seen: list[tuple[str, str, str]] = []
+
+        def opener(req, timeout=0):
+            seen.append((
+                req.full_url,
+                req.get_header("Referer") or "",
+                req.get_header("User-agent") or "",
+            ))
+            if req.full_url == "https://cdn.example.com/v/master.m3u8":
+                return FakeResp(master)
+            if req.full_url in ("https://cdn.example.com/v/low/index.m3u8", "https://cdn.example.com/v/high/index.m3u8"):
+                return FakeResp(vod_media)
+            if req.full_url == "https://cdn.example.com/live/short.m3u8":
+                return FakeResp(live_short)
+            raise AssertionError(f"unexpected url: {req.full_url}")
+
+        dur = websites.probe_m3u8_duration(
+            "https://cdn.example.com/v/master.m3u8",
+            referer="https://www.kubb.tv/play/123",
+            user_agent="TestUA",
+            opener=opener,
+        )
+        self.assertEqual(dur, 30)
+        self.assertEqual(seen[0], ("https://cdn.example.com/v/master.m3u8", "https://www.kubb.tv/play/123", "TestUA"))
+        self.assertEqual(seen[1][0], "https://cdn.example.com/v/low/index.m3u8")
+
+        self.assertEqual(
+            websites.probe_m3u8_duration("https://cdn.example.com/live/short.m3u8", opener=opener),
+            0,
+        )
+
+        # ensure_hint_duration backfills saved duration==0 HLS hints AND heals bogus duration==1 hints,
+        # persisting the healed duration back into WebLibrary and probing only once.
+        hints = websites.StreamHints()
+        lib = websites.WebLibrary(Path(self.data.name) / "heal-web.json")
+        lib_url = "https://cdn.example.com/v/master.m3u8"
+        lib.add(lib_url, title="Saved HLS", channel="movie", referer="https://www.kubb.tv/play/123",
+                stream_kind="hls", duration=1)
+        saved = hints.remember(
+            lib_url,
+            title="Saved HLS",
+            referer="https://www.kubb.tv/play/123",
+            user_agent="TestUA",
+            kind="hls",
+            duration=1,
+        )
+        self.assertFalse(saved["probed"])
+        before_calls = len(seen)
+        self.assertEqual(
+            websites.ensure_hint_duration(hints, lib_url, saved, opener=opener, library=lib),
+            30,
+        )
+        after_first = len(seen)
+        self.assertGreater(after_first, before_calls)
+        updated = hints.get(lib_url)
+        self.assertEqual(updated["duration"], 30)
+        self.assertTrue(updated["probed"])
+        self.assertEqual(lib.list()[0]["duration"], 30)
+        # Second call does not hit opener again.
+        self.assertEqual(
+            websites.ensure_hint_duration(hints, lib_url, updated, opener=opener, library=lib),
+            30,
+        )
+        self.assertEqual(len(seen), after_first)
+
+        # _capture ignores bogus duration=1 on HLS streams (does not persist 1).
+        st_bogus, _, raw_bogus = self.request("POST", "/tv/api/websites/capture", "carol", {
+            "url": "https://cdn.example.com/v/unreachable.m3u8",
+            "kind": "hls",
+            "title": "Placeholder Bug",
+            "referer": "https://www.kubb.tv/play/123",
+            "duration": 1,
+        })
+        self.assertEqual(st_bogus, 200)
+        bogus_ans = json.loads(raw_bogus)
+        self.assertTrue(bogus_ans["ok"], bogus_ans)
+        self.assertEqual(bogus_ans["duration"], 0)
+
+    def test_captured_vod_hls_source_is_bounded_and_seekable(self):
+        stream_url = "https://cdn.example.com/vod/movie.m3u8"
+        page_url = "https://www.kubb.tv/play/dmGpkLDQfO6"
+
+        st, _, raw = self.request("POST", "/tv/api/websites/capture", "carol", {
+            "url": stream_url,
+            "kind": "hls",
+            "title": "Bounded Movie",
+            "referer": page_url,
+            "page_url": page_url,
+            "duration": 5420,
+        })
+        self.assertEqual(st, 200)
+        cap = json.loads(raw)
+        self.assertTrue(cap["ok"], cap)
+        self.assertEqual(cap["duration"], 5420)
+
+        # Even with clients["web"] absent, direct captured HLS builds bounded VOD source and seeks.
+        self.relay.clients["web"] = None
+        acct = self.relay.user_state(self.alice)
+        cast1 = self.relay._pc_cast(acct, stream_url, None, user=self.alice)
+        self.assertIsInstance(cast1, dict)
+        self.assertEqual(cast1["item"].duration, 5420)
+
+        video = cast1["item"]
+        src = self.relay._web_source(("video", "pc", "web", stream_url), video, 120.0, None)
+        self.assertTrue(src.url.startswith("http://127.0.0.1:") and "/hls/" in src.url)
+        self.assertTrue(src.bounded)
+        self.assertFalse(src.paced)
+        self.assertEqual(src.offset, 120.0)
+        self.assertEqual(src.referer, page_url)
+
+        stream_obj = type("FakeStream", (), {
+            "sid": "s1",
+            "device": "pc-dev-1",
+            "source": src,
+            "channel_name": "Bounded Movie",
+            "video": video,
+            "player": "pc",
+            "pos": lambda self_s: 120.0,
+        })()
+        ans = self.relay._watch_answer(stream_obj, duration=5420, start=120.0)
+        self.assertTrue(ans["seekable"])
+        self.assertTrue(ans["bounded"])
+        self.assertEqual(ans["duration"], 5420)
+        self.assertEqual(ans["start"], 120.0)
+
+        # Replay / seek path via _pc_cast(account, None, {"site": "web", "id": ...}) with client["web"] = None.
+        cast2 = self.relay._pc_cast(acct, None, {"site": "web", "id": stream_url}, user=self.alice)
+        self.assertIsInstance(cast2, dict)
+        self.assertEqual(cast2["item"].duration, 5420)
+        src2 = self.relay._web_source(("video", "pc", "web", stream_url), cast2["item"], 300.0, None)
+        self.assertTrue(src2.url.startswith("http://127.0.0.1:") and "/hls/" in src2.url)
+        self.assertTrue(src2.bounded)
+        self.assertFalse(src2.paced)
+        self.assertEqual(src2.offset, 300.0)
+
+    def test_hls_bridge_rewrites_master_and_serves_disguised_segments(self):
+        import re
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+
+        # Pure playlist rewrite picks highest bandwidth variant & normalizes disguised .jpeg -> .ts,
+        # plus #EXT-X-KEY / #EXT-X-MAP URIs.
+        master = (
+            "#EXTM3U\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n"
+            "640x360/video.m3u8\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720\n"
+            "1280x720/video.m3u8\n"
+        )
+        rewritten_master = websites.rewrite_hls_playlist(
+            master,
+            "https://c.surrit.com/vid/playlist.m3u8",
+            lambda u, ext: f"http://127.0.0.1:9999/hls/s/{ext}?u={urllib.parse.quote(u, safe='')}",
+        )
+        self.assertNotIn("640x360", rewritten_master)
+        self.assertIn("1280x720%2Fvideo.m3u8", rewritten_master)
+
+        sub = (
+            "#EXTM3U\n"
+            '#EXT-X-KEY:METHOD=AES-128,URI="enc.key"\n'
+            '#EXT-X-MAP:URI="init.dat"\n'
+            "#EXTINF:4.8,\n"
+            "video0.jpeg\n"
+            "#EXT-X-ENDLIST\n"
+        )
+        rewritten_sub = websites.rewrite_hls_playlist(
+            sub,
+            "https://c.surrit.com/vid/1280x720/video.m3u8",
+            lambda u, ext: f"http://127.0.0.1:9999/hls/s/item.{ext}?u={urllib.parse.quote(u, safe='')}",
+        )
+        self.assertIn('URI="http://127.0.0.1:9999/hls/s/item.key?', rewritten_sub)
+        self.assertIn('URI="http://127.0.0.1:9999/hls/s/item.mp4?', rewritten_sub)
+        self.assertIn("item.ts?u=https%3A%2F%2Fc.surrit.com%2Fvid%2F1280x720%2Fvideo0.jpeg", rewritten_sub)
+
+        class FakeResp:
+            def __init__(self, body: bytes, status: int = 200, ctype: str = "application/octet-stream"):
+                self._body = body
+                self._pos = 0
+                self.status = status
+                self.headers = {"Content-Type": ctype, "Content-Length": str(len(body))}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, n: int = -1):
+                if n is None or n < 0:
+                    out = self._body[self._pos:]
+                    self._pos = len(self._body)
+                    return out
+                out = self._body[self._pos:self._pos + n]
+                self._pos += len(out)
+                return out
+
+        seen_hdrs: list[tuple[str, str, str, str]] = []
+        seg_bytes = b"\x47" * 188
+
+        def opener_factory(_proxy: str):
+            def _open(req, timeout=0):
+                seen_hdrs.append((
+                    req.full_url,
+                    req.get_header("Referer") or "",
+                    req.get_header("Origin") or "",
+                    req.get_header("User-agent") or "",
+                ))
+                if req.full_url == "https://c.surrit.com/vid/playlist.m3u8":
+                    return FakeResp(master.encode(), ctype="application/vnd.apple.mpegurl")
+                if req.full_url == "https://c.surrit.com/vid/1280x720/video.m3u8":
+                    return FakeResp(sub.encode(), ctype="application/vnd.apple.mpegurl")
+                if req.full_url == "https://c.surrit.com/vid/1280x720/video0.jpeg":
+                    return FakeResp(seg_bytes, ctype="image/jpeg")
+                raise AssertionError(f"unexpected upstream request: {req.full_url}")
+            return _open
+
+        bridge = websites.HlsBridge(opener_factory=opener_factory)
+        loopback = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+        try:
+            wrapped = bridge.wrap(
+                "https://c.surrit.com/vid/playlist.m3u8",
+                referer="https://missav.ws/dm31/en/fc2-ppv-797159",
+                user_agent="TestSafariUA",
+            )
+            with loopback(wrapped, timeout=5) as r1:
+                self.assertEqual(r1.status, 200)
+                m_body = r1.read().decode("utf-8")
+            sub_proxy = [ln.strip() for ln in m_body.splitlines() if ln.strip() and not ln.startswith("#")][0]
+            self.assertIn(".m3u8", sub_proxy)
+
+            with loopback(sub_proxy, timeout=5) as r2:
+                self.assertEqual(r2.status, 200)
+                s_body = r2.read().decode("utf-8")
+            seg_proxy = [ln.strip() for ln in s_body.splitlines() if ln.strip() and not ln.startswith("#")][0]
+            self.assertIn("/seg.ts?", seg_proxy)
+
+            with loopback(seg_proxy, timeout=5) as r3:
+                self.assertEqual(r3.status, 200)
+                self.assertEqual(r3.read(), seg_bytes)
+
+            self.assertEqual(
+                seen_hdrs[0],
+                ("https://c.surrit.com/vid/playlist.m3u8", "https://missav.ws/dm31/en/fc2-ppv-797159",
+                 "https://missav.ws", "TestSafariUA"),
+            )
+
+            # Bad HMAC signature -> 403 Forbidden.
+            tampered = re.sub(r"(&s=)[^&]+", r"\1badsignature000000000000", seg_proxy)
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                loopback(tampered, timeout=5)
+            self.assertEqual(ctx.exception.code, 403)
+        finally:
+            bridge.close()
+
+    def test_web_continue_watching_cover_and_thumb_preload(self):
+        from server.relay import home
+
+        stream_url = "https://cdn.example.com/film/playlist.m3u8"
+        page_url = "https://www.kubb.tv/play/cover-test"
+        poster_url = "https://img.example.com/poster.jpg"
+
+        st, _, raw = self.request("POST", "/tv/api/websites/capture", "carol", {
+            "url": stream_url,
+            "kind": "hls",
+            "title": "Cover Film",
+            "thumb": poster_url,
+            "referer": page_url,
+            "page_url": page_url,
+            "duration": 3600,
+        })
+        self.assertEqual(st, 200)
+        cap = json.loads(raw)
+        self.assertTrue(cap["ok"], cap)
+
+        st, _, raw = self.request("POST", "/tv/api/library/web-items", "carol", {
+            "url": stream_url,
+            "title": "Cover Film",
+            "channel": "movie",
+            "thumb": cap["thumb"],
+            "referer": page_url,
+            "page_url": page_url,
+            "stream_kind": "hls",
+            "duration": 3600,
+        })
+        self.assertEqual(st, 200)
+
+        if self.relay.pc_progress is None:
+            self.relay.pc_progress = home.PcProgress(Path(self.data.name) / "pc-progress.json")
+        self.relay.pc_progress.put(self.alice, f"v:web:{stream_url}", {
+            "channel": "cast",
+            "bvid": stream_url,
+            "item": stream_url,
+            "site": "web",
+            "title": "Cover Film",
+            "name": "我的投屏",
+            "position": 120.0,
+            "duration": 3600.0,
+        })
+
+        # Simulate server restart by clearing in-memory thumb and hint caches.
+        if hasattr(self.relay, "_web_thumbs"):
+            delattr(self.relay, "_web_thumbs")
+        if hasattr(self.relay, "_web_hints"):
+            delattr(self.relay, "_web_hints")
+        if hasattr(self.relay, "_home_cache"):
+            self.relay._home_cache.clear()
+
+        caller = web.Caller(user=self.alice, role="user", name="Alice")
+        payload = home.home(self.relay, caller)
+        cont = [r for r in payload["continue"] if r["id"] == f"pc:v:web:{stream_url}"]
+        self.assertEqual(len(cont), 1)
+        self.assertTrue(cont[0]["art"]["url"].startswith("api/websites/thumb?u="), cont[0]["art"])
+        self.assertIsNotNone(websites.thumbs_of(self.relay).page_of(poster_url))
+
+        saved_rows = dict(self.relay.pc_progress.rows(self.alice))
+        self.assertEqual(saved_rows[f"v:web:{stream_url}"].get("cover"), poster_url)
+
+
 if __name__ == "__main__":
     unittest.main()

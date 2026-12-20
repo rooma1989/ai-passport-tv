@@ -251,6 +251,35 @@ class BilibiliDescTests(unittest.TestCase):
         self.assertEqual(client.desc("BV1none"), "")
 
 
+class BilibiliCategoryTests(unittest.TestCase):
+    def test_season_type_maps_to_category(self):
+        for pgc_type, expected in ((1, "anime"), (4, "anime"), (2, "movie"), (5, "drama"), (3, "drama"), (7, "drama")):
+            season = json.loads(json.dumps(SEASON))
+            season["result"]["type"] = pgc_type
+            client = Bilibili(fetch_json=FakeFetch({"finger/spi": SPI, "pgc/view/web/season": season}))
+            client.series("ss2307")
+            self.assertEqual(client.category("ss2307"), expected, f"pgc_type={pgc_type}")
+
+    def test_series_list_exposes_category(self):
+        from server.relay import state as st_mod
+        from server.relay.web import LEGACY
+        from types import SimpleNamespace
+        st = st_mod.State(Path("/tmp/nonexistent-detail-cat.json"))
+        c1 = st.add("bilibili", "ss1", "葫芦小金刚", [Video("ep1/1", "1", 60, 0)], 0, kind="series")
+        c1.category = "anime"
+        c2 = st.add("bilibili", "ss2", "Doctor X 第七季", [Video("ep2/2", "1", 60, 0)], 0, kind="series")
+        c2.category = "drama"
+        relay = SimpleNamespace(
+            tenant=False, state=st, _account=lambda caller: st,
+            clients={"bilibili": Bilibili(fetch_json=FakeFetch({"finger/spi": SPI, "pgc/view/web/season": SEASON}))},
+            devices_for=lambda caller: [], _playing=lambda dev: {"online": False, "channel": ""},
+            pc_progress=None, log=lambda *_: None,
+        )
+        res = detail.series_list(relay, LEGACY)
+        cats = {item["name"]: item["category"] for item in res["items"]}
+        self.assertEqual(cats, {"葫芦小金刚": "anime", "Doctor X 第七季": "drama"})
+
+
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class DetailJsTests(unittest.TestCase):
     """The console's detail-page helpers (routes, labels, episode window, merging marks) as pure JS."""
