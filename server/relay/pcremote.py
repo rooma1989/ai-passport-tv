@@ -18,8 +18,8 @@ STALE_S = 25.0
 MAX_WAIT_S = 20.0
 MAX_COMMANDS = 32
 ALLOWED_ACTIONS = frozenset({
-    "play", "pause", "resume", "toggle", "seek", "next", "previous",
-    "ch_up", "ch_down", "volume", "stop", "fullscreen", "big", "mute", "rate",
+    "play", "open_cn", "pause", "resume", "toggle", "seek", "next", "previous",
+    "ch_up", "ch_down", "volume", "stop", "fullscreen", "big", "pip", "pin", "mute", "rate",
 })
 
 
@@ -83,6 +83,10 @@ def _sanitize_state(raw: Any, now: float) -> dict[str, Any]:
         "muted": bool(raw.get("muted")),
         "fullscreen": bool(raw.get("fullscreen")),
         "big": bool(raw.get("big")),
+        "cn": bool(raw.get("cn")),
+        "site": _str(raw.get("site"), 16) if raw.get("site") in ("qq", "youku", "iqiyi", "mgtv") else "",
+        "pip": bool(raw.get("pip")),
+        "pinned": bool(raw.get("pinned")),
         "rate": rate,
         "episode": max(0, _int(raw.get("episode"), 0)),
         "total": max(0, _int(raw.get("total"), 0)),

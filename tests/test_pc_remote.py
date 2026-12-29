@@ -43,10 +43,13 @@ class PcRemoteBridgeTests(unittest.TestCase):
         bad = bridge.enqueue("1", "rm_rf")
         self.assertFalse(bad["ok"])
 
-        # Extended controls: fullscreen, big, mute, rate and sanitized state fields.
+        # Extended controls: fullscreen, big, pip, pin, open_cn, mute, rate and sanitized state fields.
         for action, payload in (
             ("fullscreen", {"on": True}),
             ("big", {"on": True}),
+            ("pip", {"on": True}),
+            ("pin", {"on": True}),
+            ("open_cn", {"site": "youku", "url": "https://v.youku.com/v_show/id_X1.html", "title": "测试剧"}),
             ("mute", {"muted": True}),
             ("rate", {"rate": 1.5}),
         ):
@@ -54,12 +57,20 @@ class PcRemoteBridgeTests(unittest.TestCase):
             self.assertTrue(res["ok"], f"{action} should be accepted")
 
         snap_ext = bridge.heartbeat("1", name="Mac · 小鼠电视", state={
-            "playing": True, "fullscreen": True, "big": True, "muted": True, "rate": 1.5,
+            "playing": True, "fullscreen": True, "big": True, "cn": True,
+            "site": "youku", "pip": True, "pinned": True, "muted": True, "rate": 1.5,
         })
         self.assertTrue(snap_ext["state"]["fullscreen"])
         self.assertTrue(snap_ext["state"]["big"])
+        self.assertTrue(snap_ext["state"]["cn"])
+        self.assertEqual(snap_ext["state"]["site"], "youku")
+        self.assertTrue(snap_ext["state"]["pip"])
+        self.assertTrue(snap_ext["state"]["pinned"])
         self.assertTrue(snap_ext["state"]["muted"])
         self.assertEqual(snap_ext["state"]["rate"], 1.5)
+
+        snap_bad_site = bridge.heartbeat("1", state={"playing": True, "cn": True, "site": "evil"})
+        self.assertEqual(snap_bad_site["state"]["site"], "")
 
         snap_clamped = bridge.heartbeat("1", state={"playing": True, "rate": 99})
         self.assertEqual(snap_clamped["state"]["rate"], 3.0)

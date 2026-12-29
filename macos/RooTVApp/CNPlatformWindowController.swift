@@ -679,12 +679,20 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         updateChromeForTheaterMode()
 
         showWindow(nil)
-        window?.makeKeyAndOrderFront(nil)
+        if let win = window {
+            if win.isMiniaturized { win.deminiaturize(nil) }
+            win.orderFrontRegardless()
+            win.makeKeyAndOrderFront(nil)
+        }
         NSApp.activate(ignoringOtherApps: true)
         let gen = loadGeneration
         DispatchQueue.main.async { [weak self] in
-            guard let self = self, self.loadGeneration == gen, self.window?.isVisible == true else { return }
-            self.window?.makeKeyAndOrderFront(nil)
+            guard let self = self, self.loadGeneration == gen, let win = self.window else { return }
+            if win.isMiniaturized { win.deminiaturize(nil) }
+            guard win.isVisible else { return }
+            win.orderFrontRegardless()
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
         }
         notifyPlaybackState(active: !isLogin)
         if !hasWarmedCookieStore {
@@ -863,6 +871,13 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         case "pip":
             let want = (payload["on"] as? Bool) ?? !pipMode
             setPipMode(want)
+            return
+        case "pin":
+            let want = (payload["on"] as? Bool) ?? !isAlwaysOnTop
+            isAlwaysOnTop = want
+            updatePinButtonUI()
+            applyWindowLevel()
+            notifyPlaybackState(active: true)
             return
         case "pause", "resume", "toggle":
             dispatchMediaExec(cmd: cmd, jsPayload: [:])
@@ -1297,6 +1312,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
                 "rate": rate,
                 "fullscreen": isFull,
                 "pip": isPip,
+                "pinned": isAlwaysOnTop,
             ])
         default:
             break
