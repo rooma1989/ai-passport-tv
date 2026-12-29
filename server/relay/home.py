@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -41,8 +42,12 @@ from .tenants import Caller, NotFound
 HOME_CACHE_S = 4.0
 ROW_MAX = 20
 LIVE_MAX = 16
-CONTINUE_MAX = 12
+CONTINUE_MAX = 24
+DISMISSED_CONTINUE_MAX = 200
 PER_CREATOR = 3
+_CN_SITES = ("youku", "qq", "iqiyi", "mgtv")
+_TITLE_NORM_RE = re.compile(r"[\s·:：\-—_（）()《》【】\[\].,，。!！?？]+")
+_DISMISSED_LOCK = threading.Lock()
 # 电脑上的进度：每个用户最多记这么多条；看了不到 MIN_S 秒、离结尾不到 END_S 秒的不算「看到一半」。
 # 片库的（lib:<id>）另算，最多 LIB_PROGRESS_MAX 条：片库的播放历史一集一行，一部剧几十集，不能挤掉 B 站的。
 PROGRESS_MAX = 40
@@ -341,6 +346,132 @@ class PcProgress:
             pass
 
 
+class DismissedContinue:
+    """持久化用户从首页「继续观看」删除的条目 ID（主要是远端平台记录，防止下次拉取又出现）。
+
+    结构：{用户 id: {条目 id: 删除时间戳}}，每个用户最多保留 DISMISSED_CONTINUE_MAX 条，文件权限 0600。
+    """
+
+    def __init__(self, path: Path | None, clock=time.time):
+        self.path = Path(path) if path is not None else None
+        self.clock = clock
+        self.lock = threading.Lock()
+        self._data: dict[str, dict[str, float]] = {}
+        if self.path is not None:
+            try:
+                raw = json.loads(self.path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                raw = {}
+            if isinstance(raw, dict):
+                for uid, book in raw.items():
+                    if isinstance(book, dict):
+                        self._data[str(uid)] = {
+                            str(k): float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+                            for k, v in book.items()
+                        }
+
+    def ids(self, user: int | None) -> set[str]:
+        uid = str(user if user is not None else 0)
+        with self.lock:
+            return set(self._data.get(uid, {}).keys())
+
+    def add(self, user: int | None, cid: str) -> None:
+        uid = str(user if user is not None else 0)
+        with self.lock:
+            mine = self._data.setdefault(uid, {})
+            mine[cid] = float(self.clock())
+            if len(mine) > DISMISSED_CONTINUE_MAX:
+                keep = sorted(mine.items(), key=lambda kv: kv[1])[-DISMISSED_CONTINUE_MAX:]
+                self._data[uid] = dict(keep)
+            self._save()
+
+    def _save(self) -> None:
+        if self.path is None:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(self._data, handle, ensure_ascii=False)
+                os.chmod(tmp, 0o600)
+                os.replace(tmp, self.path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+        except OSError:
+            pass
+
+
+def _dismissed_continue_path(relay) -> Path | None:
+    explicit = getattr(relay, "dismissed_continue_path", None)
+    if explicit:
+        return Path(explicit)
+    store = getattr(relay, "pc_progress", None)
+    store_path = getattr(store, "path", None)
+    if store_path:
+        return Path(store_path).parent / "dismissed-continue.json"
+    accounts = getattr(relay, "accounts", None)
+    acc_path = getattr(accounts, "path", None)
+    if acc_path:
+        return Path(acc_path).parent / "dismissed-continue.json"
+    return None
+
+
+def _dismissed_store(relay) -> DismissedContinue:
+    existing = getattr(relay, "_dismissed_continue", None)
+    if existing is not None:
+        return existing
+    with _DISMISSED_LOCK:
+        existing = getattr(relay, "_dismissed_continue", None)
+        if existing is None:
+            clock = getattr(relay, "clock", time.time)
+            existing = DismissedContinue(_dismissed_continue_path(relay), clock=clock)
+            try:
+                relay._dismissed_continue = existing
+            except (AttributeError, TypeError):
+                pass
+        return existing
+
+
+def _norm_title(title: str) -> str:
+    return _TITLE_NORM_RE.sub("", str(title or "")).lower()
+
+
+def _norm_url(url: str) -> str:
+    text = str(url or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit(text)
+    except ValueError:
+        return text
+    return urllib.parse.urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path, parsed.query, ""))
+
+
+def _safe_int(value) -> int:
+    if isinstance(value, bool) or value is None:
+        return 0
+    try:
+        return int(float(value))
+    except (ValueError, TypeError):
+        return 0
+
+
+def _updated_ts(row: dict) -> float:
+    val = (row.get("progress") or {}).get("updated_at")
+    if isinstance(val, bool) or val is None:
+        return 0.0
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        return 0.0
+
+
 # ---------------------------------------------------------------- 播放到
 
 def _last_seen(relay, caller: Caller) -> dict[str, float]:
@@ -589,17 +720,21 @@ def _live_rows(relay, caller: Caller, dev: dict, account) -> list[dict]:
 
 
 def _continue_rows(relay, caller: Caller, account) -> list[dict]:
-    rows = []
+    candidates: list[tuple[dict, tuple]] = []
     store = getattr(relay, "pc_progress", None)
     names = {}
     library = getattr(relay, "library", None) if not caller.guest else None
     shows: set[str] = set()
+    dismissed = _dismissed_store(relay).ids(caller.user) if not caller.guest else set()
     with account.lock:
         creators = list(account.creators)
         for c in creators:
             names[c.id] = (c.name, c.kind, c.site, {v.bvid: n for n, v in enumerate(c.videos, 1)}, c.source)
     if store is not None:
         for key, rec in store.rows(caller.user):
+            row_id = f"pc:{key}"
+            if row_id in dismissed:
+                continue
             position, duration = float(rec.get("position") or 0), float(rec.get("duration") or 0)
             if position < PROGRESS_MIN_S or (duration and position > duration - PROGRESS_END_S):
                 continue
@@ -617,12 +752,14 @@ def _continue_rows(relay, caller: Caller, account) -> list[dict]:
                         continue
                     shows.add(show)
                 shown = library.shown(found)
-                rows.append({"id": f"pc:{key}", "kind": "video", "title": shown["name"],
-                             "subtitle": found["title"] if episode else "片库", "source": "library",
-                             "art": {"url": shown["art"], "ratio": "wide"},
-                             "progress": {"position": int(position), "duration": int(duration),
-                                          "device": rec.get("device") or PC_NAME, "updated_at": rec.get("at") or 0},
-                             "play": {"kind": "library", "id": found["id"]}})
+                candidates.append(({"id": row_id, "kind": "video", "title": shown["name"],
+                                    "subtitle": found["title"] if episode else "片库", "source": "library",
+                                    "art": {"url": shown["art"], "ratio": "wide"},
+                                    "progress": {"position": int(position), "duration": int(duration),
+                                                 "device": rec.get("device") or PC_NAME,
+                                                 "updated_at": rec.get("at") or 0},
+                                    "play": {"kind": "library", "id": found["id"]}},
+                                   ("lib", str(found["id"]))))
                 continue
             bvid = str(rec.get("bvid") or "")
             if key.startswith("v:"):
@@ -635,6 +772,7 @@ def _continue_rows(relay, caller: Caller, account) -> list[dict]:
                 if rec.get("part") and rec.get("total"):
                     n = int(rec["part"])
                     subtitle += f" · P{n}" if rec.get("kind") == "pages" else f" · 第 {n} 集"
+                dedup_key = ("media", site, str(play["id"]))
             else:
                 found = names.get(key)
                 if found is None:
@@ -651,6 +789,7 @@ def _continue_rows(relay, caller: Caller, account) -> list[dict]:
                 whole = series and not is_fav(key)
                 covers = (bvid, found[4]) if whole else (bvid,)
                 warm = ("series", found[4]) if whole else ("video", bvid)
+                dedup_key = ("media", site, bvid) if bvid else ()
             title = rec.get("title") or ""
             if key.startswith("v:") and title.strip().isdigit() and rec.get("name"):
                 # 番剧、电视剧的集名常常只是「1」：标题用剧名，下面写第几集。
@@ -669,33 +808,146 @@ def _continue_rows(relay, caller: Caller, account) -> list[dict]:
                 art_url = websites.thumbs_of(relay).add(art, page_ref or rec.get("item") or bvid or art)
             else:
                 art_url = thumb(art)
-            rows.append({"id": f"pc:{key}", "kind": "episode" if key[:2] in ("sr", "fv") else "video",
-                         "title": title, "subtitle": subtitle, "source": site,
-                         "art": {"url": art_url, "ratio": "wide"},
-                         "progress": {"position": int(position), "duration": int(duration), "device": PC_NAME,
-                                      "updated_at": rec.get("at") or 0},
-                         "play": play})
+            candidates.append(({"id": row_id, "kind": "episode" if key[:2] in ("sr", "fv") else "video",
+                                "title": title, "subtitle": subtitle, "source": site,
+                                "art": {"url": art_url, "ratio": "wide"},
+                                "progress": {"position": int(position), "duration": int(duration), "device": PC_NAME,
+                                             "updated_at": rec.get("at") or 0},
+                                "play": play},
+                               dedup_key))
     # 小电视那边看到一半的（存着进度的视频）：按主人的状态，设备名写「小电视」。
     with account.lock:
         for c in creators:
             for n, video in enumerate(c.videos, 1):
+                row_id = f"tv:{c.id}:{n}"
+                if row_id in dismissed:
+                    continue
                 position = c.positions.get(video.bvid)
                 if position is None or position < PROGRESS_MIN_S:
                     continue
                 if video.duration and position > video.duration - PROGRESS_END_S:
                     continue
                 series = c.kind == "series"
-                rows.append({"id": f"tv:{c.id}:{n}", "kind": "episode" if series else "video",
-                             "title": video.title, "subtitle": f"{c.name} · 第 {n} 集" if series else c.name,
-                             "source": c.site,
-                             "art": {"url": thumb(raw_cover(relay, c.site, video.bvid,
-                                                            c.source if series and not is_fav(c.id) else "")),
-                                     "ratio": "wide"},
-                             "progress": {"position": int(position), "duration": int(video.duration or 0),
-                                          "device": "小电视", "updated_at": 0},
-                             "play": {"kind": "episode", "channel": c.id, "episode": n} if series
-                             else {"kind": "video", "channel": c.id, "index": n}})
-    return rows[:CONTINUE_MAX]
+                candidates.append(({"id": row_id, "kind": "episode" if series else "video",
+                                    "title": video.title, "subtitle": f"{c.name} · 第 {n} 集" if series else c.name,
+                                    "source": c.site,
+                                    "art": {"url": thumb(raw_cover(relay, c.site, video.bvid,
+                                                                   c.source if series and not is_fav(c.id) else "")),
+                                            "ratio": "wide"},
+                                    "progress": {"position": int(position), "duration": int(video.duration or 0),
+                                                 "device": "小电视", "updated_at": 0},
+                                    "play": {"kind": "episode", "channel": c.id, "episode": n} if series
+                                    else {"kind": "video", "channel": c.id, "index": n}},
+                                   ("media", c.site, video.bvid) if video.bvid else ()))
+    # 优酷 / 腾讯视频 / 爱奇艺 / 芒果TV 最近观看（不阻塞；异常或接口缺失时静默跳过）。
+    cnplat = getattr(relay, "cnplat", None)
+    if cnplat is not None and not caller.guest and hasattr(cnplat, "recent_for_home"):
+        try:
+            cn_items = cnplat.recent_for_home(caller, limit=12) or []
+        except Exception:  # noqa: BLE001
+            cn_items = []
+        for r in cn_items:
+            if not isinstance(r, dict):
+                continue
+            site = str(r.get("site") or "").strip().lower()
+            url = str(r.get("url") or "").strip()
+            title = str(r.get("title") or "").strip()
+            if not site or not url or not title:
+                continue
+            item_id = r.get("url") or r.get("id")
+            row_id = f"cn:{site}:{item_id}"
+            if row_id in dismissed:
+                continue
+            position = _safe_int(r.get("position"))
+            duration = _safe_int(r.get("duration"))
+            if duration and position > duration - PROGRESS_END_S:
+                continue
+            episode = str(r.get("episode") or "").strip()
+            site_label = str(r.get("site_label") or "").strip()
+            candidates.append(({"id": row_id,
+                                "kind": "episode" if episode else "video",
+                                "title": title,
+                                "subtitle": " · ".join(filter(None, [site_label, episode])),
+                                "source": site,
+                                "art": {"url": r.get("art") or "", "ratio": "wide"},
+                                "progress": {"position": position,
+                                             "duration": duration,
+                                             "device": r.get("device") or site_label or "",
+                                             "updated_at": _safe_int(r.get("at"))},
+                                "play": {"kind": "cnplat", "site": site,
+                                         "id": r.get("id") or url, "url": url, "title": title}},
+                               ("cn", site, _norm_title(title), _norm_url(url))))
+    # 内存里已有的 B 站 / YouTube 观看历史缓存（严格零网络 I/O）。
+    feeds = getattr(relay, "account_feeds", None)
+    if feeds is None:
+        feeds = getattr(relay, "feeds", None)
+    if feeds is not None and not caller.guest and caller.user is not None:
+        cache = getattr(feeds, "_cache", None)
+        lock = getattr(feeds, "lock", None)
+        if isinstance(cache, dict):
+            from .accountfeeds import media as feed_media
+            snapshot: list[tuple[str, list]] = []
+            if lock is not None:
+                with lock:
+                    for rid in ("bili_history", "yt_history"):
+                        hit = cache.get((caller.user, rid))
+                        if hit is not None and len(hit) >= 2 and isinstance(hit[1], list):
+                            snapshot.append((rid, list(hit[1])))
+            else:
+                for rid in ("bili_history", "yt_history"):
+                    hit = cache.get((caller.user, rid))
+                    if hit is not None and len(hit) >= 2 and isinstance(hit[1], list):
+                        snapshot.append((rid, list(hit[1])))
+            for rid, entries in snapshot:
+                for e in entries:
+                    if not isinstance(e, dict) or not e.get("site") or not e.get("id") or not e.get("title"):
+                        continue
+                    if e.get("done"):
+                        continue
+                    pos = float(e.get("position") or 0)
+                    dur = float(e.get("duration") or 0)
+                    if dur and pos > dur - PROGRESS_END_S:
+                        continue
+                    if rid == "bili_history":
+                        if pos < PROGRESS_MIN_S:
+                            continue
+                    elif 0 < pos < PROGRESS_MIN_S:
+                        continue
+                    row = feed_media(rid, e)
+                    if row["id"] in dismissed:
+                        continue
+                    candidates.append((row, ("media", str(e["site"]), str(e["id"]))))
+
+    candidates.sort(key=lambda pair: -_updated_ts(pair[0]))
+    rows: list[dict] = []
+    seen_ids: set[str] = set()
+    seen_media: set[tuple[str, str]] = set()
+    seen_cn_titles: set[tuple[str, str]] = set()
+    seen_cn_urls: set[tuple[str, str]] = set()
+    for row, dedup in candidates:
+        rid = row.get("id") or ""
+        if rid in seen_ids:
+            continue
+        if dedup:
+            kind = dedup[0]
+            if kind == "media":
+                mkey = (dedup[1], dedup[2])
+                if mkey in seen_media:
+                    continue
+                seen_media.add(mkey)
+            elif kind == "cn":
+                _, site, ntitle, nurl = dedup
+                if (ntitle and (site, ntitle) in seen_cn_titles) or (nurl and (site, nurl) in seen_cn_urls):
+                    continue
+                if ntitle:
+                    seen_cn_titles.add((site, ntitle))
+                if nurl:
+                    seen_cn_urls.add((site, nurl))
+        seen_ids.add(rid)
+        rows.append(row)
+        if len(rows) >= CONTINUE_MAX:
+            break
+    return rows
 
 
 def _creator_rows(relay, account, marks=None) -> list[dict]:
@@ -793,6 +1045,67 @@ def _library_recent_rows(library, rows: list[dict]) -> list[dict]:
             row["open"] = open_obj
         enriched.append(row)
     return enriched
+
+
+def remove_continue(relay, caller: Caller, body: dict) -> dict:
+    """删除首页「继续观看」里的一条进度记录（pc:...、tv:...、cn:...、bili_history:... 或 yt_history:...）。"""
+    if caller.guest:
+        return {"ok": False, "error": "访客不能删除记录"}
+    cid = body.get("id")
+    if not isinstance(cid, str) or not cid:
+        return {"ok": False, "error": "请求格式不对"}
+    removed = False
+    if cid.startswith("pc:"):
+        store = getattr(relay, "pc_progress", None)
+        if store is not None and caller.user is not None:
+            key = cid[3:]
+            if store.get(caller.user, key) is not None:
+                store.forget(caller.user, key)
+                removed = True
+    elif cid.startswith("tv:"):
+        parts = cid.split(":", 2)
+        if len(parts) >= 2:
+            ch_id = parts[1]
+            try:
+                account = relay._account(caller)
+            except NotFound:
+                account = None
+            if account is not None:
+                with account.lock:
+                    for c in account.creators:
+                        if c.id == ch_id and c.positions:
+                            c.positions.clear()
+                            removed = True
+                    if removed:
+                        account.save()
+    elif cid.startswith("cn:"):
+        parts = cid.split(":", 2)
+        if len(parts) < 3 or parts[1] not in _CN_SITES or not parts[2]:
+            return {"ok": False, "error": "请求格式不对"}
+        site, item_id = parts[1], parts[2]
+        raw_url = body.get("url") if isinstance(body.get("url"), str) else ""
+        url = item_id if item_id.startswith(("http://", "https://")) else (
+            raw_url.strip() if raw_url.strip().startswith(("http://", "https://")) else ""
+        )
+        cnplat = getattr(relay, "cnplat", None)
+        if cnplat is not None and url and hasattr(cnplat, "record_watch"):
+            try:
+                cnplat.record_watch(caller, {"site": site, "url": url, "action": "remove"})
+            except Exception:  # noqa: BLE001
+                pass
+        _dismissed_store(relay).add(caller.user, cid)
+        removed = True
+    elif cid.startswith(("bili_history:", "yt_history:")):
+        parts = cid.split(":", 2)
+        if len(parts) < 3 or not parts[1] or not parts[2]:
+            return {"ok": False, "error": "请求格式不对"}
+        _dismissed_store(relay).add(caller.user, cid)
+        removed = True
+    else:
+        return {"ok": False, "error": "请求格式不对"}
+    with relay._home_lock:
+        relay._home_cache.pop(caller.key, None)
+    return {"ok": True, "removed": removed}
 
 
 def home(relay, caller: Caller) -> dict:

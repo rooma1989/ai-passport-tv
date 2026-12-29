@@ -302,6 +302,17 @@ class HomeTests(unittest.TestCase):
         self.assertFalse([h for h in answer["hero"] if (h.get("series") or {}).get("id") == "fv01"], answer["hero"])
         self.assertEqual([x["id"] for x in answer["continue"]], ["tv:fv01:1"])
         self.assertEqual(answer["continue"][0]["play"], {"kind": "episode", "channel": "fv01", "episode": 1})
+        # 删除这条观看记录
+        status, rem = self.call("POST", "/api/home/continue/remove", body={"id": "tv:fv01:1"})
+        self.assertEqual((status, rem["ok"], rem["removed"]), (200, True, True))
+        self.assertEqual(self.call("GET", "/api/home")[1]["continue"], [])
+        # pc: 记录也可删除；访客无权删除
+        if self.relay.pc_progress is not None:
+            self.relay.pc_progress.put(self.alice, "v:bilibili:BVtest1",
+                                       {"site": "bilibili", "bvid": "BVtest1", "title": "测试", "position": 100, "duration": 600})
+            self.assertEqual(self.call("POST", "/api/home/continue/remove", body={"id": "pc:v:bilibili:BVtest1"})[1]["removed"], True)
+            self.assertIsNone(self.relay.pc_progress.get(self.alice, "v:bilibili:BVtest1"))
+        self.assertFalse(self.call("POST", "/api/home/continue/remove", "guest", body={"id": "pc:v:bilibili:BVtest1"})[1]["ok"])
 
     def test_home_is_cached_and_dropped_after_a_play(self):
         first = home.home(self.relay, web.Caller(user=self.alice, role="user"))
@@ -885,6 +896,288 @@ class ContinueCoverTests(unittest.TestCase):
                           {"bvid": "BV3", "arc": {"pic": "https://evil.example/3.jpg"}}, "junk"]}]}})
         self.assertEqual(client.cover("BV2"), "https://i1.hdslb.com/bfs/archive/2.jpg")
         self.assertEqual(client.cover("BV3"), "")
+
+
+class UnifiedContinueTests(unittest.TestCase):
+    """Multi-platform Continue Watching: pc_progress + TV + CN platforms + cached B站/YouTube history."""
+
+    def _make_relay(self, tmp: Path, cnplat=None, account_feeds=None, pc_progress=None, now=1000.0):
+        store = pc_progress or home.PcProgress(tmp / "pc-progress.json", clock=lambda: now)
+        return types.SimpleNamespace(
+            pc_progress=store,
+            cnplat=cnplat,
+            account_feeds=account_feeds,
+            clients={},
+            log=lambda _m: None,
+            clock=lambda: now,
+            _home_lock=threading.Lock(),
+            _home_cache={},
+        )
+
+    def _account(self, creators=()):
+        class Account:
+            lock = threading.Lock()
+        Account.creators = list(creators)
+        return Account()
+
+    def test_continue_max_is_24_and_caps_output(self):
+        self.assertEqual(home.CONTINUE_MAX, 24)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            now = [1000.0]
+            store = home.PcProgress(root / "pc-progress.json", clock=lambda: now[0])
+            for i in range(30):
+                now[0] += 1
+                store.put(1, f"v:bilibili:BV{i:010d}", {
+                    "site": "bilibili", "bvid": f"BV{i:010d}", "title": f"视频 {i}",
+                    "position": 100, "duration": 600,
+                })
+            relay = self._make_relay(root, pc_progress=store, now=now[0])
+            rows = home._continue_rows(relay, web.Caller(user=1, role="user"), self._account())
+            self.assertEqual(len(rows), 24)
+            self.assertEqual(rows[0]["title"], "视频 29")
+            self.assertEqual(rows[-1]["title"], "视频 6")
+
+    def test_unified_ordering_across_pc_cn_feeds_and_tv(self):
+        from server.relay.state import Creator, Video
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            now = [100.0]
+            store = home.PcProgress(root / "pc-progress.json", clock=lambda: now[0])
+            store.put(1, "v:bilibili:BVpc00000001", {
+                "site": "bilibili", "bvid": "BVpc00000001", "title": "PC视频",
+                "position": 120, "duration": 600,
+            })
+
+            class FakeCN:
+                def recent_for_home(self, caller, limit=12):
+                    self.last_limit = limit
+                    return [
+                        {"id": "yk1", "site": "youku", "site_label": "优酷", "title": "长安十二时辰",
+                         "episode": "第3集", "art": "api/cnplat/thumb?u=yk", "url": "https://v.youku.com/v_show/id_1.html",
+                         "position": 300, "duration": 2700, "device": "优酷", "at": 400},
+                        {"id": "iq1", "site": "iqiyi", "site_label": "爱奇艺", "title": "狂飙",
+                         "episode": "", "art": "", "url": "https://www.iqiyi.com/v_1.html",
+                         "position": 0, "duration": 0, "at": 200},
+                    ]
+
+            class FakeFeeds:
+                lock = threading.Lock()
+                _cache = {
+                    (1, "bili_history"): (1.0, [
+                        {"site": "bilibili", "id": "BVhist000001", "title": "B站历史未看完",
+                         "author": "UP1", "position": 150, "duration": 600, "date": 350, "done": False},
+                        {"site": "bilibili", "id": "BVhistDone01", "title": "B站历史已看完",
+                         "author": "UP1", "position": 590, "duration": 600, "date": 900, "done": True},
+                        {"site": "bilibili", "id": "BVhistShort1", "title": "B站历史太短",
+                         "author": "UP1", "position": 10, "duration": 600, "date": 950, "done": False},
+                    ]),
+                    (1, "yt_history"): (1.0, [
+                        {"site": "youtube", "id": "dQw4w9WgXcQ", "title": "YT未看完",
+                         "author": "Ch", "position": 0, "duration": 300, "date": 300, "done": False},
+                        {"site": "youtube", "id": "abcdefghijk", "title": "YT已看完",
+                         "author": "Ch", "position": 290, "duration": 300, "date": 800, "done": False},
+                    ]),
+                }
+
+                def row(self, *_a, **_kw):
+                    raise AssertionError("_continue_rows must never call feeds.row()")
+
+                def _source(self, *_a, **_kw):
+                    raise AssertionError("_continue_rows must never call feeds._source()")
+
+            tv_creator = Creator(
+                id="up01", site="bilibili", source="42", name="TV UP", kind="up",
+                videos=[Video(bvid="BVtv00000001", title="TV视频", duration=600, pubdate=1)],
+                positions={"BVtv00000001": 90.0},
+            )
+            cn = FakeCN()
+            relay = self._make_relay(root, cnplat=cn, account_feeds=FakeFeeds(), pc_progress=store, now=500.0)
+            rows = home._continue_rows(relay, web.Caller(user=1, role="user"), self._account([tv_creator]))
+            self.assertEqual(cn.last_limit, 12)
+            self.assertEqual(
+                [r["title"] for r in rows],
+                ["长安十二时辰", "B站历史未看完", "YT未看完", "狂飙", "PC视频", "TV视频"],
+            )
+            yk = rows[0]
+            self.assertEqual(yk["id"], "cn:youku:https://v.youku.com/v_show/id_1.html")
+            self.assertEqual(yk["kind"], "episode")
+            self.assertEqual(yk["subtitle"], "优酷 · 第3集")
+            self.assertEqual(yk["source"], "youku")
+            self.assertEqual(yk["art"], {"url": "api/cnplat/thumb?u=yk", "ratio": "wide"})
+            self.assertEqual(yk["progress"], {"position": 300, "duration": 2700, "device": "优酷", "updated_at": 400})
+            self.assertEqual(yk["play"], {
+                "kind": "cnplat", "site": "youku", "id": "yk1",
+                "url": "https://v.youku.com/v_show/id_1.html", "title": "长安十二时辰",
+            })
+            iq = rows[3]
+            self.assertEqual(iq["kind"], "video")
+            self.assertEqual(iq["subtitle"], "爱奇艺")
+            # Guests see neither CN nor account_feeds rows.
+            guest_rows = home._continue_rows(relay, web.Caller(user=None, role="guest"), self._account())
+            self.assertFalse([r for r in guest_rows if r["source"] in ("youku", "iqiyi", "youtube")])
+
+    def test_deduplication_cn_show_and_cross_source_media(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = home.PcProgress(root / "pc-progress.json", clock=lambda: 200.0)
+            store.put(1, "v:bilibili:BVsame000001", {
+                "site": "bilibili", "bvid": "BVsame000001", "title": "同一视频-PC",
+                "position": 100, "duration": 600,
+            })
+
+            class FakeCN:
+                def recent_for_home(self, _caller, limit=12):
+                    return [
+                        {"id": "q1", "site": "qq", "site_label": "腾讯视频", "title": "庆余年 第二季",
+                         "episode": "第5集", "url": "https://v.qq.com/x/cover/a/5.html", "at": 500},
+                        {"id": "q2", "site": "qq", "site_label": "腾讯视频", "title": "庆余年·第二季",
+                         "episode": "第4集", "url": "https://v.qq.com/x/cover/a/4.html", "at": 400},
+                        {"id": "q3", "site": "qq", "site_label": "腾讯视频", "title": "另一标题",
+                         "episode": "第5集", "url": "https://v.qq.com/x/cover/a/5.html#frag", "at": 450},
+                        {"id": "q1-dup", "site": "qq", "site_label": "腾讯视频", "title": "庆余年第二季",
+                         "episode": "第1集", "url": "https://v.qq.com/x/cover/a/5.html", "at": 100},
+                        {"id": "m1", "site": "mgtv", "site_label": "芒果TV", "title": "庆余年 第二季",
+                         "episode": "第2集", "url": "https://www.mgtv.com/b/1/2.html", "at": 300},
+                    ]
+
+            class FakeFeeds:
+                lock = threading.Lock()
+                _cache = {
+                    (1, "bili_history"): (1.0, [
+                        {"site": "bilibili", "id": "BVsame000001", "title": "同一视频-历史更新",
+                         "author": "UP", "position": 200, "duration": 600, "date": 350, "done": False},
+                    ]),
+                }
+
+            relay = self._make_relay(root, cnplat=FakeCN(), account_feeds=FakeFeeds(), pc_progress=store, now=600.0)
+            rows = home._continue_rows(relay, web.Caller(user=1, role="user"), self._account())
+            self.assertEqual([r["title"] for r in rows], ["庆余年 第二季", "同一视频-历史更新", "庆余年 第二季"])
+            self.assertEqual([r["source"] for r in rows], ["qq", "bilibili", "mgtv"])
+
+    def test_non_blocking_when_cnplat_missing_empty_or_throws(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            acc = self._account()
+            caller = web.Caller(user=1, role="user")
+            # No recent_for_home attribute yet
+            relay1 = self._make_relay(root, cnplat=object())
+            self.assertEqual(home._continue_rows(relay1, caller, acc), [])
+            # Empty result
+            relay2 = self._make_relay(root, cnplat=types.SimpleNamespace(recent_for_home=lambda _c, limit=12: []))
+            self.assertEqual(home._continue_rows(relay2, caller, acc), [])
+            # Raises an exception
+            def boom(_c, limit=12):
+                raise RuntimeError("remote down")
+            relay3 = self._make_relay(root, cnplat=types.SimpleNamespace(recent_for_home=boom))
+            self.assertEqual(home._continue_rows(relay3, caller, acc), [])
+
+    def test_remove_continue_cn_persists_dismissed_and_calls_record_watch(self):
+        import os
+        import stat
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            calls = []
+            remote_rows = [
+                {"id": "yk1", "site": "youku", "site_label": "优酷", "title": "远端剧集",
+                 "episode": "第1集", "url": "https://v.youku.com/v_show/id_99.html", "at": 500},
+                {"id": "qq-nourl", "site": "qq", "site_label": "腾讯视频", "title": "无链接ID测试",
+                 "url": "https://v.qq.com/x/cover/z.html", "at": 400},
+            ]
+
+            class FakeCN:
+                def recent_for_home(self, _caller, limit=12):
+                    return list(remote_rows)
+
+                def record_watch(self, caller, body):
+                    calls.append((caller.user, dict(body)))
+                    return {"ok": True}
+
+            relay = self._make_relay(root, cnplat=FakeCN(), now=600.0)
+            caller = web.Caller(user=1, role="user")
+            other = web.Caller(user=2, role="user")
+            relay._home_cache[caller.key] = (1.0, {"ok": True})
+            acc = self._account()
+
+            # Valid CN URL item: calls record_watch + persists dismissed + clears home cache
+            cid = "cn:youku:https://v.youku.com/v_show/id_99.html"
+            res = home.remove_continue(relay, caller, {"id": cid})
+            self.assertEqual(res, {"ok": True, "removed": True})
+            self.assertNotIn(caller.key, relay._home_cache)
+            self.assertEqual(calls, [(1, {"site": "youku", "url": "https://v.youku.com/v_show/id_99.html", "action": "remove"})])
+
+            dismissed_file = root / "dismissed-continue.json"
+            self.assertTrue(dismissed_file.exists())
+            mode = stat.S_IMODE(os.stat(dismissed_file).st_mode)
+            self.assertEqual(mode, 0o600)
+
+            # Invalid non-http item_id: dismissed locally, does NOT call record_watch
+            res2 = home.remove_continue(relay, caller, {"id": "cn:qq:not-a-url"})
+            self.assertEqual(res2, {"ok": True, "removed": True})
+            self.assertEqual(len(calls), 1)
+
+            # Malformed cn: IDs rejected
+            for bad in ("cn:", "cn:unknown:https://example.com/a", "cn:qq:"):
+                self.assertFalse(home.remove_continue(relay, caller, {"id": bad})["ok"], bad)
+
+            # Fresh relay (reloaded from disk) still hides dismissed remote row for user 1, not user 2
+            relay_reloaded = self._make_relay(root, cnplat=FakeCN(), now=700.0)
+            rows_u1 = home._continue_rows(relay_reloaded, caller, acc)
+            self.assertEqual([r["title"] for r in rows_u1], ["无链接ID测试"])
+            rows_u2 = home._continue_rows(relay_reloaded, other, acc)
+            self.assertEqual([r["title"] for r in rows_u2], ["远端剧集", "无链接ID测试"])
+
+    def test_remove_continue_feed_history_dismissed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            class FakeFeeds:
+                lock = threading.Lock()
+                _cache = {
+                    (1, "bili_history"): (1.0, [
+                        {"site": "bilibili", "id": "BVhistKeep01", "title": "保留B站",
+                         "author": "UP", "position": 100, "duration": 600, "date": 500, "done": False},
+                        {"site": "bilibili", "id": "BVhistDrop01", "title": "删除B站",
+                         "author": "UP", "position": 100, "duration": 600, "date": 450, "done": False},
+                    ]),
+                    (1, "yt_history"): (1.0, [
+                        {"site": "youtube", "id": "dQw4w9WgXcQ", "title": "删除YT",
+                         "author": "Ch", "position": 0, "duration": 300, "date": 400, "done": False},
+                    ]),
+                }
+
+            relay = self._make_relay(root, account_feeds=FakeFeeds(), now=600.0)
+            caller = web.Caller(user=1, role="user")
+            acc = self._account()
+
+            for bad in ("bili_history:", "bili_history:bilibili:", "yt_history:youtube:"):
+                self.assertFalse(home.remove_continue(relay, caller, {"id": bad})["ok"], bad)
+
+            self.assertEqual(
+                home.remove_continue(relay, caller, {"id": "bili_history:bilibili:BVhistDrop01"}),
+                {"ok": True, "removed": True},
+            )
+            self.assertEqual(
+                home.remove_continue(relay, caller, {"id": "yt_history:youtube:dQw4w9WgXcQ"}),
+                {"ok": True, "removed": True},
+            )
+            relay_reloaded = self._make_relay(root, account_feeds=FakeFeeds(), now=700.0)
+            rows = home._continue_rows(relay_reloaded, caller, acc)
+            self.assertEqual([r["title"] for r in rows], ["保留B站"])
+
+    def test_dismissed_continue_is_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "dismissed-continue.json"
+            now = [1.0]
+            store = home.DismissedContinue(path, clock=lambda: now[0])
+            for i in range(home.DISMISSED_CONTINUE_MAX + 25):
+                now[0] += 1
+                store.add(1, f"cn:qq:https://v.qq.com/x/{i}.html")
+            reloaded = home.DismissedContinue(path)
+            ids = reloaded.ids(1)
+            self.assertEqual(len(ids), home.DISMISSED_CONTINUE_MAX)
+            self.assertNotIn("cn:qq:https://v.qq.com/x/0.html", ids)
+            self.assertIn(f"cn:qq:https://v.qq.com/x/{home.DISMISSED_CONTINUE_MAX + 24}.html", ids)
 
 
 if __name__ == "__main__":

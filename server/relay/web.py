@@ -31,7 +31,7 @@ from ..tenancy.signup import SignUp
 from ..tenancy.tickets import Limited, LoginTickets
 from . import admin, bilisearch, console, epg, events, home, setup, stream, table, voice, voicecmds, \
     vod, watch as watch_pc, wifi as wifi_api, youtube as youtube_links
-from . import accountfeeds, bilidash, bilifav, bililogin, bilivod, follows, static, updates, wallpaper, websites, \
+from . import accountfeeds, bilidash, bilifav, bililogin, bilivod, cnplat, favorites, follows, pansou, static, updates, wallpaper, websites, \
     ytsearch, ytsettings, ytvod
 from . import libbrowse
 from . import library as library_api
@@ -330,6 +330,12 @@ class Relay:
         # 首页上自己账号的几排、「我的关注」的同步、B 站历史的回写（accountfeeds.py、follows.py）：
         # 只在自建 / 电脑客户端有（和 B 站登录一样），云端为 None。
         self.account_feeds = accountfeeds.attach(self)
+        # 视频收藏（favorites.py：本地收藏 + B 站收藏夹对接 + YouTube 稍后再看/赞过）：只在自建 / 电脑客户端有。
+        self.favorites = favorites.attach(self)
+        # 网盘资源搜索与影视广场（pansou.py：默认 pansou1.com，支持切换 fish2018/pansou API）：只在自建 / 电脑客户端有。
+        self.pansou = pansou.attach(self)
+        # 优酷与腾讯视频（cnplat.py：统一检索/榜单 + 官方扫码登录持久化 + 原生内嵌播放）：只在自建 / 电脑客户端有。
+        self.cnplat = cnplat.attach(self)
         # 电脑版首页大图后面的壁纸（wallpaper.py，GitHub 上的 dharmx/walls，中转下载、存在数据目录的 wallpapers/）：
         # 只在自建 / 电脑客户端有，云端为 None。第一次有人要壁纸时才开始取。
         self.wallpapers = wallpaper.attach(self)
@@ -3458,6 +3464,9 @@ def _manage_handler(relay: Relay):
                                  or platlive.get(self, relay, path)
                                  or bilifav.get(self, relay, path)
                                  or accountfeeds.get(self, relay, path) or follows.get(self, relay, path)
+                                 or favorites.get(self, relay, path)
+                                 or pansou.get(self, relay, path)
+                                 or cnplat.get(self, relay, path)
                                  or wallpaper.get(self, relay, path)):
                 return
             # 在电脑上看的列表和段（watch.py）：只认地址里的令牌，不看登录；没开这个功能时 404。
@@ -3736,7 +3745,10 @@ def _manage_handler(relay: Relay):
                                  or ytsettings.post(self, relay, path) or bililogin.post(self, relay, path)
                                  or websites.post(self, relay, path) or updates.post(self, relay, path)
                                  or bilifav.post(self, relay, path)
-                                 or accountfeeds.post(self, relay, path) or follows.post(self, relay, path)):
+                                 or accountfeeds.post(self, relay, path) or follows.post(self, relay, path)
+                                 or favorites.post(self, relay, path)
+                                 or pansou.post(self, relay, path)
+                                 or cnplat.post(self, relay, path)):
                 return
             if relay.tenant and path in ("/api/scan", "/api/invite/accept", "/api/bind/register"):
                 body = self._body()
@@ -3944,6 +3956,9 @@ def _manage_handler(relay: Relay):
             if path == "/api/play":
                 # 电脑版「播放到」：一个入口，按目标和节目分到换台、订阅、选集、投屏、在电脑上看（home.py）。
                 self._json(home.play(relay, caller, body))
+                return
+            if path == "/api/home/continue/remove":
+                self._json(home.remove_continue(relay, caller, body))
                 return
             if path == "/api/sleep":
                 # 遥控面板的「定时关」（home.sleep → voicecmds.set_timer）。
