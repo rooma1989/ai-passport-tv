@@ -246,23 +246,38 @@ _EPISODE = re.compile(r"(?i)(?<![a-z0-9])(?:episode|ep|e)[ ._-]?(\d{1,3})(?!\d)"
 _LEAD_NUMBER = re.compile(r"^(\d{1,3})(?=[ ._-]|$)")
 # 整部剧的文件夹：「24集已完结」「全36集」「更新至12集」。这样的文件夹里文件名开头的数字就是集数。
 _SERIES_DIR = re.compile(r"\d{1,4}\s*集|全集|完结|更新至|连载中")
-# 片名中间写着的季：「绝命毒师S02」「Show Season 2」「某剧 第二季」。
-_SEASON_WORD = re.compile(rf"(?i)(?:(?<=[\u3400-\u9fff])|(?<![0-9a-z]))(?:s\d{{1,2}}|season[ ._-]?\d{{1,2}})(?![0-9a-z])|"
+# 片名中间写着的季：「绝命毒师S02」「Show Season 2」「某剧 第二季」「某剧 第1-3季」。
+_SEASON_WORD = re.compile(rf"(?i)全?\s*第?\s*[0-9零〇一二两三四五六七八九十]{{1,3}}\s*[-–—~至]\s*[0-9零〇一二两三四五六七八九十]{{1,3}}\s*季|"
+                          r"(?:(?<=[\u3400-\u9fff])|(?<![0-9a-z]))s\d{1,2}\s*[-–—~]\s*s?\d{1,2}(?![0-9a-z])|"
+                          r"(?:(?<=[\u3400-\u9fff])|(?<![0-9a-z]))(?:s\d{1,2}|season[ ._-]?\d{1,2})(?![0-9a-z])|"
                           r"第\s*[0-9零〇一二两三四五六七八九十]{1,4}\s*季")
-# 季的文件夹：Season 2、S02、第二季。
+# 季的文件夹：Season 2、S02、第二季；以及以季开头的子文件夹（「第3季（死灭回游 前篇）」）。
 _SEASON_DIR = re.compile(r"(?i)^(?:season|s)[ ._-]?(\d{1,2})$")
+_SEASON_LEAD = re.compile(r"^(?:第\s*[0-9零〇一二两三四五六七八九十]{1,4}\s*季|(?:season|s)[ ._-]?\d{1,2})(?:$|[\s._\-（(\[【：:])", re.I)
 _DI_JI_SEASON = re.compile(r"第\s*([0-9零〇一二两三四五六七八九十]{1,4})\s*季")
 # 电影的年份：「名字 (2019)」「名字.2019.1080p」；前后不能挨着字母数字（1080p、x2019 不算）。
 _YEAR = re.compile(r"(?i)(?<![0-9a-z])[(\[（【]?((?:19|20)\d{2})[)\]）】]?(?![0-9a-z])")
 # 没有年份时，标题到第一个这类标记为止（分辨率、片源、编码、声音、HDR、发布的网站，还有中文的「高码版」「内封」
 # 「字幕」「收藏版」「片源」这些）。中文的前后不看挨着什么（「NF高码版」「内封精修官译简中字幕」）。
-_JUNK = re.compile(r"(?i)(?<![0-9a-z])((?:hd|bd|web|uhd)?(?:tc|ts|cam)?(?:2160p|1080[pi]|720p|480p)|4k|8k|uhd|fhd|hq|blu-?ray|bd|bdrip|brrip|bdremux|remux|"
-                   r"web-?dl|webrip|hdtv|dvdrip|x26[45]|h\.?\s*26[45]|hevc|avc|aac|e?ac3|ddp?(?:\d(?:\.\d)?)?|"
-                   r"dd\+|dts(?:-?hd)?|truehd|atmos|flac|hdr(?:10\+?)?|sdr|dovi|dv|10bit|8bit|24fps|25fps|30fps|50fps|60fps|120fps|fixed|nf|amzn|"
-                   r"dsnp|hmax|atvp|itunes)(?![0-9a-z])|"
-                   r"(高码率|高码版|高码|内封|内嵌|外挂|精修|官译|简中|繁中|简繁|中字|中英|国粤双语|国语中字|双语字幕|特效字幕|"
-                   r"国粤|国英|双语|国语|粤语|潮汕话|音频|中配|台配|字幕|收藏版|片源|蓝光|原盘|无删减|未删减|完整版|修复版|加长版|导演剪辑版|重制版|特效|"
-                   r"杜比视界|杜比|全景声|臻彩(?:max)?|60帧|高帧率|高清|超清|台版|港版|韩版|日版|美版)")
+_SUB_AUDIO_NOISE = (
+    r"简繁内封|简繁内嵌|简繁中字|繁简中字|简繁字幕|简中内封|繁中内封|"
+    r"中英双字|中英字幕|双语中字|双语字幕|中文字幕|特效字幕|官译中字|内封中字|内嵌中字|"
+    r"日语官中|日语音中|日语中字|英语中字|韩语中字|国语中字|国粤双语|国英双语|国粤中字|"
+    r"英文字幕|日文字幕|韩文字幕|无字幕|"
+    r"高码率|高码版|高码|未删减|无删减|杜比视界|全景声|高帧率|60帧|"
+    r"内封|内嵌|外挂|精修|官译|简中|繁中|简繁|官中|中字|双字|中英|"
+    r"国粤|国英|双语|国语|粤语|潮汕话|音频|中配|台配|杜比"
+)
+_NOISE_TAIL = re.compile(rf"(?<=\S)(?:\s+(?:{_SUB_AUDIO_NOISE}))+\s*$")
+_JUNK = re.compile(rf"(?i)(?<![0-9a-z])((?:hd|bd|web|uhd)?(?:tc|ts|cam)?(?:2160p|1080[pi]|720p|480p)|4k|8k|uhd|fhd|hq|blu-?ray|bd|bdrip|brrip|bdremux|remux|"
+                   rf"web-?dl|webrip|hdtv|dvdrip|x26[45]|h\.?\s*26[45]|hevc|avc|aac|e?ac3|ddp?(?:\d(?:\.\d)?)?|"
+                   rf"dd\+|dts(?:-?hd)?|truehd|atmos|flac|hdr(?:10\+?)?|sdr|dovi|dv|10bit|8bit|24fps|25fps|30fps|50fps|60fps|120fps|fixed|nf|amzn|"
+                   rf"dsnp|hmax|atvp|itunes)(?![0-9a-z])|"
+                   rf"({_SUB_AUDIO_NOISE}|字幕|收藏版|片源|蓝光|原盘|完整版|修复版|加长版|导演剪辑版|重制版|特效|"
+                   rf"臻彩(?:max)?|高清|超清|台版|港版|韩版|日版|美版)")
+# 粘连在一起的拼音/英文片名+年份(+可选分段号)，如「GEIAMEDEQINGSHU2026-1」「MovieName2024_2」。
+_CONCAT_YEAR = re.compile(r"^([A-Za-z]{4,})((?:19|20)\d{2})(?:[-_]\d{1,2})?(?=$|[\s.\-_(\[（【])")
+_CONCAT_YEAR_MAX = 2030
 # 连续拼在一起、没有分隔符的画质标记（「4KHQHDR60FPS」）。
 _JUNK_COMPOUND = re.compile(
     r"(?i)(?<![0-9a-z])(?:[248]k|2160p|1080[pi]|720p|480p|hq|uhd|fhd|hdr\d*\+?|sdr|dv|dovi|"
@@ -284,7 +299,7 @@ GENERIC_DIRS = {"来自：分享", "来自:分享", "我的资源", "资源", "�
                 "movies", "movie", "films", "film", "tv", "tv shows", "shows", "series", "videos", "video",
                 "downloads", "download", "media", "quark", "baidu"}
 # 解析文件名的写法改了就加一：索引里旧的条目重新解析（探测的结果照旧留着）。
-PARSE_VERSION = 11
+PARSE_VERSION = 12
 # 只有「缩写-集号」的文件名（「MTJBYDD-01.mp4」：夸克上只转存了视频、没带外层写着剧名的文件夹）：字母缩写加一到三位数，
 # 后面至多跟着画质标记。同一个文件夹里同一个缩写、数字各不相同的三个以上才当一部剧的各集，剧名先用缩写、标「待识别」
 # （pending），不往豆瓣查，等管理员指定是哪部剧（Library.assign）。相机、手机自己起的名字（IMG_001）不算。
@@ -388,8 +403,29 @@ def clean_title(text: str) -> str:
             text = text[:m_tag.start()]
     # 去掉单独出现的地区剧集标签（「信号2 韩剧」→「信号2」）。
     text = _REGION_NOISE.sub("", text)
+    # 去掉末尾独立的字幕/音轨/码率噪声（「咒S回战0 日语官中」→「咒S回战0」）。
+    text = _NOISE_TAIL.sub("", text)
     text = " ".join(text.split()).strip(" -–—·._[(（【")
     return text[:TITLE_MAX]
+
+
+_CENSORED_CJK_LETTER = re.compile(rf"(?<=[{_CJK}])[A-Za-z](?=[{_CJK}])")
+
+
+def _censored_cjk_variants(title: str) -> list[str]:
+    """CJK 汉字之间夹着单个防屏蔽字母（如「咒S回战0」「死W笔记」「鬼M之刃」「进J的巨人」）时，
+    生成兜底搜索词：去掉字母（「咒回战0」）和换成空格（「咒 回战0」）。
+    不会改动 X战警 / Doctor-X / S级 / A计划 / 3D肉蒲团 这类正常混写标题。"""
+    text = " ".join(str(title or "").split())
+    if not text or not _CENSORED_CJK_LETTER.search(text):
+        return []
+    removed = " ".join(_CENSORED_CJK_LETTER.sub("", text).split())
+    spaced = " ".join(_CENSORED_CJK_LETTER.sub(" ", text).split())
+    variants = []
+    for cand in (removed, spaced):
+        if cand and cand != text and cand not in variants:
+            variants.append(cand)
+    return variants
 
 
 def _has_cjk(text: str) -> bool:
@@ -464,6 +500,14 @@ def _parse_title_and_alt(stem: str) -> tuple[str, int | None, str]:
         if title:
             return title, int(match.group(1)), alias
     body = strip_lead_tags(stem)
+    concat = _CONCAT_YEAR.match(body)
+    if concat is not None:
+        prefix, year_str = concat.group(1), concat.group(2)
+        year_num = int(year_str)
+        if year_num <= _CONCAT_YEAR_MAX and prefix.casefold() not in _CAMERA_PREFIXES:
+            title = clean_title(prefix)
+            if title:
+                return title, year_num, ""
     junk = _JUNK.search(body)
     raw = body[:junk.start()] if junk and junk.start() > 0 else body
     main, alias = _split_bracket_alias(raw)
@@ -607,8 +651,10 @@ def parse_name(rel: str) -> dict:
             show = ""
         # 剧名：文件名里有就用；没有就用文件夹（季的文件夹再往上一层）。
         folder_season = _season_of(parent) if parent else None
-        # 季的文件夹名字里也写着剧名（「某剧 第二季」）就用它；只有季（「Season 2」）用再上一层。
-        named = clean_title(_SEASON_WORD.sub(" ", parent)) if folder_season is not None else ""
+        # 季的文件夹名字里也写着剧名（「某剧 第二季」）就用它；只有季（「Season 2」）或以季开头（「第3季（死灭回游 前篇）」）用再上一层。
+        named = "" if (folder_season is not None and _SEASON_LEAD.match(parent.strip())) else (
+            clean_title(_SEASON_WORD.sub(" ", parent)) if folder_season is not None else ""
+        )
         if named and _title_folder(named):
             folder = named
         else:
@@ -1719,6 +1765,9 @@ class Library:
         # 网盘组件的来源：列每个目录之前先让组件重新向网盘要一次（clouddrive.attach 设成 clouddrive.refresh_dir）。
         # 组件把目录列表缓存半小时，不刷新的话刚放进网盘的片子要过半小时才扫得到。
         self.refresh_dir: Callable[[str], None] | None = None
+        # 扫受管的「网盘」来源之前先同步一次端口和密码（clouddrive.attach 设成 clouddrive.sync），
+        # 免得刚重启时抢在后台同步前打到上次运行留下的旧端口上。
+        self.before_managed_scan: Callable[[], None] | None = None
         # 网盘文件的索引区（MP4 的 moov、MKV 的头和 Cues）：只给 ffmpeg 读的 raw 用（librarycache.py）。
         self.cache = IndexCache(self.dir / "library-cache", alive=self._now_of, log=log, clock=clock)
         # 正在看的网盘文件边看边整个下到本机（libraryfull.py）：上限是片库设置的 full_gb，0 是关。
@@ -1737,6 +1786,7 @@ class Library:
         self.boards = libdouban.Boards(self, log=log)
         self._meta_wake = threading.Event()
         self._meta_failed: dict[str, float] = {}
+        self._meta_priority: deque[str] = deque()
         self._meta_lock = threading.Lock()
         # 预热（warm_step）：正在给出去的片库文件（不算预热自己的探测）、最后一次给完的时间；有人在看（attach 设成
         # 看 relay.watch 的）；要预热的条目、每个文件失败了几次、歇到什么时候。
@@ -2518,9 +2568,20 @@ class Library:
                 continue
             show = found[key]
             own = {n: next(iter(years)) for n, years in by_season.items() if len(years) == 1}
+            first_s = min(by_season)
             distinct = len(set(own.values())) > 1
+            if first_s in own:
+                show["year"] = own[first_s]
+            elif own:
+                # 只有后面的季带了年份（例如 S04 写了 2020、S01 没写）：不要拿 S04 的年份去污染整部剧的匹配。
+                show["year"] = None
             for n in by_season:
-                year = own.get(n) if distinct else (show["year"] if n == min(by_season) else None)
+                if distinct:
+                    year = own.get(n)
+                elif first_s in own:
+                    year = show["year"] if n == first_s else None
+                else:
+                    year = own.get(n)
                 found[f"{key}-{n}"] = {"key": f"{key}-{n}", "kind": "season", "title": show["title"], "alt": show["alt"],
                                        "year": year, "added": show["added"], "stale": show["stale"], "season": n,
                                        "pending": show.get("pending", False)}
@@ -2553,8 +2614,32 @@ class Library:
         query = f"{title['title']}|{title['alt']}|{title['year'] or ''}|{title['kind']}"
         return query + f"|第{title['season']}季" if title.get("season") else query
 
+    def prioritize_meta(self, keys) -> None:
+        """把指定的条目键（新扫出的未匹配影片/剧集）插到元数据刮削队列最前，并立刻唤醒后台线程。"""
+        items = [k for k in keys if isinstance(k, str) and _META_KEY.match(k)]
+        if not items:
+            return
+        with self._meta_lock:
+            seen = set()
+            ordered = []
+            for k in items:
+                if k not in seen:
+                    seen.add(k)
+                    ordered.append(k)
+                    self._meta_failed.pop(k, None)
+            rest = [k for k in self._meta_priority if k not in seen]
+            self._meta_priority = deque(ordered + rest)
+        self._meta_wake.set()
+
+    def kick_meta(self, keys=None) -> None:
+        """立即唤醒后台元数据刮削线程；如果传了 keys 则先置顶优先刮削。"""
+        if keys:
+            self.prioritize_meta(keys)
+        else:
+            self._meta_wake.set()
+
     def meta_due(self, titles: dict[str, dict] | None = None) -> list[str]:
-        """后台要查的（新加的先查）：电影和剧（其他视频多半是自己拍的，名字不自动往外发，要管理员手动匹配）。
+        """后台要查的（优先队列在前，其余新加的先查）：电影和剧（其他视频多半是自己拍的，名字不自动往外发，要管理员手动匹配）。
         没查过的、自动查时的片名变了的、没对上又过了 MISS_RETRY_S 的、详细资料没取全又过了 PARTIAL_RETRY_S 的；
         TMDB 能用时还有豆瓣没对上、TMDB 还没问过的，和当时豆瓣拦着才对上 TMDB、又过了 MISS_RETRY_S 的。
         手动选的、手动「不匹配」的不动（手动选的只补没取全的详细资料）。"""
@@ -2595,6 +2680,13 @@ class Library:
             elif tmdb and entry.get("douban_skipped") and age >= libmeta.MISS_RETRY_S and not self.douban.blocked():
                 # 当时豆瓣拦着才用了 TMDB 的：过几天再问一次豆瓣（豆瓣先）。
                 due.append(key)
+        with self._meta_lock:
+            prio_list = list(self._meta_priority)
+        if prio_list:
+            due_set = set(due)
+            front = [k for k in prio_list if k in due_set]
+            front_set = set(front)
+            due = front + [k for k in due if k not in front_set]
         return due
 
     def meta_step(self) -> bool:
@@ -2606,6 +2698,11 @@ class Library:
         if not due:
             return False
         key = due[0]
+        with self._meta_lock:
+            try:
+                self._meta_priority.remove(key)
+            except ValueError:
+                pass
         try:
             self._lookup(key, titles[key])
         except libmeta.Blocked:
@@ -2698,6 +2795,14 @@ class Library:
             if chosen is None and suggested:
                 # subject_suggest 只给几个最热的（「龙」给的是「欢迎来龙餐馆」）：再用手机版的搜索找一次。
                 chosen = libmeta.pick(self.douban.search(title["title"]), names, title["year"], want)
+            if chosen is None:
+                for variant in _censored_cjk_variants(title["title"]):
+                    alt_suggested = self.douban.suggest(variant)
+                    chosen = libmeta.pick(alt_suggested, names, title["year"], want)
+                    if chosen is None and alt_suggested:
+                        chosen = libmeta.pick(self.douban.search(variant), names, title["year"], want)
+                    if chosen is not None:
+                        break
         if chosen is None and title["alt"] and libmeta.norm(title["alt"]) != libmeta.norm(title["title"]):
             candidates = self.douban.suggest(title["alt"])
             chosen = libmeta.pick(candidates, names, title["year"], want)
@@ -2860,6 +2965,18 @@ class Library:
         notes, rows = [], []
         try:
             found = self.douban.suggest(query)
+            if not found:
+                fallbacks = []
+                cleaned = clean_title(query)
+                if cleaned and cleaned != query:
+                    fallbacks.append(cleaned)
+                for variant in _censored_cjk_variants(cleaned or query):
+                    if variant not in fallbacks:
+                        fallbacks.append(variant)
+                for alt_q in fallbacks:
+                    found = self.douban.suggest(alt_q)
+                    if found:
+                        break
         except libmeta.Blocked:
             found, douban_error = [], "豆瓣暂时不让查了，过一个小时再试"
         except libmeta.Failed as error:
@@ -2915,8 +3032,14 @@ class Library:
                             else "豆瓣暂时不让查了，过一个小时再试"}
                 details = None
             entry = self._save_match(key, chosen, self._query(title), manual=True, details=details)
+            self._meta_failed.pop(key, None)
+            try:
+                self._meta_priority.remove(key)
+            except ValueError:
+                pass
         self.log(f"片库「{title['title']}」手动对上了豆瓣的「{entry.get('title')}」")
-        return {"ok": True, "meta": libmeta.public(entry)}
+        art = self._meta_art_url(key, entry) if (entry.get("poster") or entry.get("img")) else ""
+        return {"ok": True, "key": key, "meta": libmeta.public(entry), "art": art}
 
     def _match_tmdb(self, key: str, title: dict, did: str, picked: tuple[str, str]) -> dict:
         """管理员选了一个 TMDB 的候选（「tmdb:tv:<编号>」）。"""
@@ -2932,16 +3055,28 @@ class Library:
                     return {"ok": False, "error": str(error)}
                 details = None
             entry = self._save_match(key, chosen, self._query(title), manual=True, details=details)
+            self._meta_failed.pop(key, None)
+            try:
+                self._meta_priority.remove(key)
+            except ValueError:
+                pass
         self.log(f"片库「{title['title']}」手动对上了 TMDB 的「{entry.get('title')}」")
-        return {"ok": True, "meta": libmeta.public(entry)}
+        art = self._meta_art_url(key, entry) if (entry.get("poster") or entry.get("img")) else ""
+        return {"ok": True, "key": key, "meta": libmeta.public(entry), "art": art}
 
     def unmatch(self, key) -> dict:
         """「不匹配」：不用豆瓣的资料，自动的也不再查这部。"""
         title = self._title_of(key)
         if title is None:
             return {"ok": False, "error": "片库里没有这部片子（刷新一下）"}
+        with self._meta_lock:
+            self._meta_failed.pop(key, None)
+            try:
+                self._meta_priority.remove(key)
+            except ValueError:
+                pass
         self.meta.put(key, {"state": "none", "manual": True, "q": self._query(title), "at": int(self.clock())})
-        return {"ok": True, "meta": libmeta.public(self.meta.get(key))}
+        return {"ok": True, "key": key, "meta": libmeta.public(self.meta.get(key))}
 
     def refresh(self, key) -> dict:
         """重新取一部：对上了的重新取详细资料和海报；没对上的（包括「不匹配」）按片名重新自动找一次。"""
@@ -3091,13 +3226,20 @@ class Library:
     def ensure_managed(self, url: str, user: str, password: str) -> str:
         """网盘组件在跑：有「网盘」来源就把地址、用户名、密码对上（端口换了、密码重设了），没有就加一个并扫描。
         不先试连（组件刚起、还没加网盘时 PROPFIND 本来就会出错）。返回 "added" / "updated" / "same"。"""
+        was_bad = False
+        stale_pv = False
         with _LOCK:
             sources = self._load_sources()
             found = next((s for s in sources if s.get("managed") == MANAGED), None)
             if found is not None:
                 if (found.get("url"), found.get("user"), found.get("password")) == (url, user, password):
                     return "same"
+                was_bad = found.get("ok") is False or bool(found.get("error"))
+                stale_pv = any(item.get("source") == found["id"] and item.get("pv") != PARSE_VERSION
+                               for item in self._items.values())
                 found.update(url=url, user=user, password=password)
+                if was_bad:
+                    found.update(ok=None, error="")
                 self._save_sources(sources)
                 changed = "updated"
             else:
@@ -3112,6 +3254,8 @@ class Library:
             self.scan(src["id"])
         else:
             self.log("片库「网盘」的地址或密码跟着网盘组件改了")
+            if was_bad or stale_pv:
+                self.scan(found["id"])
         return changed
 
     def drop_managed(self) -> bool:
@@ -3363,6 +3507,12 @@ class Library:
         src = next((s for s in self._load_sources() if s["id"] == sid), None)
         if src is None:
             return {"ok": False, "error": "没有这个来源"}
+        if src.get("managed") == MANAGED and self.before_managed_scan is not None:
+            try:
+                self.before_managed_scan()
+            except Exception:  # noqa: BLE001
+                pass
+            src = next((s for s in self._load_sources() if s["id"] == sid), src)
         name = src.get("name") or ""
         with _LOCK:
             self._status.update(running=True, source=sid, name=name, walked=0, videos=0, error="")
@@ -3372,6 +3522,7 @@ class Library:
                                        roots=src.get("paths") or None)
             with _LOCK:
                 old = {i: dict(item) for i, item in self._items.items() if item["source"] == sid}
+                old_titles = set(self.titles().keys())
             items = self.build(sid, source, files, old)
         except LibraryError as error:
             reason = str(error)
@@ -3396,9 +3547,28 @@ class Library:
             self._status.update(running=False, videos=len(items), error="", finished_at=int(self.clock()))
         self._update_source(sid, lambda s: s.update(last_scan=int(self.clock()), ok=True, error="", note=note,
                                                     count=len(items)))
-        fresh = sum(1 for i in items if i["id"] not in old)
+        new_ids = {i["id"] for i in items if i["id"] not in old}
+        fresh = len(new_ids)
         self._carry_meta(old, items)
-        self._meta_wake.set()                      # 新加的片子去查在线资料（后台慢慢来）
+        meta_entries = self.meta.all()
+        after_titles = self.titles()
+        new_title_keys = [k for k in after_titles if k not in old_titles]
+        prio_keys = []
+        seen_prio = set()
+        for k in new_title_keys:
+            if k not in seen_prio and (meta_entries.get(k) or {}).get("state") != "matched":
+                seen_prio.add(k)
+                prio_keys.append(k)
+        for item in items:
+            if item["id"] in new_ids:
+                k = self.meta_key(item)
+                if k not in seen_prio and (meta_entries.get(k) or {}).get("state") != "matched":
+                    seen_prio.add(k)
+                    prio_keys.append(k)
+        if prio_keys:
+            self.prioritize_meta(prio_keys)
+        else:
+            self._meta_wake.set()                  # 新加的片子去查在线资料（后台慢慢来）
         self.full.prune()                          # 不见了、变了的片子的整集缓存不留
         self.thumbs.prune()                        # 分集封面也是
         if any(i["kind"] == "episode" and (i["id"] not in old or (old[i["id"]].get("size"), old[i["id"]].get("mtime"))
@@ -3413,7 +3583,8 @@ class Library:
                     self._warm_wanted.update(changed)
                 self._warm_wake.set()
         self.log(f"片库「{name}」扫完了：{len(items)} 个视频（新的 {fresh} 个）" + (f"，{note}" if note else ""))
-        return {"ok": True, "count": len(items), "new": fresh, "note": note}
+        return {"ok": True, "count": len(items), "new": fresh, "added": fresh,
+                "added_titles": len(new_title_keys), "prioritized": len(prio_keys), "note": note}
 
     # ---- 定时 ----
 

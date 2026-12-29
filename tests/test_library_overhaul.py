@@ -88,7 +88,7 @@ class ParseOverhaulTests(unittest.TestCase):
                    kind="episode", show="信号2", alt="第二个信号", year=2026, episode=3)
         # 连续画质词 + 潮汕话/杜比音频 + H.265 + 24fps + 臻彩Max
         self.check("GEIAMEDEQINGSHU2026-1/4KHQHDR60FPS_杜比音频_国语&潮汕话.mp4",
-                   kind="movie", title="GEIAMEDEQINGSHU2026-1")
+                   kind="movie", title="GEIAMEDEQINGSHU", year=2026)
         self.check("痴迷 臻彩Max（2026）高码率完整版/2160p.MA.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265.mkv",
                    kind="movie", title="痴迷", year=2026)
         # 拆字防屏蔽 + 短字母上传者后缀

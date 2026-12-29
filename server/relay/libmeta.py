@@ -136,12 +136,23 @@ def image_kind(data: bytes) -> str:
     return ""
 
 
+_DEFAULT_POSTER_PATHS = (
+    "/pics/subject/movie_large",
+    "/pics/subject/tv_default",
+    "movie_default_large",
+    "tv_default_large",
+)
+
+
 def good_image_url(url) -> bool:
-    """只认豆瓣自己的图床（https://imgN.doubanio.com/…）：中转只替页面取这一种地址。"""
+    """只认豆瓣自己的图床（https://imgN.doubanio.com/…）：中转只替页面取这一种地址；排除豆瓣自带的「暂无海报」占位图。"""
     if not isinstance(url, str) or len(url) > 400:
         return False
     parts = urllib.parse.urlsplit(url)
-    return parts.scheme == "https" and bool(_IMG_HOST.match(parts.hostname or "")) and not parts.username
+    if parts.scheme != "https" or not _IMG_HOST.match(parts.hostname or "") or parts.username:
+        return False
+    low_path = (parts.path or "").lower()
+    return not any(marker in low_path for marker in _DEFAULT_POSTER_PATHS)
 
 
 def poster_url(url: str) -> str:
@@ -450,9 +461,34 @@ def _strip_season(text: str) -> tuple[str, int | None]:
     return raw[:match.start()].strip(), num
 
 
+_CJK = "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+_CENSORED_CJK_LETTER = re.compile(rf"(?<=[{_CJK}])[A-Za-z](?=[{_CJK}])")
+
+
+def _censored_patterns(names: list[str]) -> list[re.Pattern]:
+    """把「咒S回战0」「死W笔记」这类汉字间夹单个防屏蔽字母的片名转成容错正则（^咒[<CJK>]回战0$）。"""
+    patterns: list[re.Pattern] = []
+    seen: set[str] = set()
+    for raw in names:
+        n = norm(raw)
+        if not n or not _CENSORED_CJK_LETTER.search(n) or n in seen:
+            continue
+        seen.add(n)
+        pieces: list[str] = []
+        pos = 0
+        for m in _CENSORED_CJK_LETTER.finditer(n):
+            pieces.append(re.escape(n[pos:m.start()]))
+            pieces.append(f"[{_CJK}]")
+            pos = m.end()
+        pieces.append(re.escape(n[pos:]))
+        patterns.append(re.compile("^" + "".join(pieces) + "$"))
+    return patterns
+
+
 def pick(candidates: list[dict], names: list[str], year: int | None, want: str | None) -> dict | None:
     """有把握的那一个：片名（或原名）规整以后和 names 里的一个完全一样；want（tv / movie）对得上；year 给了就要一样。
-    这样的有两个以上（不同的条目）就不认。电视剧精确没找到时，兜底剥掉候选末尾的「第N季 / Season N / SN」。"""
+    这样的有两个以上（不同的条目）就不认。片名含汉字间单字母防屏蔽写法（如「咒S回战0」）时兜底按单字通配匹配；
+    电视剧精确没找到时，兜底剥掉候选末尾的「第N季 / Season N / SN」。"""
     wanted = {norm(n) for n in names if norm(n)}
     good = []
     for c in candidates:
@@ -465,9 +501,31 @@ def pick(candidates: list[dict], names: list[str], year: int | None, want: str |
     ids = {c["id"] for c in good}
     if len(ids) == 1:
         return good[0]
-    if good or want != "tv" or not wanted:
+    if good or not wanted:
+        return None
+    patterns = _censored_patterns(names)
+    if patterns:
+        censored = []
+        for c in candidates:
+            if want and c.get("type") != want:
+                continue
+            if year is not None and c.get("year") != year:
+                continue
+            nt = norm(c.get("title"))
+            ns = norm(c.get("sub_title")) if c.get("sub_title") else ""
+            if any(p.match(nt) or (ns and p.match(ns)) for p in patterns):
+                censored.append(c)
+        if len({c["id"] for c in censored}) == 1:
+            return censored[0]
+        if censored:
+            return None
+    if want != "tv":
         return None
     # 兜底：剧名不带季数时匹配「良医 第一季 / 良医 第四季」等。
+    def _name_hit(text: str) -> bool:
+        nt = norm(text)
+        return bool(nt) and (nt in wanted or any(p.match(nt) for p in patterns))
+
     by_id: dict[str, tuple[dict, int | None]] = {}
     for c in candidates:
         if c.get("type") != "tv":
@@ -476,8 +534,8 @@ def pick(candidates: list[dict], names: list[str], year: int | None, want: str |
             continue
         base_t, s_t = _strip_season(c.get("title") or "")
         base_sub, s_sub = _strip_season(c.get("sub_title") or "")
-        hit_t = s_t is not None and norm(base_t) in wanted
-        hit_sub = bool(c.get("sub_title")) and s_sub is not None and norm(base_sub) in wanted
+        hit_t = s_t is not None and _name_hit(base_t)
+        hit_sub = bool(c.get("sub_title")) and s_sub is not None and _name_hit(base_sub)
         if hit_t or hit_sub:
             cid = c["id"]
             if cid not in by_id:

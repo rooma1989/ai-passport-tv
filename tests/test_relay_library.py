@@ -730,5 +730,145 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(home._pc_body({"kind": "library", "id": "abc"}), {"library": "abc"})
 
 
+class SeasonParsingRegressionTests(unittest.TestCase):
+    def test_season_range_and_season_lead_merge_into_one_show(self):
+        s1 = library.parse_name("夸克/来自：分享/咒术回战/咒术回战 第1-3季/第一季/[Jujutsu_Kaisen][01][GB][1080P].mp4")
+        s3 = library.parse_name("夸克/来自：分享/咒术回战/咒术回战 第1-3季/第3季（死灭回游 前篇）/01.mp4")
+        self.assertEqual((s1["kind"], s1["show"], s1["season"]), ("episode", "咒术回战", 1))
+        self.assertEqual((s3["kind"], s3["show"], s3["season"]), ("episode", "咒术回战", 3))
+
+    def test_later_season_year_does_not_poison_show_year(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = library.Library(Path(tmp), log=lambda _: None, background=False)
+            lib._items = {
+                "a": {"id": "a", "source": "s", "rel": "良医/S01/01.mp4", "kind": "episode", "show": "良医",
+                      "season": 1, "episode": 1, "year": None, "added": 1, "pv": library.PARSE_VERSION},
+                "b": {"id": "b", "source": "s", "rel": "良医/S04/01.mp4", "kind": "episode", "show": "良医",
+                      "season": 4, "episode": 1, "year": 2020, "added": 2, "pv": library.PARSE_VERSION},
+            }
+            titles = lib.titles()
+            skey = "s" + lib.show_key("良医")
+            self.assertIsNone(titles[skey]["year"])
+            self.assertEqual(titles[f"{skey}-4"]["year"], 2020)
+
+    def test_ensure_managed_clears_stale_error_and_rescans(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = library.Library(Path(tmp), log=lambda _: None, background=False)
+            lib._save_sources([{
+                "id": "deadbeef", "kind": "webdav", "managed": library.MANAGED, "name": "网盘",
+                "url": "http://127.0.0.1:40001/dav", "user": "admin", "password": "old",
+                "added_at": 1, "last_scan": 1, "ok": False, "error": "连不上网盘（OpenList 开着吗？）", "note": "",
+            }])
+            rescans = []
+            with mock.patch.object(lib, "scan", lambda sid, again=False: rescans.append(sid) or {"ok": True}):
+                changed = lib.ensure_managed("http://127.0.0.1:40002/dav", "admin", "new")
+            self.assertEqual(changed, "updated")
+            self.assertEqual(rescans, ["deadbeef"])
+            saved = lib.managed()
+            self.assertEqual(saved["url"], "http://127.0.0.1:40002/dav")
+            self.assertIsNone(saved["ok"])
+            self.assertEqual(saved["error"], "")
+
+    def test_scan_now_calls_before_managed_scan_and_reloads_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = library.Library(Path(tmp), log=lambda _: None, background=False)
+            lib._save_sources([{
+                "id": "deadbeef", "kind": "webdav", "managed": library.MANAGED, "name": "网盘",
+                "url": "http://127.0.0.1:40001/dav", "user": "admin", "password": "old",
+                "added_at": 1, "last_scan": 1, "ok": False, "error": "old", "note": "",
+            }])
+            seen_urls = []
+
+            def sync_port():
+                lib._update_source("deadbeef", lambda s: s.update(url="http://127.0.0.1:40002/dav", password="new"))
+
+            lib.before_managed_scan = sync_port
+            real_source = lib._source
+
+            def capture_source(src):
+                seen_urls.append(src["url"])
+                return real_source(src)
+
+            with mock.patch.object(lib, "_source", capture_source), \
+                    mock.patch.object(lib, "walk", return_value=([], False)):
+                lib.scan_now("deadbeef")
+            self.assertEqual(seen_urls, ["http://127.0.0.1:40002/dav"])
+
+
+class SmartCleaningAndRescanTests(unittest.TestCase):
+    def test_subtitle_and_audio_noise_stripped(self):
+        self.assertEqual(library.clean_title("咒S回战0 日语官中"), "咒S回战0")
+        self.assertEqual(library.clean_title("咒S回战0.日语官中 [1080p]"), "咒S回战0")
+        self.assertEqual(library.clean_title("某电影 日语音中 国粤双语 中英双字"), "某电影")
+        self.assertEqual(library.clean_title("某电影 简繁内封 特效字幕 官中 未删减 高码率 高码"), "某电影")
+        self.assertEqual(library.clean_title("中英双字"), "中英双字", "standalone noise is not erased to empty")
+        found = library.parse_name("电影/咒S回战0 日语官中.mkv")
+        self.assertEqual(found["title"], "咒S回战0")
+        found2 = library.parse_name("电影/死W笔记.简繁内封.国粤双语.高码率.mkv")
+        self.assertEqual(found2["title"], "死W笔记")
+
+    def test_censored_cjk_variants_and_non_regression(self):
+        self.assertEqual(library._censored_cjk_variants("咒S回战0"), ["咒回战0", "咒 回战0"])
+        self.assertEqual(library._censored_cjk_variants("死W笔记"), ["死笔记", "死 笔记"])
+        self.assertEqual(library._censored_cjk_variants("鬼M之刃"), ["鬼之刃", "鬼 之刃"])
+        self.assertEqual(library._censored_cjk_variants("进J的巨人"), ["进的巨人", "进 的巨人"])
+        for legit in ("X战警", "Doctor-X", "S级", "A计划", "3D肉蒲团", "卡拉OK厅"):
+            self.assertEqual(library._censored_cjk_variants(legit), [], legit)
+            self.assertEqual(library.clean_title(legit), legit, legit)
+            self.assertEqual(library.unmask(legit), legit, legit)
+            self.assertEqual(library.parse_name(f"{legit}.mkv")["title"], legit, legit)
+
+    def test_concatenated_pinyin_year_filenames(self):
+        found = library.parse_name("电影/GEIAMEDEQINGSHU2026-1.mp4")
+        self.assertEqual((found["kind"], found["title"], found["year"]), ("movie", "GEIAMEDEQINGSHU", 2026))
+        found_us = library.parse_name("电影/GEIAMEDEQINGSHU2026_1.mp4")
+        self.assertEqual((found_us["kind"], found_us["title"], found_us["year"]), ("movie", "GEIAMEDEQINGSHU", 2026))
+        found_q = library.parse_name("电影/GEIAMEDEQINGSHU2026-1.4K.mkv")
+        self.assertEqual((found_q["kind"], found_q["title"], found_q["year"]), ("movie", "GEIAMEDEQINGSHU", 2026))
+        # Future movie titles and camera prefixes are not mis-split.
+        br = library.parse_name("电影/BladeRunner2049.mkv")
+        self.assertEqual((br["title"], br["year"]), ("BladeRunner2049", None))
+        cam = library.parse_name("相机/IMG2026-1.mp4")
+        self.assertEqual((cam["title"], cam["year"]), ("IMG2026-1", None))
+
+    def test_clouddrive_rescan_returns_added_and_prioritizes_new_unmatched(self):
+        from types import SimpleNamespace
+        from server.relay import clouddrive
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "drive"
+            touch(root / "OldMovie (2020)" / "OldMovie.2020.mp4", MP4)
+            lib = quiet(base / "data")
+            lib.clock = lambda: 1_800_000_000.0
+            lib._save_sources([{
+                "id": "deadbeef", "kind": "local", "managed": library.MANAGED, "name": "网盘",
+                "path": str(root), "added_at": 1, "last_scan": 1, "ok": True, "error": "", "note": "",
+            }])
+            first = lib.scan_now("deadbeef")
+            self.assertEqual((first["ok"], first["added"], first["added_titles"]), (True, 1, 1))
+            old_item = lib.items()[0]
+            old_key = lib.meta_key(old_item)
+            # Simulate an older unmatched item that is currently due (miss past retry window) with a higher timestamp.
+            lib.meta.put(old_key, {"state": "miss", "manual": False, "q": lib._query(lib.titles()[old_key]),
+                                   "at": 1_800_000_000 - int(library.libmeta.MISS_RETRY_S) - 10})
+            # Add a new movie; then lower its `added` timestamp so only the priority queue (not timestamp sort) puts it first.
+            touch(root / "NewMovie (2025)" / "NewMovie.2025.mp4", MP4)
+            relay = SimpleNamespace(library=lib, log=lambda _m: None)
+            with mock.patch.object(clouddrive, "sync", return_value="same"):
+                answer = clouddrive.rescan(relay)
+            self.assertTrue(answer["ok"], answer)
+            self.assertEqual(answer["added"], 1)
+            self.assertEqual(answer["added_titles"], 1)
+            self.assertEqual(answer["prioritized"], 1)
+            new_item = next(i for i in lib.items() if "NewMovie" in i["path"])
+            new_key = lib.meta_key(new_item)
+            with library._LOCK:
+                lib._items[new_item["id"]]["added"] = 1_799_000_000
+            due = lib.meta_due()
+            self.assertEqual(due[0], new_key, "newly discovered unmatched item must be scraped before old items")
+            self.assertIn(old_key, due)
+
+
 if __name__ == "__main__":
     unittest.main()

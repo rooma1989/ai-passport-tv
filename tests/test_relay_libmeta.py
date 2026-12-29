@@ -686,6 +686,128 @@ class SeasonTests(unittest.TestCase):
         entry = self.lib._lookup(key, self.lib.titles()[key])
         self.assertEqual((entry["state"], entry["title"], entry["q"]), ("matched", "X医生", "X医生||2012|show"))
 
+    def test_good_image_url_rejects_douban_default_placeholder(self):
+        self.assertFalse(libmeta.good_image_url(
+            "https://img2.doubanio.com/f/frodo/753fa1e93c945e533e52dddab73b2b55a1083083/pics/subject/movie_large.jpg"
+        ))
+        self.assertFalse(libmeta.good_image_url(
+            "https://img1.doubanio.com/f/movie/123/pics/subject/tv_default_large.png"
+        ))
+        self.assertTrue(libmeta.good_image_url(
+            "https://img2.doubanio.com/view/photo/m_ratio_poster/public/p1234567890.jpg"
+        ))
+
+
+class CensoredAndManualMatchTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.root = base / "videos"
+        self.lib = lib_base.quiet(base / "data")
+        self.fake = wire(self.lib, FakeDouban())
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_censored_cjk_pick_and_auto_match(self):
+        # Direct libmeta.pick checks
+        cands = [
+            {"id": "35087699", "title": "咒术回战0", "sub_title": "劇場版 呪術廻戦 0", "year": 2021, "type": "movie"},
+            {"id": "35087700", "title": "咒术回战", "sub_title": "呪術廻戦", "year": 2020, "type": "tv"},
+        ]
+        self.assertEqual(libmeta.pick(cands, ["咒S回战0"], None, None)["id"], "35087699")
+        self.assertEqual(libmeta.pick(cands, ["咒S回战0"], 2021, "movie")["id"], "35087699")
+        self.assertIsNone(libmeta.pick(cands, ["咒S回战0"], 2022, "movie"), "wrong year still rejected")
+        self.assertIsNone(libmeta.pick(cands, ["咒S回战0"], 2021, "tv"), "wrong type still rejected")
+        # Ambiguity rejected
+        ambiguous = [
+            {"id": "1", "title": "死亡笔记", "sub_title": "", "year": 2006, "type": "tv"},
+            {"id": "2", "title": "死神笔记", "sub_title": "", "year": 2006, "type": "tv"},
+        ]
+        self.assertIsNone(libmeta.pick(ambiguous, ["死W笔记"], 2006, "tv"))
+        # Legitimate mixed titles are never expanded as censored wildcards
+        self.assertIsNone(libmeta.pick([{"id": "9", "title": "战警", "sub_title": "", "year": 2000, "type": "movie"}],
+                                       ["X战警"], 2000, "movie"))
+        self.assertIsNone(libmeta.pick([{"id": "10", "title": "甲计划", "sub_title": "", "year": 1983, "type": "movie"}],
+                                       ["A计划"], 1983, "movie"))
+
+        # End-to-end auto-match for 咒S回战0 日语官中 (2021)
+        lib_base.touch(self.root / "电影" / "咒S回战0 (2021) 日语官中.mkv", lib_base.MP4)
+        self.assertTrue(self.lib.add({"kind": "local", "path": str(self.root)})["ok"])
+        self.fake.suggest("咒S回战0", "[]")
+        self.fake.suggest("咒回战0", json.dumps([{
+            "id": "35087699", "title": "咒术回战0", "sub_title": "劇場版 呪術廻戦 0",
+            "year": "2021", "type": "movie", "episode": "",
+            "img": "https://img9.doubanio.com/view/photo/s_ratio_poster/public/p350.jpg",
+        }], ensure_ascii=False))
+        self.fake.add(libmeta.MOBILE_URL.format("35087699"), json.dumps({
+            "id": "35087699", "title": "咒术回战0", "year": "2021", "type": "movie",
+            "rating": {"value": 8.0, "count": 500},
+            "pic": {"large": "https://img9.doubanio.com/view/photo/m_ratio_poster/public/p350.jpg"},
+        }, ensure_ascii=False))
+        self.fake.add("https://img9.doubanio.com/view/photo/m_ratio_poster/public/p350.jpg", JPEG)
+        while self.lib.meta_step():
+            pass
+        movie = self.lib.view()["movies"][0]
+        self.assertEqual((movie["title"], movie["year"], movie["meta"]["id"]), ("咒术回战0", 2021, "35087699"))
+        self.assertTrue((self.lib.art_dir / "douban-35087699.jpg").is_file())
+
+        # Manual search fallback for censored query with noise
+        found = self.lib.search("咒S回战0 日语官中")
+        self.assertTrue(found["ok"], found)
+        self.assertEqual(found["candidates"][0]["id"], "35087699")
+
+    def test_manual_match_clears_miss_for_movie_and_show_and_downloads_poster(self):
+        lib_base.touch(self.root / "GEIAMEDEQINGSHU2026-1.mp4", lib_base.MP4)
+        lib_base.touch(self.root / "死W笔记" / "S01E01.mkv", lib_base.MP4)
+        self.assertTrue(self.lib.add({"kind": "local", "path": str(self.root)})["ok"])
+        while self.lib.meta_step():
+            pass
+        view = self.lib.view()
+        movie = view["movies"][0]
+        show = view["shows"][0]
+        self.assertEqual(movie["guess"], "GEIAMEDEQINGSHU")
+        self.assertEqual(movie["year"], 2026)
+        self.assertEqual(movie["meta"]["state"], "miss")
+        self.assertEqual(show["meta"]["state"], "miss")
+
+        self.fake.add(libmeta.MOBILE_URL.format("4000001"), json.dumps({
+            "id": "4000001", "title": "给阿嬷的情书", "year": "2026", "type": "movie",
+            "rating": {"value": 8.5, "count": 100},
+            "pic": {"large": "https://img9.doubanio.com/view/photo/m_ratio_poster/public/p400.jpg"},
+        }, ensure_ascii=False))
+        self.fake.add("https://img9.doubanio.com/view/photo/m_ratio_poster/public/p400.jpg", JPEG)
+        self.fake.add(libmeta.MOBILE_URL.format("4000002"), json.dumps({
+            "id": "4000002", "title": "死亡笔记", "year": "2006", "type": "tv", "is_tv": True,
+            "episodes_count": 37, "rating": {"value": 9.2, "count": 9000},
+            "pic": {"large": "https://img9.doubanio.com/view/photo/m_ratio_poster/public/p401.jpg"},
+        }, ensure_ascii=False))
+        self.fake.add("https://img9.doubanio.com/view/photo/m_ratio_poster/public/p401.jpg", PNG)
+
+        self.lib._meta_failed[movie["key"]] = 1_800_000_000.0
+        self.lib.prioritize_meta([movie["key"], show["key"]])
+
+        res_m = self.lib.match(movie["key"], "4000001")
+        self.assertTrue(res_m["ok"], res_m)
+        self.assertEqual((res_m["key"], res_m["meta"]["state"], res_m["meta"]["manual"], res_m["meta"]["title"]),
+                         (movie["key"], "matched", True, "给阿嬷的情书"))
+        self.assertTrue(res_m["art"].startswith(f"api/library/meta-art/{movie['key']}"))
+        self.assertTrue((self.lib.art_dir / "douban-4000001.jpg").is_file())
+        self.assertNotIn(movie["key"], self.lib._meta_failed)
+        self.assertNotIn(movie["key"], self.lib._meta_priority)
+
+        res_s = self.lib.match(show["key"], "4000002")
+        self.assertTrue(res_s["ok"], res_s)
+        self.assertEqual((res_s["key"], res_s["meta"]["state"], res_s["meta"]["manual"], res_s["meta"]["title"]),
+                         (show["key"], "matched", True, "死亡笔记"))
+        self.assertTrue(res_s["art"].startswith(f"api/library/meta-art/{show['key']}"))
+        self.assertTrue((self.lib.art_dir / "douban-4000002.png").is_file())
+        self.assertNotIn(show["key"], self.lib._meta_priority)
+
+        after = self.lib.view()
+        self.assertEqual(after["movies"][0]["title"], "给阿嬷的情书")
+        self.assertEqual(after["shows"][0]["title"], "死亡笔记")
+
 
 if __name__ == "__main__":
     unittest.main()

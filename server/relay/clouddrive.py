@@ -60,7 +60,7 @@ import urllib.parse
 from pathlib import Path
 
 SYNC_S = 10.0
-START_DELAY_S = 3.0
+START_DELAY_S = 1.0
 NOT_HERE = "只有家庭服务器和电脑客户端有网盘组件"
 # OpenList 官方的说明（页面上的三行说明链到这里）。
 DOCS = {"baidu": "https://doc.oplist.org/guide/drivers/baidu",
@@ -133,6 +133,7 @@ def attach(relay, start: bool = True) -> None:
     if not enabled_here(relay) or getattr(relay, "library", None) is None:
         return
     relay.library.refresh_dir = lambda rel: refresh_dir(relay, rel)
+    relay.library.before_managed_scan = lambda: sync(relay)
     if start:
         threading.Thread(target=_loop, args=(relay,), name="clouddrive", daemon=True).start()
 
@@ -661,14 +662,59 @@ def reconnect(relay, body: dict) -> dict:
 
 
 def rescan(relay) -> dict:
-    """POST /api/admin/clouddrive/rescan：片库的「网盘」来源跟上组件，再扫一遍。"""
+    """POST /api/admin/clouddrive/rescan：片库的「网盘」来源跟上组件，再扫一遍。
+    对比扫描前后的条目 id 与片名键，返回 added（新发现文件数）并立刻把新发现的未匹配片子置顶优先刮削。"""
     library = getattr(relay, "library", None)
     if library is None:
         return {"ok": False, "error": "这里没有片库"}
-    _after_added(relay)
-    if library.managed() is None:
+    try:
+        sync(relay)
+    except Exception as error:      # noqa: BLE001 —— 同步失败仍尝试扫已有配置
+        relay.log(f"网盘组件同步片库出错：{type(error).__name__}")
+    managed = library.managed()
+    if managed is None:
         return {"ok": False, "error": "片库里还没有「网盘」来源（网盘组件在运行吗？）"}
-    return {"ok": True}
+    sid = managed["id"]
+    if library.status().get("running"):
+        library.scan(sid, again=True)
+        return {"ok": True, "added": 0, "queued": True}
+    before_ids = {i["id"] for i in library.items()}
+    before_titles = set(library.titles().keys())
+    before_meta = library.meta.all()
+    result = library.scan_now(sid)
+    if not result.get("ok"):
+        return result
+    after_items = library.items()
+    after_ids = {i["id"] for i in after_items}
+    new_ids = after_ids - before_ids
+    after_titles = library.titles()
+    added_titles = [k for k in after_titles if k not in before_titles]
+    added = int(result.get("added", len(new_ids)))
+    # 收集新发现的未匹配条目键，置顶到元数据刮削队列最前。
+    new_keys = []
+    seen_keys = set()
+    for k in added_titles:
+        if k not in seen_keys and (before_meta.get(k) or {}).get("state") != "matched":
+            seen_keys.add(k)
+            new_keys.append(k)
+    for item in after_items:
+        if item["id"] in new_ids:
+            k = library.meta_key(item)
+            if k not in seen_keys and (before_meta.get(k) or {}).get("state") != "matched":
+                seen_keys.add(k)
+                new_keys.append(k)
+    if new_keys and hasattr(library, "prioritize_meta"):
+        library.prioritize_meta(new_keys)
+    elif hasattr(library, "kick_meta"):
+        library.kick_meta()
+    return {
+        "ok": True,
+        "added": added,
+        "added_titles": int(result.get("added_titles", len(added_titles))),
+        "count": int(result.get("count", len(after_ids))),
+        "prioritized": len(new_keys),
+        "note": result.get("note", ""),
+    }
 
 
 ROUTES = {"/api/admin/clouddrive/quark/start": quark_start, "/api/admin/clouddrive/quark/check": quark_check,
