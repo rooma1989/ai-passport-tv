@@ -62,10 +62,21 @@ def seed(root: Path, users=("管理员",)) -> None:
         "library.json": json.dumps(LIBRARY),
         "library-index.json": '{"items": {}}',
         "library-meta.json": '{"m": 1}',
+        "library-assign.json": '{"groups": {"g1": {"name": "剧"}}}',
         "library-art/douban-1.jpg": "jpeg",
+        "pansou.json": '{"base_url": "https://www.pansou1.com", "mode": "auto"}',
         "pc-progress.json": '{"1": {}}',
         "live-plays.json": '{"1": {}}',
+        "dismissed-continue.json": '{"1": ["lib:old"]}',
         "feeds/1.json": '{"writeback": true}',
+        "favorites/1.json": '{"user": 1, "settings": {"bili_sync": false}, "items": [{"id": "fav-1"}]}',
+        "cnplat/1.json": json.dumps({
+            "user": 1,
+            "sessions": {"youku": {"logged_in": True, "updated_at": 100, "cookie_count": 3}},
+            "recent": [{"site": "youku", "url": "https://v.youku.com/v_show/id_1.html", "title": "示例"}],
+            "likes": [],
+        }),
+        "websites/sites.json": '{"youku.com": {"proxy": "direct"}}',
         "devices/aaaaaaaaaaa1/channel-groups.json": '{"ch000": "央视"}',
         "devices/aaaaaaaaaaa1/now-playing.json": "{}",
         "openlist/settings.json": '{"disabled": false}',
@@ -79,6 +90,7 @@ def seed(root: Path, users=("管理员",)) -> None:
         "openlist/data/log/log.log": "log",
         "openlist/data/temp/x": "tmp",
         "youtube/cookies.txt": "# Netscape\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tsecret\n",
+        "websites/cookies/youku.com.txt": "# Netscape\n.youku.com\tTRUE\t/\tTRUE\t0\tP_sck\tsecret-youku\n",
         # never in a backup
         "library-cache/a.bin": "cache", "library-subs/1.vtt": "WEBVTT", "covers/live/1.jpg": "c",
         "logos/ch000.png": "l", "epg/abc.xml": "<tv/>", "epg/abc.json": "{}", "firmware/manifest.json": "{}",
@@ -152,15 +164,18 @@ class ExportTests(unittest.TestCase):
         manifest = backup.export(self.root, self.out / "b.zip", logins=False, version="9.9")
         found = names(self.out / "b.zip")
         for rel in ("tv.db", "config.toml", "channels.txt", "channels.txt.meta.json", "channels.txt.subs.json",
-                    "library.json", "library-index.json", "library-meta.json", "library-art/douban-1.jpg",
-                    "pc-progress.json", "live-plays.json", "feeds/1.json", "openlist/settings.json",
+                    "library.json", "library-index.json", "library-meta.json", "library-assign.json",
+                    "library-art/douban-1.jpg", "pansou.json", "pc-progress.json", "live-plays.json",
+                    "dismissed-continue.json", "feeds/1.json", "favorites/1.json", "cnplat/1.json",
+                    "websites/sites.json", "openlist/settings.json",
                     "devices/aaaaaaaaaaa1/channel-groups.json", backup.MANIFEST):
             self.assertIn(rel, found)
         for rel in found:
-            self.assertFalse(rel.startswith(("secrets/", "openlist/data/", "youtube/", "library-cache/",
-                                             "library-subs/", "covers/", "logos/", "epg/", "firmware/", "bin/",
-                                             "run/", "backups/", "exports/", "logs/")), rel)
+            self.assertFalse(rel.startswith(("secrets/", "openlist/data/", "youtube/", "websites/cookies/",
+                                             "library-cache/", "library-subs/", "covers/", "logos/", "epg/",
+                                             "firmware/", "bin/", "run/", "backups/", "exports/", "logs/")), rel)
             self.assertNotIn(".bak-", rel)
+        self.assertNotIn("websites/cookies/youku.com.txt", found)
         self.assertNotIn("devices/aaaaaaaaaaa1/now-playing.json", found)
         self.assertNotIn("desktop.json", found)
         self.assertFalse(manifest["logins"])
@@ -184,10 +199,19 @@ class ExportTests(unittest.TestCase):
         backup.export(self.root, self.out / "b.zip", logins=True)
         found = names(self.out / "b.zip")
         for rel in ("secrets/relay-key", "secrets/wifi-key", "secrets/openlist-admin", "secrets/bilibili/1.json",
-                    "openlist/data/config.json", "openlist/data/data.db", "youtube/cookies.txt"):
+                    "openlist/data/config.json", "openlist/data/data.db", "youtube/cookies.txt",
+                    "websites/cookies/youku.com.txt", "favorites/1.json", "cnplat/1.json", "websites/sites.json",
+                    "library-assign.json", "dismissed-continue.json", "pansou.json"):
             self.assertIn(rel, found)
         for rel in ("secrets/setup-code", "openlist/data/log/log.log", "openlist/data/temp/x", "youtube/bin/yt-dlp"):
             self.assertNotIn(rel, found)
+        info = backup.summary(backup.inspect(self.out / "b.zip"), self.root)
+        groups = {g["key"]: g for g in info["groups"]}
+        for key in ("favorites", "cnplat", "websites"):
+            self.assertIn(key, groups)
+            self.assertFalse(groups[key]["logins"])
+        self.assertTrue(groups["cookies"]["logins"])
+        self.assertEqual(groups["cookies"]["files"], 2)
         with zipfile.ZipFile(self.out / "b.zip") as archive:
             self.assertIn("hunter2", archive.read("config.toml").decode())
             self.assertEqual(json.loads(archive.read("library.json"))["sources"][0]["password"], "pw-nas")
@@ -269,6 +293,16 @@ class InspectTests(unittest.TestCase):
         rezip(self.good, self.bad, extra=[(zipfile.ZipInfo("secrets/relay-key"), data)])
         set_manifest(self.bad, lambda m: m["files"].append({"path": "secrets/relay-key", "size": 1, "sha256": digest}))
         self.assertRefused(self.bad, "不含登录信息")
+        rezip(self.good, self.bad, extra=[(zipfile.ZipInfo("websites/cookies/youku.com.txt"), data)])
+        set_manifest(self.bad, lambda m: m["files"].append(
+            {"path": "websites/cookies/youku.com.txt", "size": 1, "sha256": digest}))
+        self.assertRefused(self.bad, "不含登录信息")
+        for bad_rel in ("cnplat/raw.txt", "cnplat/sub/1.json", "favorites/sub/1.json",
+                        "websites/cookies/sub/youku.com.txt", "websites/other.json"):
+            rezip(self.good, self.bad, extra=[(zipfile.ZipInfo(bad_rel), data)])
+            set_manifest(self.bad, lambda m, bad_rel=bad_rel: m["files"].append(
+                {"path": bad_rel, "size": 1, "sha256": digest}))
+            self.assertRefused(self.bad, "不认识的路径")
 
     def test_sizes_versions_and_the_database(self):
         rezip(self.good, self.bad)
@@ -305,6 +339,13 @@ class RestoreTests(unittest.TestCase):
         (other / "library.json").write_text(json.dumps({"sources": [dict(LIBRARY["sources"][0], password="pw-here")]}))
         (other / "config.toml").write_text(CONFIG.replace("alice:hunter2", "bob:pw2"), encoding="utf-8")
         (other / "feeds" / "7.json").write_text("{}", encoding="utf-8")
+        (other / "library-assign.json").write_text('{"groups": {}}', encoding="utf-8")
+        (other / "dismissed-continue.json").write_text('{}', encoding="utf-8")
+        (other / "pansou.json").write_text('{"base_url": "https://other.example", "mode": "pansou"}', encoding="utf-8")
+        (other / "favorites" / "1.json").write_text('{"user": 1, "items": []}', encoding="utf-8")
+        (other / "cnplat" / "1.json").write_text('{"user": 1, "recent": []}', encoding="utf-8")
+        (other / "websites" / "sites.json").write_text('{"youku.com": {"proxy": "youtube"}}', encoding="utf-8")
+        (other / "websites" / "cookies" / "youku.com.txt").write_text("other-youku-cookie\n", encoding="utf-8")
         return other
 
     def users(self, root):
@@ -326,6 +367,14 @@ class RestoreTests(unittest.TestCase):
         self.assertFalse(backup.pending(other))
         self.assertEqual(self.users(other), ["管理员", "Alice"])
         self.assertEqual((other / "secrets" / "relay-key").read_text(), "relay-secret")
+        self.assertEqual((other / "websites" / "cookies" / "youku.com.txt").read_text(),
+                         "# Netscape\n.youku.com\tTRUE\t/\tTRUE\t0\tP_sck\tsecret-youku\n")
+        self.assertEqual(json.loads((other / "library-assign.json").read_text()), {"groups": {"g1": {"name": "剧"}}})
+        self.assertEqual(json.loads((other / "dismissed-continue.json").read_text()), {"1": ["lib:old"]})
+        self.assertEqual(json.loads((other / "pansou.json").read_text())["base_url"], "https://www.pansou1.com")
+        self.assertEqual(json.loads((other / "favorites" / "1.json").read_text())["items"], [{"id": "fav-1"}])
+        self.assertEqual(json.loads((other / "cnplat" / "1.json").read_text())["recent"][0]["site"], "youku")
+        self.assertEqual(json.loads((other / "websites" / "sites.json").read_text()), {"youku.com": {"proxy": "direct"}})
         self.assertFalse((other / "secrets" / "extra").exists(), "the secrets folder is the backup's")
         self.assertFalse((other / "feeds" / "7.json").exists())
         self.assertFalse((other / "tv.db-wal").exists(), "a stale WAL never pairs with the restored database")
@@ -339,6 +388,9 @@ class RestoreTests(unittest.TestCase):
         self.assertTrue([r for r in accounts.audit_rows(10) if r["action"] == "backup.restored"])
         accounts.close()
         self.assertEqual(stat.S_IMODE((other / "secrets" / "relay-key").stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE((other / "websites" / "cookies" / "youku.com.txt").stat().st_mode), 0o600)
+        for folder in ("favorites", "cnplat", "websites", "websites/cookies"):
+            self.assertEqual(stat.S_IMODE((other / folder).stat().st_mode), 0o700, folder)
 
     def test_without_logins_keeps_this_machines_logins(self):
         backup.export(self.root, self.archive, logins=False)
@@ -349,6 +401,13 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(self.users(other), ["管理员", "Alice"])
         self.assertEqual((other / "secrets" / "relay-key").read_text(), "other-relay")
         self.assertEqual((other / "secrets" / "extra").read_text(), "only here")
+        self.assertEqual((other / "websites" / "cookies" / "youku.com.txt").read_text(), "other-youku-cookie\n")
+        self.assertEqual(json.loads((other / "library-assign.json").read_text()), {"groups": {"g1": {"name": "剧"}}})
+        self.assertEqual(json.loads((other / "dismissed-continue.json").read_text()), {"1": ["lib:old"]})
+        self.assertEqual(json.loads((other / "pansou.json").read_text())["base_url"], "https://www.pansou1.com")
+        self.assertEqual(json.loads((other / "favorites" / "1.json").read_text())["items"], [{"id": "fav-1"}])
+        self.assertEqual(json.loads((other / "cnplat" / "1.json").read_text())["recent"][0]["site"], "youku")
+        self.assertEqual(json.loads((other / "websites" / "sites.json").read_text()), {"youku.com": {"proxy": "direct"}})
         sources = json.loads((other / "library.json").read_text())["sources"]
         self.assertEqual(sources[0]["password"], "pw-here", "the password is filled in from the current file")
         self.assertIn("bob:pw2@", (other / "config.toml").read_text(), "the proxy keeps this machine's login")

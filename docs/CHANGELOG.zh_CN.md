@@ -6,6 +6,12 @@
 
 ## 未发布
 
+- **多平台视频整合**（`server/relay/cnplat.py`、原生 macOS 窗口 App、手机遥控）。新增优酷、腾讯视频、爱奇艺、芒果 TV 混合双模式接入（直连请求避免被 YouTube 代理截断），支持统一榜单/检索卡片、官方扫码登录持久化、原生剧场模式（全屏 / 画中画 / 置顶）、真实观看历史与腾讯视频在追/收藏同步，以及手机遥控控制与投屏。
+- **跨平台统一「继续观看」与全平台并行搜索**（`server/relay/home.py`、电脑版）。将片库、B 站、YouTube 与国内视频平台的观看进度合并到统一的「继续观看」栏并支持忽略条目（`dismissed-continue.json`），同时新增跨源并行的全平台搜索。
+- **视频收藏与盘搜网盘资源搜索/转存**（`server/relay/favorites.py`、`server/relay/pansou.py`）。新增按用户保存的本地收藏（`favorites/<id>.json`），支持对接 B 站收藏夹/点赞与 YouTube 稍后再看/赞过的视频；新增可换源的 PanHub / fish2018/pansou 网盘搜索与影视广场（配置存 `pansou.json`），支持扫码转存分享链接。
+- **片库防屏蔽/拼音文件名清洗、重扫优先刮削与一键手动匹配海报**（`server/relay/library.py`、`libmeta.py`、电脑版）。增强防和谐/拼音混淆文件名清洗规则，重新扫描时优先刮削新增及未匹配条目，并提供一键手动海报/资料匹配（手动归集保存在 `library-assign.json`）。
+- **播放器追剧体验升级与备份范围扩展**（电脑版、`server/selfhost/backup.py`）。新增跳过片头片尾记忆、外挂 `.srt`/`.ass`/`.vtt` 字幕加载与时间偏移/字号调节，以及连播倒计时卡片。扩展「导出 / 恢复全部设置」覆盖 `library-assign.json`、`dismissed-continue.json`、`pansou.json`、`favorites/`、`cnplat/`（仅观看记录、点赞与登录状态标记，不含原始 cookies）和 `websites/sites.json`；`websites/cookies/*.txt` 仅在勾选「含登录信息」时才会备份。
+
 - **原生 macOS 桌面窗口 App**（`macos/RooTVApp`、`tools/run_macos_app.sh`）。Mac 版现在可以作为独立桌面窗口运行（基于 Swift + WKWebView），拥有 Dock 图标、完整原生菜单（支持快捷键复制粘贴、全屏、手机遥控二维码弹窗）、轻量状态栏菜单、应用内网页视频直链嗅探窗口（`WebSniffWindowController.swift`）以及原生全屏与可拖拽置顶画中画，刷固件时会自动唤起 Chrome / Edge。
 - **片库重整与海报识别升级**（电脑版与后端）。打开「片库」默认进入「我的片库」，来源/网盘/TMDB/缓存开关收纳进「管理片库」面板；新增**文件夹**、**最近加入**视图（`GET /api/library/browse`、`GET /api/library/recent`），支持从首页与搜索结果直达文件所在目录；未归集的零散文件收进「待整理」页不再挤占主海报墙。片名解析升级至 `PARSE_VERSION = 11`：剥离字幕组/地区/上传者标签、解开全方括号剧名目录、还原拆字防屏蔽与叠词空格、保留同目录多清晰度电影版本、自动归并同前缀剧集与跨季中文目录，并在 `libmeta.pick()` 中加入安全的电视剧季数后缀兜底。
 - **遥控器常驻入口、固定局域网域名与免密找回**（自建 / 电脑端 / 手机遥控）。控制台右上角常驻「手机遥控」按钮，弹窗展示 `http://rootv.local:<端口>/tv/` 友好入口（macOS `dns-sd` / Linux Avahi 零依赖广播）与 8 位登录码；手机端登录失效时可直接点「向电脑请求一键重连」（4 位数字核对，在电脑版横幅点允许即可重新连接），本机回环访问可一键免密进入，终端也新增 `python3 -m server.selfhost.recover_cli`（与 `admin.py local-login` / `key-info`）找回或重置密钥。

@@ -6,11 +6,15 @@
   总带着    tv.db（账号、设备、订阅、操作记录；用 SQLite 自己的在线备份拷一份）、config.toml、
             channels.txt 和它旁边的 .meta.json（线路、台标、节目单编号）、.subs.json（订阅的直播源）、
             devices/<id>/channel-groups.json（分组调整）、library.json（片库来源）、library-index.json、
-            library-meta.json、library-art/（豆瓣海报）、pc-progress.json、live-plays.json、
-            feeds/（首页账号几排的设置）、openlist/settings.json（网盘组件停用了没有）
+            library-meta.json、library-assign.json（手动归集）、library-art/（豆瓣海报）、
+            pansou.json（网盘搜索源设置）、pc-progress.json、live-plays.json、
+            dismissed-continue.json（已忽略的继续观看）、feeds/（首页账号几排的设置）、
+            favorites/（本地收藏与同步设置）、cnplat/（优酷/腾讯/爱奇艺/芒果 TV 观看记录与点赞，不含原始 cookies）、
+            websites/sites.json（其他视频网站的代理设置）、openlist/settings.json（网盘组件停用了没有）
   登录信息  secrets/（relay-key、wifi-key、ytnode-key、openlist-admin、bilibili/、youtube-node.json；
             一次性的 setup-code 从不带）、openlist/data/（网盘组件自己的数据库和 config.json，里面是网盘的登录；
-            数据库同样用在线备份拷）、youtube/*.txt（YouTube cookies）
+            数据库同样用在线备份拷）、youtube/*.txt（YouTube cookies）、
+            websites/cookies/*.txt（优酷、腾讯视频、爱奇艺、芒果 TV 等其他视频网站 cookies）
   从不带    library-cache/、library-full/（整集缓存）、library-subs/、covers/、logos/、wallpapers/（首页壁纸）、
             epg/（下载的节目单，设置在 tv.db 里）、firmware/、
             bin/、youtube/bin/、openlist/bin/、openlist/data/temp|log/、run/、backups/、exports/、logs/、
@@ -85,17 +89,19 @@ UPLOAD_INFO = "restore-upload.json"
 DB = "tv.db"
 # 总带着的单个文件；DB_SIDE 只在恢复时随 tv.db 一起挪走（备份里从不带）。
 BASE_FILES = (DB, "config.toml", "channels.txt", "channels.txt.meta.json", "channels.txt.subs.json",
-              "library.json", "library-index.json", "library-meta.json", "pc-progress.json", "live-plays.json",
-              "openlist/settings.json")
+              "library.json", "library-index.json", "library-meta.json", "library-assign.json",
+              "pansou.json", "pc-progress.json", "live-plays.json", "dismissed-continue.json",
+              "websites/sites.json", "openlist/settings.json")
 DB_SIDE = ("tv.db-wal", "tv.db-shm", "tv.db-journal")
 # 总带着的文件夹（只认里面一层的文件）。
-BASE_DIRS = ("library-art", "feeds")
+BASE_DIRS = ("library-art", "feeds", "favorites", "cnplat")
 DEVICE_FILE = "channel-groups.json"
 # 登录信息：整个文件夹（可以有下一层），减去这些。
 LOGIN_DIRS = ("secrets", "openlist/data")
 LOGIN_SKIP_FILES = ("secrets/setup-code",)
 LOGIN_SKIP_DIRS = ("openlist/data/temp", "openlist/data/log")
 COOKIES_DIR = "youtube"
+WEB_COOKIES_DIR = "websites/cookies"
 LOGIN_DEPTH = 4
 _PART = re.compile(r"^[A-Za-z0-9_@+-][A-Za-z0-9._@+-]{0,127}$")
 _DEVICE = re.compile(r"^(?:[0-9a-f]{12}|legacy-[a-z0-9]{1,20})$")
@@ -112,14 +118,17 @@ GROUPS = (
     ("config", "服务器设置（config.toml）"),
     ("channels", "直播频道表、备用线路、订阅的直播源"),
     ("groups", "各台小电视的分组调整"),
-    ("library", "片库的来源和索引"),
+    ("library", "片库的来源、索引、手动归集和网盘搜索设置"),
     ("meta", "片库的豆瓣资料和海报"),
-    ("progress", "电脑上的观看进度、常看的直播"),
+    ("progress", "电脑上的观看进度、常看的直播、已忽略的继续观看"),
     ("feeds", "首页「我的账号」几排的设置"),
+    ("favorites", "本地收藏与收藏同步设置"),
+    ("cnplat", "优酷、腾讯视频、爱奇艺、芒果 TV 的观看记录、点赞与登录状态"),
+    ("websites", "其他视频网站的代理设置"),
     ("drive", "网盘组件的开关"),
     ("secrets", "密钥和登录（secrets/：B 站登录、YouTube 节点、网盘管理密码……）"),
     ("drivedata", "网盘组件的数据库（各个网盘的登录）"),
-    ("cookies", "YouTube cookies"),
+    ("cookies", "YouTube 及其他视频网站的 cookies"),
 )
 
 
@@ -151,21 +160,29 @@ def category(rel: str) -> tuple[str, bool] | None:
         return "config", False
     if rel.startswith("channels.txt"):
         return ("channels", False) if rel in BASE_FILES else None
-    if rel in ("library.json", "library-index.json"):
+    if rel in ("library.json", "library-index.json", "library-assign.json", "pansou.json"):
         return "library", False
     if rel == "library-meta.json":
         return "meta", False
-    if rel in ("pc-progress.json", "live-plays.json"):
+    if rel in ("pc-progress.json", "live-plays.json", "dismissed-continue.json"):
         return "progress", False
+    if rel == "websites/sites.json":
+        return "websites", False
     if rel == "openlist/settings.json":
         return "drive", False
     if len(parts) == 2 and parts[0] == "library-art":
         return "meta", False
     if len(parts) == 2 and parts[0] == "feeds":
         return "feeds", False
+    if len(parts) == 2 and parts[0] == "favorites":
+        return "favorites", False
+    if len(parts) == 2 and parts[0] == "cnplat" and parts[1].endswith(".json"):
+        return "cnplat", False
     if len(parts) == 3 and parts[0] == "devices" and _DEVICE.match(parts[1]) and parts[2] == DEVICE_FILE:
         return "groups", False
     if len(parts) == 2 and parts[0] == COOKIES_DIR and parts[1].endswith(".txt"):
+        return "cookies", True
+    if len(parts) == 3 and parts[0] == "websites" and parts[1] == "cookies" and parts[2].endswith(".txt"):
         return "cookies", True
     if rel in LOGIN_SKIP_FILES or any(rel.startswith(d + "/") for d in LOGIN_SKIP_DIRS):
         return None
@@ -230,6 +247,7 @@ def collect(root: Path, logins: bool, moving: bool = False) -> list[str]:
         for top in LOGIN_DIRS:
             found += _walk(root, top, LOGIN_DEPTH)
         found += [rel for rel in _walk(root, COOKIES_DIR, 1) if rel.endswith(".txt")]
+        found += [rel for rel in _walk(root, WEB_COOKIES_DIR, 1) if rel.endswith(".txt")]
     keep = []
     for rel in found:
         known = category(rel)
@@ -698,6 +716,14 @@ def apply_pending(root: Path, log=print, clock=time.time) -> dict | None:
             target = root / rel
             if rel.startswith("secrets/"):
                 (root / "secrets").mkdir(mode=0o700, exist_ok=True)
+            elif rel.startswith("websites/cookies/"):
+                for folder_path in (root / "websites", root / "websites" / "cookies"):
+                    folder_path.mkdir(mode=0o700, exist_ok=True)
+                    os.chmod(folder_path, 0o700)
+            elif rel.startswith(("favorites/", "cnplat/", "websites/")):
+                folder_path = root / rel.split("/", 1)[0]
+                folder_path.mkdir(mode=0o700, exist_ok=True)
+                os.chmod(folder_path, 0o700)
             _place(folder / "files" / rel, target)
             placed.append(rel)
             os.chmod(target, 0o600)
