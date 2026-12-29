@@ -393,8 +393,8 @@ class FeedRowTests(FeedHarness):
         self.sign_in(self.kid)
         answer = self.row("bili_rec", self.kid)
         self.assertEqual(answer["state"], "ready", answer)
-        self.assertEqual([x["play"]["id"] for x in answer["items"]], ["BV1rcmdaaaa1", "BV1rcmdaaaa2"])
-        x = answer["items"][0]
+        self.assertEqual([x["play"]["id"] for x in answer["items"]], ["BV1rcmdaaaa2", "BV1rcmdaaaa1"])
+        x = answer["items"][1]
         self.assertEqual((x["kind"], x["source"], x["subtitle"], x["reason"]), ("video", "bilibili", "甲", "已关注"))
         self.assertEqual(x["play"], {"kind": "feed", "site": "bilibili", "id": "BV1rcmdaaaa1", "title": "推荐的 <一>"})
         url, cookie, _ = [c for c in self.fake.calls if "/feed/rcmd" in c[0]][-1]
@@ -404,7 +404,7 @@ class FeedRowTests(FeedHarness):
         self.assertIn("SESSDATA=" + SESSDATA, cookie)
         # cached: the page asking again (and "refresh" too soon) does not reach Bilibili
         self.row("bili_rec", self.kid)
-        self.mono.t += 10
+        self.mono.t += max(1, accountfeeds.FRESH_GAP_S - 1)
         self.row("bili_rec", self.kid, fresh=True)
         self.assertEqual(self.fake.count("/feed/rcmd"), 1)
         self.mono.t += accountfeeds.FRESH_GAP_S
@@ -438,7 +438,7 @@ class FeedRowTests(FeedHarness):
         self.fake.rcmd = {"code": 0, "data": {"item": [dict(RCMD["data"]["item"][0], bvid="BV1adminrec1")]}}
         self.assertEqual([x["play"]["id"] for x in self.row("bili_rec", self.admin)["items"]], ["BV1adminrec1"])
         self.assertEqual([x["play"]["id"] for x in self.row("bili_rec", self.kid)["items"]],
-                         ["BV1rcmdaaaa1", "BV1rcmdaaaa2"], "the kid keeps his own")
+                         ["BV1rcmdaaaa2", "BV1rcmdaaaa1"], "the kid keeps his own")
         self.request("POST", "/tv/api/feeds/settings", {"writeback": False}, self.kid)
         self.assertTrue(self.request("GET", "/tv/api/feeds", user=self.admin)[1]["settings"]["writeback"])
         self.assertFalse(self.request("GET", "/tv/api/feeds", user=self.kid)[1]["settings"]["writeback"])
@@ -613,37 +613,38 @@ class PageTests(FeedHarness):
 
     def test_youtube_page_is_the_whole_pool_for_the_admin(self):
         self.assertEqual(self.page(self.kid, site="youtube")["state"], "hidden", "YouTube is the admin's account")
-        self.yt.feeds["rec"] = [RecRotationTests.video(i) for i in range(40)]
+        n_rec = accountfeeds.YT_REC_N
+        self.yt.feeds["rec"] = [RecRotationTests.video(i) for i in range(n_rec)]
         answer = self.page(self.admin, site="youtube")
         self.assertEqual(answer["state"], "ready", answer)
-        self.assertEqual(len(answer["items"]), min(40, accountfeeds.YT_PAGE_N))
+        self.assertEqual(len(answer["items"]), min(n_rec, accountfeeds.YT_PAGE_N))
         self.assertEqual(answer["items"][0]["play"], {"kind": "feed", "site": "youtube", "id": "rec00000000",
                                                       "title": "推荐 0"})
         # The home row rotates on its own: the page does not use up its batches.
         row = self.request("GET", "/tv/api/feeds/row?id=yt_rec", user=self.admin)[1]
         self.assertEqual(row["items"][0]["play"]["id"], "rec00000000")
-        # Scrolling down: the node goes on from item YT_REC_N + 1, 40 at a time; repeats and watched ones dropped.
+        # Scrolling down: the node goes on from item YT_REC_N + 1, YT_MORE_N at a time; repeats and watched ones dropped.
         self.yt.more["rec"] = lambda start, limit: [RecRotationTests.video(i) for i in range(start - 3, start - 1 + limit)]
         second = self.page(self.admin, site="youtube", page=2)
-        self.assertEqual(self.yt.calls[-1], ("feed", "rec", accountfeeds.YT_REC_N + 1, accountfeeds.YT_MORE_N))
-        self.assertEqual(second["items"][0]["play"]["id"], f"rec{accountfeeds.YT_REC_N:08d}", "repeats of page 1 dropped")
+        self.assertEqual(self.yt.calls[-1], ("feed", "rec", n_rec + 1, accountfeeds.YT_MORE_N))
+        self.assertEqual(second["items"][0]["play"]["id"], f"rec{n_rec:08d}", "repeats of page 1 dropped")
         self.assertTrue(second["more"])
         calls = len(self.yt.calls)
         self.assertEqual(self.page(self.admin, site="youtube", page=2)["items"], second["items"], "kept")
         self.assertEqual(self.page(self.admin, site="youtube", page=4)["items"], [], "one page at a time")
         self.assertEqual(len(self.yt.calls), calls)
         third = self.page(self.admin, site="youtube", page=3)
-        self.assertEqual(self.yt.calls[-1][2], accountfeeds.YT_REC_N + accountfeeds.YT_MORE_N + 1)
+        self.assertEqual(self.yt.calls[-1][2], n_rec + accountfeeds.YT_MORE_N + 1)
         self.assertTrue(third["items"])
         # An old node that ignores start gives page 1 again: nothing new, so no more pages.
-        self.yt.more["rec"] = lambda start, limit: [RecRotationTests.video(i) for i in range(40)]
+        self.yt.more["rec"] = lambda start, limit: [RecRotationTests.video(i) for i in range(n_rec)]
         self.assertFalse(self.page(self.admin, site="youtube", page=4)["more"])
         self.assertEqual(self.page(self.kid, site="youtube", page=2)["state"], "hidden")
         # 换一批 after FRESH_GAP_S asks the node again; new ones come first.
-        self.yt.feeds["rec"] = [RecRotationTests.video(i) for i in range(5, 45)]
+        self.yt.feeds["rec"] = [RecRotationTests.video(i) for i in range(5, n_rec + 5)]
         self.mono.t += accountfeeds.FRESH_GAP_S
         again = self.page(self.admin, site="youtube", next=1)
-        self.assertIn(again["items"][0]["play"]["id"], {f"rec{i:08d}" for i in range(40, 45)})
+        self.assertIn(again["items"][0]["play"]["id"], {f"rec{i:08d}" for i in range(n_rec, n_rec + 5)})
 
 
 class MembersOnlyTests(FeedHarness):
@@ -984,6 +985,241 @@ class WriteBackTests(FeedHarness):
         with mock.patch.object(self.relay, "_pc_page", return_value=("v:bilibili:BV1hist00001", cursor)):
             self.relay._pc_history(caller, {"viewer": "abc"}, final=True)
         self.assertEqual(self.reports()[-1][2]["progress"], 333)
+
+
+class FeedQualityAndDismissTests(FeedHarness):
+    def test_views_and_likes_parsed_and_popular_helper(self):
+        rcmd = accountfeeds.bili_rcmd({"item": [{
+            "goto": "av", "bvid": "BV1stat00001", "title": "测试视频", "duration": 600, "pubdate": 1700000000,
+            "pic": "https://i0.hdslb.com/bfs/archive/a.jpg",
+            "owner": {"mid": 123, "name": "UP主", "face": "https://i0.hdslb.com/bfs/face/b.jpg"},
+            "stat": {"view": 123456, "like": 7890},
+            "rcmd_reason": {"content": "10万点赞"},
+        }]})
+        self.assertEqual((rcmd[0]["views"], rcmd[0]["likes"]), (123456, 7890))
+        pub = accountfeeds.media("bili_rec", rcmd[0])
+        self.assertEqual((pub["views"], pub["likes"], pub["reason"]), (123456, 7890, "10万点赞"))
+        pop = accountfeeds.bili_popular({"list": [{
+            "bvid": "BV1pop000001", "title": "热门视频", "duration": 320, "pubdate": 1700000100,
+            "pic": "https://i0.hdslb.com/bfs/archive/p.jpg",
+            "owner": {"mid": 456, "name": "热门作者"},
+            "stat": {"view": 500000, "like": 25000},
+        }]})
+        self.assertEqual((pop[0]["id"], pop[0]["views"], pop[0]["likes"]), ("BV1pop000001", 500000, 25000))
+        yt = accountfeeds.youtube_entries([{"id": "ytviews0001", "title": "YT", "channel": "Ch", "views": 98765}])
+        self.assertEqual(yt[0]["views"], 98765)
+        self.assertEqual(accountfeeds.media("yt_rec", yt[0])["views"], 98765)
+
+    def test_dismiss_video_and_block_author_and_undo(self):
+        self.sign_in(self.kid)
+        row = self.request("GET", "/tv/api/feeds/row?id=bili_rec", user=self.kid)[1]
+        self.assertTrue(row["items"])
+        self.assertTrue(row["rotate"])
+        first = row["items"][0]
+        fid = first["play"]["id"]
+        aid = first["creator"]["id"]
+        aname = first["creator"]["name"]
+        # dismiss single video
+        status, ans = self.request("POST", "/tv/api/feeds/dismiss", {"site": "bilibili", "id": fid}, self.kid)
+        self.assertEqual(status, 200)
+        self.assertTrue(ans["ok"])
+        after = self.request("GET", "/tv/api/feeds/row?id=bili_rec", user=self.kid)[1]
+        self.assertNotIn(fid, [x["play"]["id"] for x in after["items"]])
+        # block author
+        status, ans = self.request("POST", "/tv/api/feeds/dismiss",
+                                   {"site": "bilibili", "scope": "author", "author_id": aid, "author": aname}, self.kid)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(ans["blocked_authors"]), 1)
+        # unblock author
+        status, listed = self.request("GET", "/tv/api/feeds/dismissed", user=self.kid)
+        self.assertEqual((status, len(listed["blocked_authors"])), (200, 1))
+        status, undone = self.request("POST", "/tv/api/feeds/dismiss",
+                                      {"site": "bilibili", "scope": "author", "author_id": aid, "undo": True}, self.kid)
+        self.assertEqual((status, undone["blocked_authors"]), (200, []))
+
+
+class FeedRefreshAndPaginationTests(FeedHarness):
+    """Refresh cooldown and pagination for YouTube rec, YouTube history, updates, and concurrent page-2."""
+
+    def test_youtube_page_fresh_and_concurrent_page2(self):
+        self.yt.feeds["rec"] = [RecRotationTests.video(i) for i in range(40)]
+        self.yt.more["rec"] = lambda start, limit: [RecRotationTests.video(i) for i in range(start - 1, start - 1 + limit)]
+        p1 = self.request("GET", "/tv/api/feeds/page?site=youtube&page=1", user=self.admin)[1]
+        self.assertEqual(p1["state"], "ready")
+        # fresh=1 within FRESH_GAP_S reports cooldown
+        self.mono.t += 5
+        cooled = self.request("GET", "/tv/api/feeds/page?site=youtube&page=1&fresh=1", user=self.admin)[1]
+        self.assertTrue(cooled.get("cooldown", 0) > 0)
+        # Concurrent page=2 calls share the per-user lock and only call yt.feed once for page 2
+        before = len([c for c in self.yt.calls if len(c) > 2 and c[2] == accountfeeds.YT_REC_N + 1])
+        results = []
+        adm = self.relay_caller(self.admin)
+        import threading
+        def worker():
+            results.append(self.feeds.page(adm, "youtube", 2))
+        t1 = threading.Thread(target=worker)
+        t2 = threading.Thread(target=worker)
+        t1.start(); t2.start(); t1.join(); t2.join()
+        after = len([c for c in self.yt.calls if len(c) > 2 and c[2] == accountfeeds.YT_REC_N + 1])
+        self.assertEqual(after - before, 1, "concurrent page=2 must only fetch once")
+        self.assertEqual(len(results), 2)
+        for r in results:
+            self.assertEqual(r["state"], "ready")
+            self.assertTrue(r["items"])
+            self.assertTrue(r["more"])
+
+    def test_youtube_page2_after_home_row(self):
+        self.yt.feeds["rec"] = [RecRotationTests.video(i) for i in range(40)]
+        self.yt.more["rec"] = lambda start, limit: [RecRotationTests.video(i) for i in range(start - 1, start - 1 + limit)]
+        row = self.request("GET", "/tv/api/feeds/row?id=yt_rec", user=self.admin)[1]
+        self.assertEqual(row["state"], "ready")
+        # Opening #allsheet directly from homepage requests page=2 without calling page=1 first
+        p2 = self.request("GET", "/tv/api/feeds/page?site=youtube&page=2", user=self.admin)[1]
+        self.assertEqual(p2["state"], "ready")
+        self.assertTrue(p2["items"])
+        self.assertEqual(p2["items"][0]["play"]["id"], f"rec{accountfeeds.YT_REC_N:08d}")
+        self.assertTrue(p2["more"])
+
+    def test_youtube_history_pagination_and_refresh(self):
+        self.yt.feeds["history"] = [
+            {"id": f"his{i:08d}", "title": f"历史 {i}", "duration": 120, "channel": "Ch", "channel_id": UC1, "date": 0, "views": 0}
+            for i in range(30)
+        ]
+        self.yt.more["history"] = lambda start, limit: [
+            {"id": f"his{i:08d}", "title": f"历史 {i}", "duration": 120, "channel": "Ch", "channel_id": UC1, "date": 0, "views": 0}
+            for i in range(start - 1, start - 1 + limit)
+        ]
+        h1 = self.request("GET", "/tv/api/feeds/history?site=youtube&page=1", user=self.admin)[1]
+        self.assertEqual((h1["state"], len(h1["items"]), h1["more"]), ("ready", 30, True))
+        # fresh=1 within cooldown
+        self.mono.t += 4
+        cooled = self.request("GET", "/tv/api/feeds/history?site=youtube&page=1&fresh=1", user=self.admin)[1]
+        self.assertTrue(cooled.get("cooldown", 0) > 0)
+        # page=2 loads starting at YT_FEED_N + 1
+        h2 = self.request("GET", "/tv/api/feeds/history?site=youtube&page=2", user=self.admin)[1]
+        self.assertEqual(h2["state"], "ready")
+        self.assertTrue(h2["items"])
+        self.assertEqual(h2["items"][0]["play"]["id"], f"his{accountfeeds.YT_FEED_N:08d}")
+        self.assertTrue(h2["more"])
+        # Non-admin cannot access YouTube history
+        denied = self.request("GET", "/tv/api/feeds/history?site=youtube&page=1", user=self.kid)[1]
+        self.assertEqual(denied["state"], "hidden")
+
+    def test_updates_pagination_and_refresh(self):
+        self.sign_in(self.admin)
+        orig_fetch = self.fake
+        dyn_state = {"page": 1}
+        def custom_fetch(url, cookie="", data=None):
+            if "/x/polymer/web-dynamic/v1/feed/all" in url:
+                if "offset=dyn_off_2" in url:
+                    dyn_state["page"] = 2
+                    return {"code": 0, "data": {
+                        "offset": "", "has_more": False,
+                        "items": [
+                            {"modules": {
+                                "module_author": {"mid": 100, "name": "UP1", "face": "", "pub_ts": 2000},
+                                "module_dynamic": {"major": {"archive": {"bvid": "BV1dyn000001", "title": "动态1", "cover": "", "duration_text": "1:00"}}},
+                            }},
+                            {"modules": {
+                                "module_author": {"mid": 100, "name": "UP1", "face": "", "pub_ts": 1500},
+                                "module_dynamic": {"major": {"archive": {"bvid": "BV1dyn000002", "title": "动态2", "cover": "", "duration_text": "2:00"}}},
+                            }},
+                        ],
+                    }}, {}
+                return {"code": 0, "data": {
+                    "offset": "dyn_off_2", "has_more": True,
+                    "items": [{"modules": {
+                        "module_author": {"mid": 100, "name": "UP1", "face": "", "pub_ts": 2000},
+                        "module_dynamic": {"major": {"archive": {"bvid": "BV1dyn000001", "title": "动态1", "cover": "", "duration_text": "1:00"}}},
+                    }}],
+                }}, {}
+            return orig_fetch(url, cookie, data)
+        self.relay.bili_accounts.fetch = custom_fetch
+        self.yt.feeds["subs"] = [
+            {"id": "sub00000001", "title": "订阅1", "duration": 60, "channel": "YT1", "channel_id": UC1, "date": 1900, "views": 0}
+        ]
+        u1 = self.request("GET", "/tv/api/feeds/page?site=updates&page=1", user=self.admin)[1]
+        self.assertEqual(u1["state"], "ready")
+        self.assertTrue(u1["more"])
+        self.assertEqual({x["source"] for x in u1["items"]}, {"bilibili", "youtube"})
+        self.yt.more["subs"] = lambda start, limit: [
+            {"id": "sub00000001", "title": "订阅1", "duration": 60, "channel": "YT1", "channel_id": UC1, "date": 1900, "views": 0},
+            {"id": "sub00000002", "title": "订阅2", "duration": 90, "channel": "YT1", "channel_id": UC1, "date": 1600, "views": 0},
+        ]
+        u2 = self.request("GET", "/tv/api/feeds/page?site=updates&page=2", user=self.admin)[1]
+        self.assertEqual(u2["state"], "ready")
+        self.assertEqual(dyn_state["page"], 2)
+        ids2 = [x["play"]["id"] for x in u2["items"]]
+        self.assertEqual(ids2, ["sub00000002", "BV1dyn000002"])
+
+    def test_row_fresh_cooldown(self):
+        self.sign_in(self.kid)
+        r1 = self.request("GET", "/tv/api/feeds/row?id=bili_rec", user=self.kid)[1]
+        self.assertEqual(r1["state"], "ready")
+        self.mono.t += 3
+        r2 = self.request("GET", "/tv/api/feeds/row?id=bili_rec&fresh=1", user=self.kid)[1]
+        self.assertEqual(r2["state"], "ready")
+        self.assertTrue(r2.get("cooldown", 0) > 0)
+
+    def test_bili_page_fresh_advances_batch_and_sends_last_showlist(self):
+        self.sign_in(self.kid)
+        p1 = self.request("GET", "/tv/api/feeds/page?site=bilibili&page=1", user=self.kid)[1]
+        self.assertEqual(p1["state"], "ready")
+        first_ids = [x["play"]["id"] for x in p1["items"]]
+        self.assertTrue(first_ids)
+        self.mono.t += accountfeeds.FRESH_GAP_S
+        p1_fresh = self.request("GET", "/tv/api/feeds/page?site=bilibili&page=1&fresh=1", user=self.kid)[1]
+        self.assertEqual(p1_fresh["state"], "ready")
+        rcmd_calls = [c[0] for c in self.fake.calls if "/index/top/feed/rcmd" in c[0]]
+        self.assertGreaterEqual(len(rcmd_calls), 2)
+        last_url = rcmd_calls[-1]
+        self.assertIn("fresh_idx=2", last_url)
+        self.assertIn("brush=2", last_url)
+        self.assertIn("last_showlist=", last_url)
+        self.assertIn(first_ids[0], last_url)
+
+    def test_youtube_refresh_and_next_swap_using_extra_pool(self):
+        self.yt.feeds["rec"] = [RecRotationTests.video(i) for i in range(40)]
+        self.yt.more["rec"] = lambda start, limit: [RecRotationTests.video(i) for i in range(start - 1, start - 1 + limit)]
+        p1 = self.request("GET", "/tv/api/feeds/page?site=youtube&page=1", user=self.admin)[1]
+        self.assertEqual(p1["state"], "ready")
+        ids1 = [x["play"]["id"] for x in p1["items"]]
+        # Fetch page 2 so reserve pool has rec40..rec79
+        p2 = self.request("GET", "/tv/api/feeds/page?site=youtube&page=2", user=self.admin)[1]
+        self.assertEqual(p2["state"], "ready")
+        # Refresh within FRESH_GAP_S immediately swaps to reserve pool without cooldown
+        self.mono.t += 2
+        refreshed = self.request("GET", "/tv/api/feeds/page?site=youtube&page=1&fresh=1", user=self.admin)[1]
+        self.assertEqual(refreshed["state"], "ready")
+        self.assertFalse(refreshed.get("cooldown"), "should swap from extra pool instead of cooldown")
+        self.assertTrue(refreshed.get("swapped"))
+        ids_fresh = [x["play"]["id"] for x in refreshed["items"]]
+        self.assertNotEqual(ids_fresh[0], ids1[0])
+        self.assertEqual(ids_fresh[0], f"rec{accountfeeds.YT_REC_N:08d}")
+        # Calling next=1 swaps back to the older batch without crashing
+        self.mono.t += 2
+        swapped = self.request("GET", "/tv/api/feeds/page?site=youtube&page=1&next=1", user=self.admin)[1]
+        self.assertEqual(swapped["state"], "ready")
+        self.assertTrue(swapped.get("swapped"))
+        self.assertEqual(swapped["items"][0]["play"]["id"], ids1[0])
+
+    def test_youtube_page2_skips_active_page1_items_after_swap(self):
+        self.yt.feeds["rec"] = [RecRotationTests.video(i) for i in range(40)]
+        self.yt.more["rec"] = lambda start, limit: [RecRotationTests.video(i) for i in range(start - 1, start - 1 + limit)]
+        self.request("GET", "/tv/api/feeds/page?site=youtube&page=1", user=self.admin)
+        self.request("GET", "/tv/api/feeds/page?site=youtube&page=2", user=self.admin)
+        # Swap page 2 (rec40..79) onto page 1
+        self.mono.t += 2
+        refreshed = self.request("GET", "/tv/api/feeds/page?site=youtube&page=1&fresh=1", user=self.admin)[1]
+        self.assertEqual(refreshed["items"][0]["play"]["id"], f"rec{accountfeeds.YT_REC_N:08d}")
+        # Requesting page 2 now returns no duplicates of active page 1 and keeps more=True for page 3
+        p2_after = self.request("GET", "/tv/api/feeds/page?site=youtube&page=2", user=self.admin)[1]
+        self.assertEqual(p2_after["items"], [])
+        self.assertTrue(p2_after["more"])
+        # Page 3 yields brand-new items (rec80..119)
+        p3 = self.request("GET", "/tv/api/feeds/page?site=youtube&page=3", user=self.admin)[1]
+        self.assertTrue(p3["items"])
+        self.assertEqual(p3["items"][0]["play"]["id"], f"rec{accountfeeds.YT_REC_N + accountfeeds.YT_MORE_N:08d}")
 
 
 if __name__ == "__main__":

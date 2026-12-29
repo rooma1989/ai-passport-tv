@@ -1060,6 +1060,10 @@ def _delete_user(relay, user: dict, body: dict, caller, ip: str) -> dict:
         relay.bili_accounts.forget(user["id"])      # 他的 B 站登录（bililogin.py）也删掉
     if getattr(relay, "account_feeds", None) is not None:
         relay.account_feeds.forget(user["id"])     # 他的「我的关注」和首页几排的设置（accountfeeds.py）
+    if getattr(relay, "favorites", None) is not None:
+        relay.favorites.forget(user["id"])         # 他的视频收藏（favorites.py）
+    if getattr(relay, "cnplat", None) is not None:
+        relay.cnplat.forget(user["id"])            # 他的优酷 / 腾讯视频会话与最近观看（cnplat.py）
     for device_id in unbound:
         _kick(relay, device_id)
     relay.sync_devices()

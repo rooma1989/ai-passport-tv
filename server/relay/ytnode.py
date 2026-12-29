@@ -114,9 +114,9 @@ SUBSCRIPTIONS_MAX = 2000
 SUBSCRIPTION_VIDEOS = 300
 SUBSCRIPTION_FEEDS = ("https://www.youtube.com/feed/channels", "https://www.youtube.com/feed/subscriptions")
 # 账号的几排（/yt/feed）：yt-dlp 2026.10.21 认这几个关键词（--extractor-descriptions 里的 youtube:recommended、
-# youtube:history、youtube:subscriptions）；最多要这么多个。
-FEEDS = {"rec": ":ytrec", "history": ":ythis", "subs": ":ytsubs"}
-FEED_MAX = 40
+# youtube:history、youtube:subscriptions、youtube:watchlater、youtube:favorites）；最多要这么多个。
+FEEDS = {"rec": ":ytrec", "history": ":ythis", "subs": ":ytsubs", "watchlater": ":ytwatchlater", "liked": ":ytfav"}
+FEED_MAX = 60
 # /yt/feed 的 start：往下接着取（推荐页往下滚），至多从第几个起。
 FEED_START_MAX = 400
 # 没登录（cookies 过期、没有 cookies）时 YouTube 把这两页跳到首页，yt-dlp 说 redirected to youtube.com home page。
@@ -633,7 +633,7 @@ def feed_args(tools: Tools, kind: str, n: int, start: int = 1) -> list[str]:
     和 B 站的动态排在一起。"""
     span = ["--playlist-items", f"{start}:{start + n - 1}"] if start > 1 else ["--playlist-end", str(n)]
     args = _base(tools) + ["--flat-playlist", "-J", *span]
-    if kind == "subs":
+    if kind in ("subs", "rec"):
         args += ["--extractor-args", "youtubetab:approximate_date"]
     return args + ["--", FEEDS[kind]]
 
@@ -977,12 +977,14 @@ KEEP = (
 ydls = {}
 real_out = sys.stdout
 
-def get_ydl(fast, cookies, proxy, deno, fmt):
-    key = (bool(fast), cookies or "", proxy or "", deno or "", fmt or "")
+def get_ydl(fast, cookies, proxy, deno, fmt, client="tv"):
+    key = (bool(fast), cookies or "", proxy or "", deno or "", fmt or "", client or "tv")
     y = ydls.get(key)
     if y is not None:
         return y
-    yt_args = {"player_client": ["tv_downgraded"]}
+    yt_args = {}
+    if client != "default":
+        yt_args["player_client"] = ["tv_downgraded"]
     if fast:
         yt_args["player_skip"] = ["webpage", "initial_data"]
     opts = {
@@ -991,9 +993,10 @@ def get_ydl(fast, cookies, proxy, deno, fmt):
         "noplaylist": True,
         "socket_timeout": 15,
         "format": fmt,
-        "extractor_args": {"youtube": yt_args},
         "js_runtimes": {"deno": {"path": deno}},
     }
+    if yt_args:
+        opts["extractor_args"] = {"youtube": yt_args}
     if cookies:
         opts["cookiefile"] = cookies
     if proxy:
@@ -1010,7 +1013,8 @@ for line in sys.stdin:
         req = json.loads(line)
         vid = req["id"]
         fast = bool(req.get("fast"))
-        y = get_ydl(fast, req.get("cookies"), req.get("proxy"), req.get("deno"), req.get("format"))
+        client = req.get("client") or "tv"
+        y = get_ydl(fast, req.get("cookies"), req.get("proxy"), req.get("deno"), req.get("format"), client=client)
         with contextlib.redirect_stdout(sys.stderr):
             info = y.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
         if not isinstance(info, dict):
@@ -1096,7 +1100,7 @@ class _WarmYtWorker:
         with self._lock:
             self._close_locked()
 
-    def resolve(self, tools: Tools, video_id: str, *, fast: bool,
+    def resolve(self, tools: Tools, video_id: str, *, fast: bool, client: str = "tv",
                 timeout: float = RUN_TIMEOUT_S) -> tuple[int, dict | str] | None:
         if not self.eligible(tools):
             return None
@@ -1114,6 +1118,7 @@ class _WarmYtWorker:
             req = {
                 "id": video_id,
                 "fast": bool(fast),
+                "client": client,
                 "cookies": tools.cookies,
                 "proxy": tools.proxy,
                 "deno": tools.deno,
@@ -1198,6 +1203,7 @@ class Node:
         self.streams = threading.BoundedSemaphore(MAX_STREAMS)
         self._info: dict[str, tuple[float, dict]] = {}
         self._info_lock = threading.Lock()
+        self._fallback_client: dict[str, float] = {}
         # 搜索结果：(种类, 词, 个数) → (时刻, 回答)。
         self._searches: dict[tuple[str, str, int], tuple[float, dict]] = {}
         # 列表、搜索、推荐这些一次只跑一个 yt-dlp：每个要带一个 deno，两个并发在 400M 的内存上限里会被 OOM 杀掉。
@@ -1378,13 +1384,22 @@ class Node:
         if fresh:
             with self._info_lock:
                 self._info.pop(video_id, None)
+                self._fallback_client[video_id] = self.clock()
+                if len(self._fallback_client) > 200:
+                    oldest = min(self._fallback_client, key=self._fallback_client.get)
+                    self._fallback_client.pop(oldest, None)
         info = self._cached_for(video_id, need_title)
         if info is not None:
             return 200, info
         tools = self.current_tools()
         if tools is None:
             return 503, "tools missing"
+        with self._info_lock:
+            fb_at = self._fallback_client.get(video_id)
+            use_default = fresh or (fb_at is not None and self.clock() - fb_at < 3600.0)
         if prefetch:
+            if use_default:
+                return 503, "busy"
             if self._prefetch_worker is not None and self._prefetch_worker.eligible(tools):
                 return self._warm_prefetch_info(tools, video_id)
             return self._prefetch_info(tools, video_id)
@@ -1405,12 +1420,16 @@ class Node:
             res = None
             if self._play_worker is not None and self._play_worker.eligible(tools):
                 t0 = self.clock()
-                res = self._play_worker.resolve(tools, video_id, fast=not need_title)
+                if use_default:
+                    res = self._play_worker.resolve(tools, video_id, fast=False, client="default")
+                else:
+                    res = self._play_worker.resolve(tools, video_id, fast=not need_title, client="tv")
                 if res is not None:
                     code, info = res
                     self._note_status(code, info)
                     if code == 200:
-                        self.log(f"解析了 {video_id} ({self.clock() - t0:.1f}s)")
+                        tag = " (default)" if use_default else ""
+                        self.log(f"解析了 {video_id}{tag} ({self.clock() - t0:.1f}s)")
             if res is None:
                 code, info = self._ytdlp_json(info_args(tools, video_id))
         finally:

@@ -536,7 +536,7 @@ class WarmWorkerTests(unittest.TestCase):
                 def eligible(self, t):
                     return True
 
-                def resolve(self, t, vid, *, fast, timeout=ytnode.RUN_TIMEOUT_S):
+                def resolve(self, t, vid, *, fast, client="tv", timeout=ytnode.RUN_TIMEOUT_S):
                     self.calls += 1
                     entered.set()
                     release.wait(timeout=3)
@@ -584,6 +584,47 @@ class WarmWorkerTests(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertEqual(play_worker.calls, 1)
             self.assertEqual(len(cli_calls), 0)
+
+    def test_video_info_fresh_switches_to_default_client_and_remembers(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            tools = self._tools_with_cookie(Path(td))
+            node = ytnode.Node(tools, KEY, run=lambda a: (1, "", "err"), log=lambda *_: None)
+            node.current_tools = lambda: tools
+
+            calls = []
+
+            class RecordingWorker:
+                def eligible(self, t):
+                    return True
+
+                def resolve(self, t, vid, *, fast, client="tv", timeout=ytnode.RUN_TIMEOUT_S):
+                    calls.append((vid, fast, client))
+                    return 200, INFO
+
+                def close(self):
+                    pass
+
+            node._play_worker = RecordingWorker()
+            node._prefetch_worker = RecordingWorker()
+
+            code, _ = node.video_info("jNQXAC9IVRw", fresh=True)
+            self.assertEqual(code, 200)
+            self.assertEqual(calls, [("jNQXAC9IVRw", False, "default")])
+
+            # Clear info cache: subsequent non-fresh call still uses default client
+            with node._info_lock:
+                node._info.clear()
+            code, _ = node.video_info("jNQXAC9IVRw", need_title=False)
+            self.assertEqual(code, 200)
+            self.assertEqual(calls[-1], ("jNQXAC9IVRw", False, "default"))
+
+            # Prefetch skips uncached videos marked for fallback client
+            with node._info_lock:
+                node._info.clear()
+            code, msg = node.video_info("jNQXAC9IVRw", prefetch=True)
+            self.assertEqual((code, msg), (503, "busy"))
 
 
 if __name__ == "__main__":

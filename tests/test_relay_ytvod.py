@@ -962,6 +962,109 @@ class RelayYtVodTests(unittest.TestCase):
         self.assertIsNone(web._prefer({"dash": True}))
 
 
+class ClientFallbackTests(unittest.TestCase):
+    """Concurrent 403 refresh deduplication, header update, itag switch, and prefetch eviction."""
+
+    def test_concurrent_manifest_403_refreshes_once_and_updates_headers(self):
+        import io
+        import urllib.error
+
+        good_blob = dash_file([100, 100])[0]
+        v_url_old = "https://rr1.googlevideo.com/v_old"
+        a_url_old = "https://rr1.googlevideo.com/a_old"
+        v_url_new = "https://rr1.googlevideo.com/v_new"
+        a_url_new = "https://rr1.googlevideo.com/a_new"
+
+        def make_info(vu, au, ua, v_itag="136", a_itag="140"):
+            return {
+                "id": "ytfb0000001",
+                "title": "fallback",
+                "duration": 10.0,
+                "formats": [
+                    {"format_id": v_itag, "url": vu, "ext": "mp4", "vcodec": "avc1.4d401f", "acodec": "none",
+                     "height": 720, "width": 1280, "tbr": 1000, "filesize": len(good_blob),
+                     "headers": {"User-Agent": ua}},
+                    {"format_id": a_itag, "url": au, "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2",
+                     "tbr": 128, "filesize": len(good_blob),
+                     "headers": {"User-Agent": ua}},
+                ],
+            }
+
+        class FakeClient:
+            def __init__(self):
+                self.fresh_calls = 0
+                self.lock = threading.Lock()
+
+            def formats(self, vid, fresh=False, prefetch=False, timeout=None):
+                if fresh:
+                    time.sleep(0.05)
+                    with self.lock:
+                        self.fresh_calls += 1
+                    # Return a DIFFERENT video itag (135 instead of 136) and new User-Agent
+                    return make_info(v_url_new, a_url_new, "UA-DEFAULT", v_itag="135", a_itag="140")
+                return make_info(v_url_old, a_url_old, "UA-TV", v_itag="136", a_itag="140")
+
+        seen_uas = []
+
+        class FakeOpener:
+            def __init__(self, _proxy=""):
+                pass
+
+            def __call__(self, request, timeout=None):
+                url = request.full_url
+                ua = request.headers.get("User-agent") or request.headers.get("User-Agent")
+                seen_uas.append((url, ua))
+                if url in (v_url_old, a_url_old):
+                    raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+                return io.BytesIO(good_blob)
+
+            def close(self):
+                pass
+
+        fc = FakeClient()
+        yv = ytvod.YtVod(lambda: fc, log=lambda _m: None, fetcher=FakeOpener)
+        video = type("V", (), {"bvid": "ytfb0000001", "title": "fallback", "duration": 10.0})()
+        src = yv.source(("video", "pc", "youtube", "ytfb0000001"), video, 0.0, "720p", True)
+        session = vod.VodSession("s1", "pc1", src, user=1)
+
+        data = yv.manifest(session)
+        self.assertIn("v", data["tracks"])
+        self.assertIn("a", data["tracks"])
+        self.assertEqual(fc.fresh_calls, 1, "concurrent v/a 403s must only call fresh resolve once")
+        self.assertEqual(dict(session.source.headers).get("User-Agent"), "UA-DEFAULT")
+        new_uas = {ua for u, ua in seen_uas if u in (v_url_new, a_url_new)}
+        self.assertEqual(new_uas, {"UA-DEFAULT"})
+
+    def test_prefetch_evicts_cache_on_http_403(self):
+        import urllib.error
+
+        class FakeClient:
+            def formats(self, vid, fresh=False, prefetch=False, timeout=None):
+                return {
+                    "id": vid, "title": "t", "duration": 10.0,
+                    "formats": [
+                        {"format_id": "136", "url": "https://rr1.googlevideo.com/v", "ext": "mp4",
+                         "vcodec": "avc1.4d401f", "acodec": "none", "height": 720, "width": 1280, "tbr": 1000},
+                        {"format_id": "140", "url": "https://rr1.googlevideo.com/a", "ext": "m4a",
+                         "vcodec": "none", "acodec": "mp4a.40.2", "tbr": 128},
+                    ],
+                }
+
+        class Opener403:
+            def __init__(self, _proxy=""):
+                pass
+
+            def __call__(self, request, timeout=None):
+                raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, None)
+
+            def close(self):
+                pass
+
+        yv = ytvod.YtVod(lambda: FakeClient(), log=lambda _m: None, fetcher=Opener403)
+        yv._prefetch_one("ytpf4030001", "720p")
+        self.assertIsNone(yv.resolver.cached("ytpf4030001"), "403 index must evict cached entry")
+
+
 class CloudTests(unittest.TestCase):
     def test_cloud_relay_has_no_youtube_vod(self):
         relay = web.Relay(None, tv.FakeClient(), None, "/opt/ff", "k" * 32, log=lambda _m: None)

@@ -855,7 +855,8 @@ class DashIndexes:
     def fetcher(self):
         raise NotImplementedError
 
-    def _index(self, video_id: str, track: vod.Track, current: Callable, headers: dict, opener) -> Index:
+    def _index(self, video_id: str, track: vod.Track, current: Callable, headers: dict, opener,
+               get_headers: Callable[[], dict] | None = None) -> Index:
         """一条轨的索引（缓存）。current(refresh)：现在的那条轨（refresh 为真时先重新取地址）。"""
         cached = self.indexes.get((video_id, track.itag))
         if cached is not None:
@@ -864,7 +865,8 @@ class DashIndexes:
         def fetch(start: int, end: int) -> bytes:
             for attempt in (0, 1):
                 url = current(refresh=attempt == 1).url
-                request = urllib.request.Request(url, headers={**headers, "Range": f"bytes={start}-{end}",
+                hdrs = get_headers() if get_headers is not None else headers
+                request = urllib.request.Request(url, headers={**hdrs, "Range": f"bytes={start}-{end}",
                                                                "Accept-Encoding": "identity"})
                 try:
                     answer = opener(request, UPSTREAM_TIMEOUT_S)
@@ -898,7 +900,8 @@ class DashIndexes:
             def current(refresh: bool = False) -> vod.Track:
                 return session.media(refresh=refresh).tracks[kind]
             try:
-                found[kind] = self._index(video_id, media.tracks[kind], current, headers, opener)
+                found[kind] = self._index(video_id, media.tracks[kind], current, headers, opener,
+                                          get_headers=lambda: dict(session.source.headers))
             except Exception as error:  # noqa: BLE001 —— 交给 manifest 的调用方说原因
                 errors.append(error)
 
@@ -969,7 +972,11 @@ class YtVod(DashIndexes):
             track = track_of(f, kind)
             try:
                 self._index(video_id, track, lambda refresh=False, t=track: t, headers, opener)
-            except (OSError, ValueError, urllib.error.URLError):
+            except OSError as error:
+                if "HTTP 403" in str(error):
+                    self.resolver.forget(video_id)
+                return
+            except (ValueError, urllib.error.URLError):
                 return
 
     # ---- 起播 ----
@@ -986,19 +993,26 @@ class YtVod(DashIndexes):
         if why:
             self.log(f"在电脑上点播 YouTube {video_id}：{why}，放 {choice.current} 的合体文件")
         resolver = self.resolver
+        holder: list[vod.VodSource] = []
 
         def resolve() -> vod.Media:
             again = resolver.resolve(video_id, fresh=True)
             same = same_choice(again.get("formats") or [], choice)
             if same is None:
+                same, _ = choose(again.get("formats") or [], quality, dash=dash)
+            if same is None:
                 raise vod.NotPlayable("格式变了")
+            if holder:
+                object.__setattr__(holder[0], "headers", upstream_headers(same))
             return media_of(same, again)
 
         dashed = choice.kind == "dash"
-        return vod.VodSource(key, resolve=resolve, headers=upstream_headers(choice), label=video.title,
-                             site="youtube", start=position,
-                             duration=float(video.duration or info.get("duration") or 0),
-                             first=media_of(choice, info), quality=choice.current,
-                             choices=choice.choices if dashed else (), opener=self.fetcher(), dash=dashed,
-                             manifest=self.manifest if dashed else None, variant=choice.variant,
-                             refresh_s=max(600.0, keep_until(info, self.clock()) - self.clock()))
+        src = vod.VodSource(key, resolve=resolve, headers=upstream_headers(choice), label=video.title,
+                            site="youtube", start=position,
+                            duration=float(video.duration or info.get("duration") or 0),
+                            first=media_of(choice, info), quality=choice.current,
+                            choices=choice.choices if dashed else (), opener=self.fetcher(), dash=dashed,
+                            manifest=self.manifest if dashed else None, variant=choice.variant,
+                            refresh_s=max(600.0, keep_until(info, self.clock()) - self.clock()))
+        holder.append(src)
+        return src

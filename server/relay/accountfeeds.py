@@ -82,19 +82,19 @@ ROW_ORDER = ("updates", "bili_history", "bili_rec", "yt_history", "yt_rec")
 # 每个来源缓存多久（秒）。YouTube 每次要节点跑一次 yt-dlp（十几秒、一次只能跑一个），观看记录也留 5 分钟。
 TTL_S = {"bili_rec": 600, "bili_dyn": 600, "bili_history": 120, "bili_seasons": 120,
          "yt_rec": 600, "yt_subs": 600, "yt_history": 300}
-FRESH_GAP_S = 30
+FRESH_GAP_S = 10
 ERROR_GAP_S = 60
 BLOCKED_GAP_S = 300
 ROW_MAX = 30
-YT_FEED_N = 30
-# 「YouTube 推荐」：问节点要多少个（ytnode.FEED_MAX 是 40）、一排放几个、每个人记住放上来过的多少个。
-YT_REC_N = 40
+YT_FEED_N = 40
+# 「YouTube 推荐」：问节点要多少个（ytnode.FEED_MAX 是 60）、一排放几个、每个人记住放上来过的多少个。
+YT_REC_N = 48
 REC_BATCH = 16
 SHOWN_KEEP = 400
 ROTATE_ROWS = ("yt_rec",)
 BILI_REC_N = 20
 # 顶栏「B 站」页：一页几个、至多翻几页、同一个人两次翻页至少隔几秒（往下滚得快也不连着打 B 站）、翻过的页留多久。
-PAGE_N = 24
+PAGE_N = 30
 PAGE_MAX = 20
 PAGE_GAP_S = 1.0
 PAGE_TTL_S = 600
@@ -104,8 +104,8 @@ MEMBER_TTL_S = 86400
 MEMBER_PROBES = 3
 _NOT_MEMBER = ("Join this channel", "members-only", "channel's members", "available to this channel")
 # 顶栏「YouTube」页：第 1 页给几个（池子就这么大）；往下每页让节点接着取几个、至多几页（节点的 start 至多 400）。
-YT_PAGE_N = 40
-YT_MORE_N = 40
+YT_PAGE_N = 48
+YT_MORE_N = 48
 YT_PAGE_MAX = 9
 BILI_HISTORY_N = 30
 # 搜索标注用的观看记录：最多看最近几条（一页 BILI_HISTORY_N 条，至多 4 页）；搜索最多等它几秒。
@@ -249,9 +249,10 @@ def _clean(value, limit: int) -> str:
 
 def entry(site: str, vid: str, title: str, **extra) -> dict:
     """一项的内部样子：site、id、title、author、author_id、face、cover、duration、date、reason、position、done、
-    part、ep（番剧看的那一集）、tv（能不能投到小电视）。"""
+    part、ep（番剧看的那一集）、tv（能不能投到小电视）、views、likes。"""
     found = {"site": site, "id": vid, "title": title, "author": "", "author_id": "", "face": "", "cover": "",
-             "duration": 0, "date": 0, "reason": "", "position": 0, "done": False, "part": 0, "ep": 0, "tv": True}
+             "duration": 0, "date": 0, "reason": "", "position": 0, "done": False, "part": 0, "ep": 0, "tv": True,
+             "views": 0, "likes": 0}
     found.update(extra)
     return found
 
@@ -269,11 +270,37 @@ def bili_rcmd(data: dict) -> list[dict]:
         seen.add(bvid)
         owner = it.get("owner") if isinstance(it.get("owner"), dict) else {}
         reason = it.get("rcmd_reason") if isinstance(it.get("rcmd_reason"), dict) else {}
+        stat = it.get("stat") if isinstance(it.get("stat"), dict) else {}
         mid = str(owner.get("mid") or "")
         found.append(entry("bilibili", bvid, title, author=_clean(owner.get("name"), 40),
                            author_id=mid if _MID.match(mid) else "", face=cover_url(owner.get("face")),
                            cover=cover_url(it.get("pic")), duration=_int(it.get("duration")),
-                           date=_int(it.get("pubdate")), reason=_clean(reason.get("content"), 20)))
+                           date=_int(it.get("pubdate")), reason=_clean(reason.get("content"), 20),
+                           views=_int(stat.get("view")), likes=_int(stat.get("like"))))
+    return found
+
+
+def bili_popular(data) -> list[dict]:
+    """热门 / 每周必看 / 分区排行 → 视频列表。"""
+    rows = data if isinstance(data, list) else ((data or {}).get("list") or [])
+    found, seen = [], set()
+    for it in rows:
+        if not isinstance(it, dict):
+            continue
+        bvid = str(it.get("bvid") or "")
+        title = _clean(it.get("title"), 120)
+        if not _BVID.match(bvid) or bvid in seen or not title:
+            continue
+        seen.add(bvid)
+        owner = it.get("owner") if isinstance(it.get("owner"), dict) else {}
+        reason = it.get("rcmd_reason") if isinstance(it.get("rcmd_reason"), dict) else {}
+        stat = it.get("stat") if isinstance(it.get("stat"), dict) else {}
+        mid = str(owner.get("mid") or "")
+        found.append(entry("bilibili", bvid, title, author=_clean(owner.get("name"), 40),
+                           author_id=mid if _MID.match(mid) else "", face=cover_url(owner.get("face")),
+                           cover=cover_url(it.get("pic")), duration=_int(it.get("duration")),
+                           date=_int(it.get("pubdate")), reason=_clean(reason.get("content"), 20),
+                           views=_int(stat.get("view")), likes=_int(stat.get("like"))))
     return found
 
 
@@ -416,7 +443,7 @@ def youtube_entries(videos: list[dict]) -> list[dict]:
             continue
         found.append(entry("youtube", v["id"], _clean(v.get("title"), 120), author=_clean(v.get("channel"), 40),
                            author_id=v.get("channel_id") or "", duration=_int(v.get("duration")),
-                           date=_int(v.get("date")), members=v.get("members") is True))
+                           date=_int(v.get("date")), views=_int(v.get("views")), members=v.get("members") is True))
     return found
 
 
@@ -432,6 +459,10 @@ def media(row: str, e: dict) -> dict:
             "play": {"kind": "feed", "site": site, "id": vid, "title": e["title"]}}
     if e.get("reason"):
         item["reason"] = e["reason"]
+    if e.get("views"):
+        item["views"] = int(e["views"])
+    if e.get("likes"):
+        item["likes"] = int(e["likes"])
     if e.get("part"):
         item["play"]["part"] = e["part"]
     if e.get("ep"):
@@ -536,10 +567,22 @@ class Feeds:
         self._batches: dict[tuple, tuple] = {}
         # 顶栏「B 站」页翻过的：用户 → {"at": 第 1 页取到的时刻, "pages": {n: [项]}, "seen": {BV 号}, "last": 上次取的时刻}；
         # 同一个人同一时刻只翻一页（_page_locks）。
-        self._pages: dict[int, dict] = {}
-        # 顶栏「YouTube」页往下接着取的：用户 → {"at": 那份池子取到的时刻, "pages": {n: [项]}, "seen": {id}}。
+        self._pages: dict = {}
+        # 顶栏「YouTube」页往下接着取的：用户 → {"at": 那份池子取到的时刻, "pages": {n: [项]}, "seen": {id}, "raw": {n: bool}}。
         self._yt_pages: dict[int, dict] = {}
-        self._page_locks: dict[int, threading.Lock] = {}
+        self._yt_page_locks: dict[int, threading.Lock] = {}
+        self._yt_hist_pages: dict[int, dict] = {}
+        self._yt_hist_locks: dict[int, threading.Lock] = {}
+        self._bili_dyn_cursor: dict[int, tuple[str, bool]] = {}
+        self._updates_pages: dict[int, dict] = {}
+        self._updates_locks: dict[int, threading.Lock] = {}
+        self._yt_prefetching: set[int] = set()
+        self._yt_pool_extra: dict[int, list[dict]] = {}
+        self._yt_pool_cursor: dict[int, int] = {}
+        self._bili_rec_idx: dict[int, int] = {}
+        self._bili_rec_seen: dict[int, list[str]] = {}
+        self._weekly_cache: tuple[float, int] | None = None
+        self._page_locks: dict = {}
         self.sleep = time.sleep           # 翻页隔 PAGE_GAP_S（测试里换掉）
         # 会员专享：频道 id（没有时 v:<视频 id>）→ (是不是会员, 试的时刻)；正在试的。
         self._members: dict[str, tuple[bool, float]] = {}
@@ -600,13 +643,106 @@ class Feeds:
                 "bili": {"login": bili[0] == "ok", "message": bili[1]},
                 "youtube": {"shown": yt[0] != "hidden", "ok": yt[0] == "ok", "message": yt[1]}}
 
+    def _hidden_sets(self, caller) -> tuple[set[str], set[str]]:
+        data = self.store.load(caller.user)
+        dismissed = data.get("dismissed") if isinstance(data.get("dismissed"), dict) else {}
+        blocked = data.get("blocked_authors") if isinstance(data.get("blocked_authors"), dict) else {}
+        return set(dismissed.keys()), set(blocked.keys())
+
+    def _filter_hidden(self, caller, items: list[dict]) -> list[dict]:
+        dismissed, blocked = self._hidden_sets(caller)
+        if not dismissed and not blocked:
+            return items
+        out = []
+        for e in items:
+            site = e.get("site") or ""
+            vid = e.get("id") or ""
+            if f"{site}:{vid}" in dismissed:
+                continue
+            aid = e.get("author_id") or ""
+            aname = e.get("author") or ""
+            if (aid and f"{site}:{aid}" in blocked) or (aname and f"{site}:{aname}" in blocked):
+                continue
+            out.append(e)
+        return out
+
+    def dismissed_list(self, caller) -> dict:
+        data = self.store.load(caller.user)
+        dismissed = data.get("dismissed") if isinstance(data.get("dismissed"), dict) else {}
+        blocked = data.get("blocked_authors") if isinstance(data.get("blocked_authors"), dict) else {}
+        authors = sorted((v for v in blocked.values() if isinstance(v, dict)),
+                         key=lambda x: -float(x.get("at") or 0))
+        return {"ok": True, "blocked_authors": authors, "dismissed_count": len(dismissed)}
+
+    def dismiss(self, caller, body: dict) -> dict:
+        site = str(body.get("site") or "")
+        if site not in ("bilibili", "youtube"):
+            return {"ok": False, "error": "没有这个网站"}
+        vid = str(body.get("id") or "").strip()
+        author_id = str(body.get("author_id") or "").strip()
+        author = _clean(body.get("author") or "", 80)
+        undo = bool(body.get("undo"))
+        scope = str(body.get("scope") or "")
+        now = self.clock()
+        if scope == "author" or (not vid and (author_id or author)):
+            akey = author_id or author
+            if not akey:
+                return {"ok": False, "error": "缺少作者信息"}
+            full_key = f"{site}:{akey}"
+            def change_author(data):
+                book = data.get("blocked_authors") if isinstance(data.get("blocked_authors"), dict) else {}
+                if undo:
+                    book.pop(full_key, None)
+                else:
+                    book[full_key] = {"site": site, "key": akey, "name": author or akey, "at": now}
+                    if len(book) > 200:
+                        book = dict(sorted(book.items(), key=lambda kv: _when((kv[1] or {}).get("at")))[-200:])
+                data["blocked_authors"] = book
+            self.store.update(caller.user, change_author)
+        elif vid:
+            full_key = f"{site}:{vid}"
+            def change_vid(data):
+                book = data.get("dismissed") if isinstance(data.get("dismissed"), dict) else {}
+                if undo:
+                    book.pop(full_key, None)
+                else:
+                    book[full_key] = now
+                    if len(book) > 400:
+                        book = dict(sorted(book.items(), key=lambda kv: _when(kv[1]))[-400:])
+                data["dismissed"] = book
+            self.store.update(caller.user, change_vid)
+        else:
+            return {"ok": False, "error": "请求格式不对"}
+        return self.dismissed_list(caller)
+
+    def _bili_watched_ids(self, caller) -> set[str]:
+        """看过的 B 站视频：观看记录手里的缓存（不为这个去叫 B 站），和电脑上的进度。"""
+        with self.lock:
+            cached = self._cache.get((caller.user, "bili_history"))
+        found = {e["id"] for e in cached[1] if e.get("site") == "bilibili"} if cached is not None else set()
+        progress = getattr(self.relay, "pc_progress", None)
+        if progress is not None:
+            for key, record in progress.rows(caller.user):
+                if key.startswith("v:bilibili:"):
+                    found.add(key[len("v:bilibili:"):])
+                if record.get("site") == "bilibili" and isinstance(record.get("bvid"), str):
+                    found.add(record["bvid"])
+        return found
+
     # ---- 一排 ----
 
     def row(self, caller, rid: str, fresh: bool = False, next_batch: bool = False) -> dict:
         if rid not in ROWS:
             return {"ok": False, "error": "没有这一排"}
         title, sources = ROWS[rid]
-        parts = [(s, self._source(caller, s, fresh)) for s in sources]
+        want_fresh = fresh or (rid == "bili_rec" and next_batch)
+        if rid == "bili_rec" and want_fresh:
+            with self.lock:
+                cached = self._cache.get((caller.user, "bili_rec"))
+                can_bump = next_batch or cached is None or (self.monotonic() - cached[0]) >= FRESH_GAP_S
+                if can_bump:
+                    self._bili_rec_idx[caller.user] = self._bili_rec_idx.get(caller.user, 1) + 1
+        parts = [(s, self._source(caller, s, want_fresh)) for s in sources]
         live = [(s, p) for s, p in parts if p["state"] != "hidden"]
         answer = {"ok": True, "id": rid, "title": title, "items": [], "loading": False, "message": ""}
         if not live:
@@ -620,18 +756,37 @@ class Feeds:
             items.extend(p["items"])
         if rid != "yt_history":
             items = self._members_ok(items)
+        if not rid.endswith("history"):
+            items = self._filter_hidden(caller, items)
+        if rid == "bili_rec" and items:
+            watched = self._bili_watched_ids(caller)
+            items = [e for e in items if e["id"] not in watched] or items
+            answer.update(rotate=True, more=True)
         if rid == "updates":
+            items.sort(key=lambda e: -(e.get("date") or 0))
+        if rid in ("bili_rec", "yt_rec"):
             items.sort(key=lambda e: -(e.get("date") or 0))
         if rid in ROTATE_ROWS and items:
             at = max((p.get("at") or 0.0) for _, p in usable)
-            items, more = self._rotate(caller, rid, items, at, next_batch)
+            with self.lock:
+                prev_batch = self._batches.get((caller.user, rid))
+                prev_ids = list(prev_batch[1]) if prev_batch is not None else []
+            items, more = self._rotate(caller, rid, items, at, next_batch or fresh)
+            new_ids = [e["id"] for e in items]
+            swapped = bool(prev_ids) and new_ids != prev_ids
             answer.update(rotate=True, more=more)
+            if swapped:
+                answer["swapped"] = True
+        else:
+            swapped = False
         answer["items"] = [media(rid, e) for e in items[:ROW_MAX]]
         answer["loading"] = any(p["state"] == "loading" for _, p in usable)
         errors = [p for _, p in usable if p["state"] in ("blocked", "error")]
         ages = [p["age"] for _, p in usable if p.get("age") is not None]
         if ages:
             answer["age"] = int(max(ages))
+        if fresh and not swapped and not answer["loading"] and ages and len(ages) == len(usable) and all(a < FRESH_GAP_S for a in ages):
+            answer["cooldown"] = max(1, int(FRESH_GAP_S - min(ages)))
         if errors:
             answer["message"] = errors[0]["message"]
         if answer["items"]:
@@ -646,30 +801,39 @@ class Feeds:
 
     # ---- 顶栏「B 站」「YouTube」两页 ----
 
-    def page(self, caller, site: str, n: int = 1, fresh: bool = False, next_batch: bool = False) -> dict:
+    def page(self, caller, site: str, n: int = 1, fresh: bool = False, next_batch: bool = False,
+             tab: str = "rec") -> dict:
         if site == "bilibili":
-            return self._bili_page(caller, n, fresh)
+            return self._bili_page(caller, n, fresh, tab if tab in ("rec", "popular", "weekly", "tech", "anime") else "rec")
         if site == "youtube":
-            return self._yt_page(caller, next_batch) if n <= 1 or next_batch else self._yt_more(caller, n)
+            return self._yt_page(caller, next_batch=next_batch, fresh=fresh) if (n <= 1 or next_batch or fresh) else self._yt_more(caller, n)
+        if site == "updates":
+            return self._updates_page(caller, n, fresh)
         return {"ok": False, "error": "没有这个网站"}
 
-    def _bili_page(self, caller, n: int, fresh: bool) -> dict:
-        answer = {"ok": True, "site": "bilibili", "page": n, "items": [], "loading": False, "more": False,
+    def _bili_page(self, caller, n: int, fresh: bool, tab: str = "rec") -> dict:
+        answer = {"ok": True, "site": "bilibili", "tab": tab, "page": n, "items": [], "loading": False, "more": False,
                   "message": ""}
         avail, message = self._bili(caller.user)
         if avail != "ok":
             return dict(answer, state="login", need="bili", message=message)
         if not 1 <= n <= PAGE_MAX:
             return dict(answer, state="ready")
+        book_key = caller.user if tab == "rec" else (caller.user, tab)
         with self.lock:
-            lock = self._page_locks.setdefault(caller.user, threading.Lock())
+            lock = self._page_locks.setdefault(book_key, threading.Lock())
         with lock:
             now = self.monotonic()
             with self.lock:
-                book = self._pages.get(caller.user)
+                book = self._pages.get(book_key)
+                if book is not None and n == 1 and fresh and (now - book["at"]) < FRESH_GAP_S:
+                    answer["cooldown"] = max(1, int(FRESH_GAP_S - (now - book["at"])))
                 if book is None or (n == 1 and (now - book["at"] >= PAGE_TTL_S
                                                  or (fresh and now - book["at"] >= FRESH_GAP_S))):
-                    book = self._pages[caller.user] = {"at": now, "pages": {}, "seen": set(), "last": 0.0}
+                    prev_seen = set(book["seen"]) if (book and fresh) else set()
+                    next_batch_num = (book["batch"] + 1) if (book and fresh) else 1
+                    book = self._pages[book_key] = {"at": now, "pages": {}, "seen": set(), "prev_seen": prev_seen,
+                                                    "last": 0.0, "batch": next_batch_num}
                 found = book["pages"].get(n)
             if found is None:
                 if n > 1 and n - 1 not in book["pages"]:
@@ -678,7 +842,9 @@ class Feeds:
                 if wait > 0:
                     self.sleep(min(wait, PAGE_GAP_S))
                 try:
-                    items = self._fetch_bili_page(caller.user, n)
+                    ask_seen = (book["seen"] | book.get("prev_seen", set())) if (n > 1 or fresh) else None
+                    items = self._fetch_bili_page(caller.user, n, tab=tab,
+                                                  seen=ask_seen, batch=book.get("batch", 1))
                 except FeedError as error:
                     return dict(answer, state=error.state, message=error.message,
                                 **({"need": "bili"} if error.state == "login" else {}))
@@ -691,36 +857,131 @@ class Feeds:
                     raw = bool(items)
             else:
                 raw = True
-        return dict(answer, state="ready", items=[media("bili_page", e) for e in found],
-                    more=raw and n < PAGE_MAX)
+        visible = self._filter_hidden(caller, found)
+        if tab == "rec":
+            watched = self._bili_watched_ids(caller)
+            visible = [e for e in visible if e["id"] not in watched] or visible
+        visible = sorted(visible, key=lambda e: -(e.get("date") or 0))
+        multi_page = tab in ("rec", "popular")
+        return dict(answer, state="ready", items=[media("bili_page", e) for e in visible],
+                    more=multi_page and raw and n < PAGE_MAX)
 
-    def _fetch_bili_page(self, user: int, n: int) -> list[dict]:
-        """B 站网页版首页往下刷到第 n 屏的推荐（fresh_idx、brush 跟着 n 走，和网页一样）。"""
-        data = self._bili_get(user, "/x/web-interface/wbi/index/top/feed/rcmd",
-                              {"web_location": 1430650, "y_num": 4, "fresh_type": 4, "feed_version": "V8",
-                               "fresh_idx_1h": n, "fetch_row": 1 + (n - 1) * 3, "fresh_idx": n, "brush": n,
-                               "homepage_ver": 1, "ps": PAGE_N}, signed=True)
+    def _fetch_bili_page(self, user: int, n: int, tab: str = "rec", seen: set[str] | None = None,
+                         batch: int = 1) -> list[dict]:
+        """B 站推荐 / 热门 / 每周必看 / 分区排行。"""
+        if tab == "popular":
+            data = self._bili_get(user, "/x/web-interface/popular", {"pn": n, "ps": PAGE_N}, signed=True)
+            return bili_popular(data)
+        if tab == "weekly":
+            now = self.monotonic()
+            num = self._weekly_cache[1] if (self._weekly_cache and now - self._weekly_cache[0] < 3600) else 0
+            if not num:
+                listing = self._bili_get(user, "/x/web-interface/popular/series/list", {})
+                rows = listing.get("list") if isinstance(listing, dict) else []
+                first = rows[0] if rows and isinstance(rows[0], dict) else {}
+                num = _int(first.get("number"))
+                if num:
+                    self._weekly_cache = (now, num)
+            if not num:
+                return []
+            data = self._bili_get(user, "/x/web-interface/popular/series/one", {"number": num})
+            return bili_popular(data)
+        if tab in ("tech", "anime"):
+            rids = (36, 188) if tab == "tech" else (181, 1)
+            merged, dup = [], set()
+            for rid in rids:
+                data = self._bili_get(user, "/x/web-interface/ranking/region", {"rid": rid, "day": 3})
+                for e in bili_popular(data):
+                    if e["id"] not in dup:
+                        dup.add(e["id"])
+                        merged.append(e)
+            return merged
+        idx = max(1, batch + n - 1)
+        params = {"web_location": 1430650, "y_num": 4, "fresh_type": 4, "feed_version": "V8",
+                  "fresh_idx_1h": idx, "fetch_row": 1 + (idx - 1) * 3, "fresh_idx": idx, "brush": idx,
+                  "homepage_ver": 1, "ps": PAGE_N}
+        if seen:
+            params["last_showlist"] = ",".join(sorted(seen)[-20:])
+        data = self._bili_get(user, "/x/web-interface/wbi/index/top/feed/rcmd", params, signed=True)
         return bili_rcmd(data)
 
-    def _yt_page(self, caller, next_batch: bool) -> dict:
+    def _prefetch_yt_page2(self, caller, at: float) -> None:
+        try:
+            with self.lock:
+                book = self._yt_pages.get(caller.user)
+                if book is None or book["at"] != at:
+                    return
+                nxt = max(2, self._yt_pool_cursor.get(caller.user, 2))
+                if nxt > YT_PAGE_MAX:
+                    return
+                if nxt in book["pages"]:
+                    nxt += 1
+                if nxt > YT_PAGE_MAX:
+                    return
+                self._yt_pool_cursor[caller.user] = nxt
+            self._yt_more(caller, nxt)
+        except Exception:  # noqa: BLE001 —— 后台预取失败不影响前台
+            pass
+        finally:
+            with self.lock:
+                self._yt_prefetching.discard(caller.user)
+
+    def _yt_page(self, caller, next_batch: bool = False, fresh: bool = False) -> dict:
         answer = {"ok": True, "site": "youtube", "items": [], "loading": False, "more": False, "message": ""}
-        part = self._source(caller, "yt_rec", fresh=next_batch)
+        want_fresh = next_batch or fresh
+        part = self._source(caller, "yt_rec", fresh=want_fresh)
         if part["state"] in ("hidden", "login"):
             return dict(answer, state=part["state"], message=part["message"],
                         **({"need": "youtube"} if part["state"] == "login" else {}))
-        items = self._members_ok(part["items"])
+        base_items = self._filter_hidden(caller, self._members_ok(part["items"]))
+        with self.lock:
+            extra_raw = list(self._yt_pool_extra.get(caller.user, []))
+            prev_batch = self._batches.get((caller.user, "yt_page"))
+            prev_ids = list(prev_batch[1]) if prev_batch is not None else []
+        if extra_raw and want_fresh:
+            have_base = {e["id"] for e in base_items}
+            extra_items = [e for e in self._filter_hidden(caller, self._members_ok(extra_raw))
+                           if e["id"] not in have_base]
+            items = base_items + extra_items
+        else:
+            items = base_items
+        swapped = False
         if items:
-            items, more = self._rotate(caller, "yt_page", items, part.get("at") or 0.0, next_batch, size=YT_PAGE_N)
+            items, more = self._rotate(caller, "yt_page", items, part.get("at") or 0.0, want_fresh, size=YT_PAGE_N)
+            new_ids = [e["id"] for e in items]
+            swapped = bool(prev_ids) and new_ids != prev_ids
+            if swapped:
+                answer["swapped"] = True
             answer["more"] = more
+        if fresh and not swapped and part.get("age") is not None and part["age"] < FRESH_GAP_S and part["state"] != "loading":
+            answer["cooldown"] = max(1, int(FRESH_GAP_S - part["age"]))
+        elif next_batch and not swapped and part.get("age") is not None and part["age"] < FRESH_GAP_S and not answer.get("more"):
+            answer["cooldown"] = max(1, int(FRESH_GAP_S - part["age"]))
+        items = sorted(items, key=lambda e: -(e.get("date") or 0))
         answer["items"] = [media("yt_page", e) for e in items]
         answer["loading"] = part["state"] == "loading"
         answer["page"] = 1
         answer["more"] = bool(items) and YT_PAGE_MAX > 1          # 往下滚接着要第 2 页（_yt_more）
+        start_prefetch = False
+        page_at = part.get("at") or 0.0
         with self.lock:
             book = self._yt_pages.get(caller.user)
-            if book is None or book["at"] != (part.get("at") or 0.0):
-                self._yt_pages[caller.user] = {"at": part.get("at") or 0.0, "pages": {},
-                                               "seen": {e["id"] for e in part["items"]}}
+            if book is None or book["at"] != page_at:
+                book = self._yt_pages[caller.user] = {"at": page_at, "pages": {},
+                                                      "seen": {e["id"] for e in part["items"]}, "raw": {}}
+                self._yt_pool_cursor[caller.user] = 2
+            if swapped:
+                book["seen"].update(e["id"] for e in items)
+            shown_ids = {e["id"] for e in items}
+            unseen_reserve = sum(1 for e in self._yt_pool_extra.get(caller.user, []) if e["id"] not in shown_ids)
+            next_cur = self._yt_pool_cursor.get(caller.user, 2)
+            if (items and self.background and caller.user not in self._yt_prefetching
+                    and (2 not in book["pages"] or (want_fresh and unseen_reserve < YT_PAGE_N and next_cur <= YT_PAGE_MAX))):
+                self._yt_prefetching.add(caller.user)
+                start_prefetch = True
+        if start_prefetch:
+            threading.Thread(target=self._prefetch_yt_page2, args=(caller, page_at),
+                             daemon=True, name="yt-page2-prefetch").start()
         if part["state"] in ("blocked", "error"):
             answer["message"] = part["message"]
         state = "ready" if answer["items"] else "loading" if answer["loading"] \
@@ -729,35 +990,207 @@ class Feeds:
 
     def _yt_more(self, caller, n: int) -> dict:
         """YouTube 页往下的第 n 页：让节点从第 YT_REC_N + (n - 2) × YT_MORE_N + 1 个起接着取 YT_MORE_N 个，去掉第 1 页
-        和前面几页已经有的、看过的。在这个请求里等节点取完（十来秒，页面上是骨架）。"""
+        和前面几页已经有的、看过的。用按用户的锁避免预取线程和前台滚动请求同时抢第 2 页导致去重清空。"""
         answer = {"ok": True, "site": "youtube", "page": n, "items": [], "loading": False, "more": False,
                   "message": ""}
         avail, message = self._youtube(caller)
         if avail != "ok":
             return dict(answer, state=avail, message=message, **({"need": "youtube"} if avail == "login" else {}))
         with self.lock:
-            book = self._yt_pages.get(caller.user)
-            found = book["pages"].get(n) if book is not None else None
-        if book is None or n > YT_PAGE_MAX or (found is None and n > 2 and n - 1 not in book["pages"]):
-            return dict(answer, state="ready")                  # 先要第 1 页；一页一页往下
-        if found is None:
-            try:
-                items = self._youtube_feed("rec", start=YT_REC_N + (n - 2) * YT_MORE_N + 1, count=YT_MORE_N)
-            except FeedError as error:
-                return dict(answer, state=error.state, message=error.message,
-                            **({"need": "youtube"} if error.state == "login" else {}))
-            watched = self._watched_ids(caller)
-            items = self._members_ok(items)
+            lock = self._yt_page_locks.setdefault(caller.user, threading.Lock())
+        with lock:
             with self.lock:
-                found = [e for e in items if e["id"] not in book["seen"] and e["id"] not in watched]
-                book["seen"].update(e["id"] for e in items)
-                book["pages"][n] = found
-                # 一个新的都没有（到头了，或者节点太旧、不认得 start，又给了前面那些）：不再往下要。
-                book.setdefault("raw", {})[n] = bool(found)
-        with self.lock:
-            raw = book.get("raw", {}).get(n, True)
-        return dict(answer, state="ready", items=[media("yt_page", e) for e in found],
+                book = self._yt_pages.get(caller.user)
+                if book is None and n == 2:
+                    cached = self._cache.get((caller.user, "yt_rec"))
+                    if cached is not None:
+                        book = self._yt_pages[caller.user] = {
+                            "at": cached[0], "pages": {},
+                            "seen": {e["id"] for e in cached[1]}, "raw": {},
+                        }
+                found = book["pages"].get(n) if book is not None else None
+            if book is None or n > YT_PAGE_MAX or (found is None and n > 2 and n - 1 not in book["pages"]):
+                return dict(answer, state="ready")                  # 先要第 1 页；一页一页往下
+            if found is None:
+                try:
+                    items = self._youtube_feed("rec", start=YT_REC_N + (n - 2) * YT_MORE_N + 1, count=YT_MORE_N)
+                except FeedError as error:
+                    return dict(answer, state=error.state, message=error.message,
+                                **({"need": "youtube"} if error.state == "login" else {}))
+                watched = self._watched_ids(caller)
+                items = self._members_ok(items)
+                with self.lock:
+                    found = [e for e in items if e["id"] not in book["seen"] and e["id"] not in watched]
+                    book["seen"].update(e["id"] for e in items)
+                    book["pages"][n] = found
+                    # 一个新的都没有（到头了，或者节点太旧、不认得 start，又给了前面那些）：不再往下要。
+                    book.setdefault("raw", {})[n] = bool(found)
+                    if found:
+                        pool = self._yt_pool_extra.setdefault(caller.user, [])
+                        pool_ids = {e["id"] for e in pool}
+                        for e in found:
+                            if e["id"] not in pool_ids:
+                                pool.append(e)
+                                pool_ids.add(e["id"])
+                        if len(pool) > 240:
+                            self._yt_pool_extra[caller.user] = pool[-240:]
+            with self.lock:
+                raw = book.get("raw", {}).get(n, True)
+                current_ids = set(self._batches.get((caller.user, "yt_page"), (0, []))[1])
+        visible = sorted([e for e in self._filter_hidden(caller, found) if e["id"] not in current_ids],
+                         key=lambda e: -(e.get("date") or 0))
+        return dict(answer, state="ready", items=[media("yt_page", e) for e in visible],
                     more=raw and n < YT_PAGE_MAX)
+
+    def _yt_history_page(self, caller, n: int, fresh: bool = False) -> dict:
+        """GET /api/feeds/history?site=youtube&page=<n>[&fresh=1]：YouTube 观看记录分页与刷新。"""
+        answer = {"ok": True, "site": "youtube", "page": max(1, n), "items": [], "loading": False,
+                  "more": False, "message": "", "writeback": self.store.settings(caller.user)["writeback"]}
+        avail, message = self._youtube(caller)
+        if avail != "ok":
+            return dict(answer, state=avail, message=message, **({"need": "youtube"} if avail == "login" else {}))
+        with self.lock:
+            lock = self._yt_hist_locks.setdefault(caller.user, threading.Lock())
+        with lock:
+            if n <= 1:
+                part = self._source(caller, "yt_history", fresh=fresh)
+                if fresh and part.get("age") is not None and part["age"] < FRESH_GAP_S and part["state"] != "loading":
+                    answer["cooldown"] = max(1, int(FRESH_GAP_S - part["age"]))
+                page_at = part.get("at") or 0.0
+                with self.lock:
+                    book = self._yt_hist_pages.get(caller.user)
+                    if book is None or book["at"] != page_at:
+                        self._yt_hist_pages[caller.user] = {
+                            "at": page_at, "pages": {},
+                            "seen": {e["id"] for e in part["items"]}, "raw": {},
+                        }
+                items = part["items"]
+                if part.get("age") is not None:
+                    answer["age"] = int(part["age"])
+                answer["loading"] = part["state"] == "loading"
+                if part["state"] in ("blocked", "error"):
+                    answer["message"] = part["message"]
+                state = "ready" if items else "loading" if answer["loading"] \
+                    else part["state"] if part["state"] in ("blocked", "error") else "ready"
+                return dict(answer, state=state, page=1, more=bool(items) and YT_PAGE_MAX > 1,
+                            items=[media("yt_history", e) for e in items])
+            with self.lock:
+                book = self._yt_hist_pages.get(caller.user)
+                if book is None and n == 2:
+                    cached = self._cache.get((caller.user, "yt_history"))
+                    if cached is not None:
+                        book = self._yt_hist_pages[caller.user] = {
+                            "at": cached[0], "pages": {},
+                            "seen": {e["id"] for e in cached[1]}, "raw": {},
+                        }
+                found = book["pages"].get(n) if book is not None else None
+            if book is None or n > YT_PAGE_MAX or (found is None and n > 2 and n - 1 not in book["pages"]):
+                return dict(answer, state="ready", page=n, items=[], more=False)
+            if found is None:
+                try:
+                    items = self._youtube_feed("history", start=YT_FEED_N + (n - 2) * YT_MORE_N + 1, count=YT_MORE_N)
+                except FeedError as error:
+                    return dict(answer, state=error.state, message=error.message,
+                                **({"need": "youtube"} if error.state == "login" else {}))
+                with self.lock:
+                    found = [e for e in items if e["id"] not in book["seen"]]
+                    book["seen"].update(e["id"] for e in items)
+                    book["pages"][n] = found
+                    book.setdefault("raw", {})[n] = bool(found)
+            with self.lock:
+                raw = book.get("raw", {}).get(n, True)
+            return dict(answer, state="ready", page=n, more=raw and n < YT_PAGE_MAX,
+                        items=[media("yt_history", e) for e in found])
+
+    def _updates_page(self, caller, n: int, fresh: bool = False) -> dict:
+        """GET /api/feeds/page?site=updates&page=<n>[&fresh=1]：关注的更新（B 站动态 offset + YouTube 订阅 start）。"""
+        with self.lock:
+            lock = self._updates_locks.setdefault(caller.user, threading.Lock())
+        with lock:
+            if n <= 1:
+                r = self.row(caller, "updates", fresh=fresh)
+                if r["state"] in ("hidden", "login"):
+                    return dict(r, site="updates", page=1, more=False)
+                with self.lock:
+                    bili_cur = self._bili_dyn_cursor.get(caller.user) or ("", False)
+                    bili_cached = self._cache.get((caller.user, "bili_dyn"))
+                    yt_cached = self._cache.get((caller.user, "yt_subs"))
+                    seen = {(e["site"], e["id"]) for e in (bili_cached[1] if bili_cached else [])}
+                    seen |= {(e["site"], e["id"]) for e in (yt_cached[1] if yt_cached else [])}
+                    bili_more = self._bili(caller.user)[0] == "ok" and bool(bili_cur[0]) and bool(bili_cur[1])
+                    yt_more = self._youtube(caller)[0] == "ok"
+                    self._updates_pages[caller.user] = {
+                        "bili_offset": bili_cur[0], "bili_more": bili_more, "yt_more": yt_more,
+                        "seen": seen, "pages": {}, "raw": {},
+                    }
+                return dict(r, site="updates", page=1, more=bool(r["items"]) and (bili_more or yt_more))
+            answer = {"ok": True, "site": "updates", "page": n, "items": [], "loading": False,
+                      "more": False, "message": ""}
+            with self.lock:
+                book = self._updates_pages.get(caller.user)
+                if book is None and n == 2:
+                    bili_cur = self._bili_dyn_cursor.get(caller.user) or ("", False)
+                    bili_cached = self._cache.get((caller.user, "bili_dyn"))
+                    yt_cached = self._cache.get((caller.user, "yt_subs"))
+                    seen = {(e["site"], e["id"]) for e in (bili_cached[1] if bili_cached else [])}
+                    seen |= {(e["site"], e["id"]) for e in (yt_cached[1] if yt_cached else [])}
+                    bili_more = self._bili(caller.user)[0] == "ok" and bool(bili_cur[0]) and bool(bili_cur[1])
+                    yt_more = self._youtube(caller)[0] == "ok"
+                    if bili_cached is not None or yt_cached is not None:
+                        book = self._updates_pages[caller.user] = {
+                            "bili_offset": bili_cur[0], "bili_more": bili_more, "yt_more": yt_more,
+                            "seen": seen, "pages": {}, "raw": {},
+                        }
+                found = book["pages"].get(n) if book is not None else None
+            if book is None or n > PAGE_MAX or (found is None and n > 2 and n - 1 not in book["pages"]):
+                return dict(answer, state="ready")
+            if found is None:
+                raw_items: list[dict] = []
+                last_err: FeedError | None = None
+                if book["bili_more"] and book["bili_offset"]:
+                    try:
+                        data = self._bili_get(
+                            caller.user, "/x/polymer/web-dynamic/v1/feed/all",
+                            {"type": "video", "offset": book["bili_offset"], "page": n,
+                             "timezone_offset": -480, "features": "itemOpusStyle"},
+                            signed=True,
+                        )
+                        off = str(data.get("offset") or "")
+                        book["bili_offset"] = off
+                        book["bili_more"] = bool(data.get("has_more")) and bool(off)
+                        raw_items.extend(bili_dynamic(data))
+                    except FeedError as error:
+                        last_err = error
+                        book["bili_more"] = False
+                if book["yt_more"] and n <= YT_PAGE_MAX:
+                    try:
+                        yt_items = self._youtube_feed("subs", start=YT_FEED_N + (n - 2) * YT_MORE_N + 1,
+                                                      count=YT_MORE_N)
+                        new_yt = [e for e in yt_items if (e["site"], e["id"]) not in book["seen"]]
+                        if not new_yt:
+                            book["yt_more"] = False
+                        raw_items.extend(new_yt)
+                    except FeedError as error:
+                        last_err = error
+                        book["yt_more"] = False
+                if not raw_items and last_err is not None and not book["bili_more"] and not book["yt_more"]:
+                    return dict(answer, state=last_err.state, message=last_err.message)
+                raw_items = self._members_ok(raw_items)
+                with self.lock:
+                    found = []
+                    for e in raw_items:
+                        k = (e["site"], e["id"])
+                        if k not in book["seen"]:
+                            book["seen"].add(k)
+                            found.append(e)
+                    found.sort(key=lambda e: -(e.get("date") or 0))
+                    book["pages"][n] = found
+                    book.setdefault("raw", {})[n] = bool(found)
+            with self.lock:
+                raw = book.get("raw", {}).get(n, False)
+                has_more = (book["bili_more"] or book["yt_more"]) and raw and n < PAGE_MAX
+        visible = self._filter_hidden(caller, found)
+        return dict(answer, state="ready", items=[media("updates", e) for e in visible], more=has_more)
 
     # ---- 会员专享（YouTube） ----
 
@@ -970,11 +1403,27 @@ class Feeds:
         return keys
 
     def _fetch_bili_rec(self, user: int) -> list[dict]:
-        data = self._bili_get(user, "/x/web-interface/wbi/index/top/feed/rcmd",
-                              {"web_location": 1430650, "y_num": 4, "fresh_type": 4, "feed_version": "V8",
-                               "fresh_idx_1h": 1, "fetch_row": 1, "fresh_idx": 1, "brush": 1, "homepage_ver": 1,
-                               "ps": BILI_REC_N}, signed=True)
-        return bili_rcmd(data)
+        with self.lock:
+            idx = self._bili_rec_idx.get(user, 1)
+            prev_seen = list(self._bili_rec_seen.get(user, []))
+        params = {"web_location": 1430650, "y_num": 4, "fresh_type": 4, "feed_version": "V8",
+                  "fresh_idx_1h": idx, "fetch_row": 1 + (idx - 1) * 3, "fresh_idx": idx, "brush": idx,
+                  "homepage_ver": 1, "ps": BILI_REC_N}
+        if prev_seen:
+            params["last_showlist"] = ",".join(prev_seen[-20:])
+        data = self._bili_get(user, "/x/web-interface/wbi/index/top/feed/rcmd", params, signed=True)
+        items = bili_rcmd(data)
+        if items:
+            with self.lock:
+                seen_list = self._bili_rec_seen.setdefault(user, [])
+                have = set(seen_list)
+                for e in items:
+                    if e["id"] not in have:
+                        seen_list.append(e["id"])
+                        have.add(e["id"])
+                if len(seen_list) > 60:
+                    self._bili_rec_seen[user] = seen_list[-60:]
+        return items
 
     def _fetch_bili_history(self, user: int) -> list[dict]:
         data = self._bili_get(user, "/x/web-interface/history/cursor", {"ps": BILI_HISTORY_N, "type": "all"})
@@ -998,8 +1447,11 @@ class Feeds:
     # ---- 「片库 → 历史」、搜索标注 ----
 
     def history_page(self, caller, query: dict) -> dict:
-        """GET /api/feeds/history：没有游标是第一页（和首页那一排同一份缓存，fresh 时至少隔 FRESH_GAP_S 秒
-        重新取，在这个线程里取完再回答）；带着游标（max、view_at、business）是往下的一页，每次都去问 B 站。"""
+        """GET /api/feeds/history：B 站观看记录按游标翻页；?site=youtube&page=<n> 走 YouTube 观看记录分页与刷新。"""
+        if str(query.get("site") or "") == "youtube":
+            raw_n = str(query.get("page") or "1")
+            n = int(raw_n) if raw_n.isdigit() and len(raw_n) < 4 else 0
+            return self._yt_history_page(caller, n, fresh=query.get("fresh") == "1")
         answer = {"ok": True, "items": [], "more": None, "message": "",
                   "writeback": self.store.settings(caller.user)["writeback"]}
         avail, message = self._bili(caller.user)
@@ -1020,13 +1472,19 @@ class Feeds:
             items, more = bili_history(data), history_cursor(data)
             state = "ready"
         else:
-            part = self._source(caller, "bili_history", query.get("fresh") == "1", sync=True)
+            want_fresh = query.get("fresh") == "1"
+            with self.lock:
+                prev = self._cache.get((caller.user, "bili_history"))
+                prev_age = (self.monotonic() - prev[0]) if prev is not None else None
+            part = self._source(caller, "bili_history", want_fresh, sync=True)
             items, state = part["items"], part["state"]
             with self.lock:
                 more = self._history_more.get(caller.user)
             answer["message"] = part["message"]
             if part.get("age") is not None:
                 answer["age"] = int(part["age"])
+            if want_fresh and prev_age is not None and prev_age < FRESH_GAP_S and state != "loading":
+                answer["cooldown"] = max(1, int(FRESH_GAP_S - prev_age))
         return dict(answer, state=state, more=more if items else None,
                     items=[media("bili_history", e) for e in items])
 
@@ -1054,6 +1512,8 @@ class Feeds:
         data = self._bili_get(user, "/x/polymer/web-dynamic/v1/feed/all",
                               {"type": "video", "page": 1, "timezone_offset": -480, "features": "itemOpusStyle"},
                               signed=True)
+        with self.lock:
+            self._bili_dyn_cursor[user] = (str(data.get("offset") or ""), bool(data.get("has_more")))
         return bili_dynamic(data)
 
     # ---- YouTube ----
@@ -1119,12 +1579,27 @@ class Feeds:
                 self._cache.pop(key, None)
             for key in [k for k in self._errors if k[1].startswith("yt")]:
                 self._errors.pop(key, None)
+            self._yt_pages.clear()
+            self._yt_pool_extra.clear()
+            self._yt_pool_cursor.clear()
+            self._yt_hist_pages.clear()
+            self._updates_pages.clear()
 
     def _drop(self, user: int, prefix: str) -> None:
         with self.lock:
             for table in (self._cache, self._errors, self._batches):
                 for key in [k for k in table if k[0] == user and k[1].startswith(prefix)]:
                     table.pop(key, None)
+            if not prefix or prefix == "bili":
+                self._bili_dyn_cursor.pop(user, None)
+                self._bili_rec_seen.pop(user, None)
+                self._updates_pages.pop(user, None)
+            if not prefix or prefix == "yt":
+                self._yt_pages.pop(user, None)
+                self._yt_pool_extra.pop(user, None)
+                self._yt_pool_cursor.pop(user, None)
+                self._yt_hist_pages.pop(user, None)
+                self._updates_pages.pop(user, None)
 
     def forget(self, user: int) -> None:
         """删用户：他的设置、关注和缓存都删掉。"""
@@ -1309,7 +1784,7 @@ def caller_of(handler, relay):
 
 
 def get(handler, relay, path: str) -> bool:
-    if path not in (PREFIX, PREFIX + "/row", PREFIX + "/history", PREFIX + "/page"):
+    if path not in (PREFIX, PREFIX + "/row", PREFIX + "/history", PREFIX + "/page", PREFIX + "/dismissed"):
         return False
     caller = caller_of(handler, relay)
     if caller is None:
@@ -1318,13 +1793,16 @@ def get(handler, relay, path: str) -> bool:
     feeds = relay.account_feeds
     if path == PREFIX:
         handler._json(feeds.overview(caller))
+    elif path == PREFIX + "/dismissed":
+        handler._json(feeds.dismissed_list(caller))
     elif path == PREFIX + "/history":
         handler._json(feeds.history_page(caller, handler._query()))
     elif path == PREFIX + "/page":
         query = handler._query()
         n = query.get("page") or "1"
         handler._json(feeds.page(caller, query.get("site") or "", int(n) if n.isdigit() and len(n) < 4 else 0,
-                                 fresh=query.get("fresh") == "1", next_batch=query.get("next") == "1"))
+                                 fresh=query.get("fresh") == "1", next_batch=query.get("next") == "1",
+                                 tab=query.get("tab") or "rec"))
     else:
         query = handler._query()
         handler._json(feeds.row(caller, query.get("id") or "", fresh=query.get("fresh") == "1",
@@ -1350,7 +1828,7 @@ def read_body(handler) -> dict | None:
 
 
 def post(handler, relay, path: str) -> bool:
-    if path != PREFIX + "/settings":
+    if path not in (PREFIX + "/settings", PREFIX + "/dismiss"):
         return False
     body = read_body(handler)
     caller = caller_of(handler, relay)
@@ -1360,5 +1838,8 @@ def post(handler, relay, path: str) -> bool:
     if body is None:
         handler._json({"ok": False, "error": "请求格式不对"}, 400)
         return True
-    handler._json(relay.account_feeds.set_settings(caller, body))
+    if path == PREFIX + "/dismiss":
+        handler._json(relay.account_feeds.dismiss(caller, body))
+    else:
+        handler._json(relay.account_feeds.set_settings(caller, body))
     return True

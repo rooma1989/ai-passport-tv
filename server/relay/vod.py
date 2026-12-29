@@ -229,6 +229,7 @@ class VodSession:
         self._media = source.first
         self._resolved = clock() if source.first is not None else 0.0
         self._lock = threading.Lock()
+        self._refresh_lock = threading.Lock()
         self._conns: list[_Conn] = []
         # 一共转了多少字节（给日志和测试看）。
         self.sent = 0
@@ -245,15 +246,25 @@ class VodSession:
             return bool(self._conns)
 
     def media(self, refresh: bool = False) -> Media:
-        """现在用的地址；refresh 或者取到太久了就重新取（可能抛 SourceError、NotPlayable）。"""
+        """现在用的地址；refresh 或者取到太久了就重新取（可能抛 SourceError、NotPlayable）。
+        并发的两个请求同时 refresh（例如 DASH 的画面和声音轨同时遇到 403）只重取一次。"""
         with self._lock:
+            prev = self._media
             stale = self._media is None or self.clock() - self._resolved > self.source.refresh_s
         if not refresh and not stale:
-            return self._media
-        fresh = self.source.resolve()
-        with self._lock:
-            self._media, self._resolved = fresh, self.clock()
-        return fresh
+            return prev
+        with self._refresh_lock:
+            with self._lock:
+                cur = self._media
+                stale = cur is None or self.clock() - self._resolved > self.source.refresh_s
+            if refresh and cur is not prev and cur is not None:
+                return cur
+            if not refresh and not stale:
+                return cur
+            fresh = self.source.resolve()
+            with self._lock:
+                self._media, self._resolved = fresh, self.clock()
+            return fresh
 
     def admit(self, sock, limit: int = MAX_CONNECTIONS) -> _Conn:
         conn = _Conn(sock)

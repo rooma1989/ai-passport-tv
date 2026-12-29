@@ -42,7 +42,7 @@ BROWSE_TIMEOUT_S = 25.0
 SUBSCRIPTIONS_TIMEOUT_S = 260
 # 账号的推荐、观看记录、订阅的新视频（accountfeeds.py）：节点跑一次 yt-dlp，经代理要十几到几十秒。
 FEED_TIMEOUT_S = 150
-FEED_KINDS = ("rec", "history", "subs")
+FEED_KINDS = ("rec", "history", "subs", "watchlater", "liked")
 # 电脑上点播取格式（/yt/formats）：没缓存时节点要跑一次 yt-dlp。
 FORMATS_TIMEOUT_S = 90
 
