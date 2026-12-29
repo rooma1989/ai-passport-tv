@@ -11,6 +11,9 @@
 - **视频收藏与盘搜网盘资源搜索/转存**（`server/relay/favorites.py`、`server/relay/pansou.py`）。新增按用户保存的本地收藏（`favorites/<id>.json`），支持对接 B 站收藏夹/点赞与 YouTube 稍后再看/赞过的视频；新增可换源的 PanHub / fish2018/pansou 网盘搜索与影视广场（配置存 `pansou.json`），支持扫码转存分享链接。
 - **片库防屏蔽/拼音文件名清洗、重扫优先刮削与一键手动匹配海报**（`server/relay/library.py`、`libmeta.py`、电脑版）。增强防和谐/拼音混淆文件名清洗规则，重新扫描时优先刮削新增及未匹配条目，并提供一键手动海报/资料匹配（手动归集保存在 `library-assign.json`）。
 - **播放器追剧体验升级与备份范围扩展**（电脑版、`server/selfhost/backup.py`）。新增跳过片头片尾记忆、外挂 `.srt`/`.ass`/`.vtt` 字幕加载与时间偏移/字号调节，以及连播倒计时卡片。扩展「导出 / 恢复全部设置」覆盖 `library-assign.json`、`dismissed-continue.json`、`pansou.json`、`favorites/`、`cnplat/`（仅观看记录、点赞与登录状态标记，不含原始 cookies）和 `websites/sites.json`；`websites/cookies/*.txt` 仅在勾选「含登录信息」时才会备份。
+- **多音轨切换、自动字幕发现、倍速/比例/截图与剧场窗实时进度**（`server/relay/library.py`、`cnplat.py`、`web.py`、电脑版）。片库多音轨视频支持播放器内切换音轨（非默认音轨自动走 remux）；单片目录自动挂载同目录异名字幕及 `Subs/`、`Subtitles/` 子目录字幕；新增按住 `→` 或画面右侧长按临时 `2×` 倍速、画面比例切换（原始 / 铺满 / `16:9` / `21:9`）与 `S` 键一键截图；剧场窗每 30 秒及关窗时自动回写播放进度到首页「继续观看」。
+- **macOS 原生系统集成**（`macos/RooTVApp`）。接管键盘媒体键与控制中心「正在播放」（`MediaPlayer`），菜单栏新增动态「正在播放 / 暂停 / 下一集 / 前置播放窗口」迷你播控，新增无需辅助功能权限的 Carbon 全局快捷键（`⌘⇧P` 暂停/继续、`⌘⇧H` 老板键隐藏/唤回），合盖休眠唤醒自动恢复连接；剧场窗自动记忆位置尺寸并清理常见推广浮窗。
+- **找片闭环、待整理批量归集与手机端播放队列**（`server/relay/pcremote.py`、电脑版、手机遥控）。豆瓣详情与榜单卡片支持一键「网盘找片」直达盘搜；搜索新增历史记录与「同名聚合比源」对比卡片；「待整理」新增多选批量归集与自动剧名猜测；手机遥控器新增「电脑播放队列」列表与右键「加入电脑队列」（`queue_add` / `queue_play`）。
 
 - **原生 macOS 桌面窗口 App**（`macos/RooTVApp`、`tools/run_macos_app.sh`）。Mac 版现在可以作为独立桌面窗口运行（基于 Swift + WKWebView），拥有 Dock 图标、完整原生菜单（支持快捷键复制粘贴、全屏、手机遥控二维码弹窗）、轻量状态栏菜单、应用内网页视频直链嗅探窗口（`WebSniffWindowController.swift`）以及原生全屏与可拖拽置顶画中画，刷固件时会自动唤起 Chrome / Edge。
 - **片库重整与海报识别升级**（电脑版与后端）。打开「片库」默认进入「我的片库」，来源/网盘/TMDB/缓存开关收纳进「管理片库」面板；新增**文件夹**、**最近加入**视图（`GET /api/library/browse`、`GET /api/library/recent`），支持从首页与搜索结果直达文件所在目录；未归集的零散文件收进「待整理」页不再挤占主海报墙。片名解析升级至 `PARSE_VERSION = 11`：剥离字幕组/地区/上传者标签、解开全方括号剧名目录、还原拆字防屏蔽与叠词空格、保留同目录多清晰度电影版本、自动归并同前缀剧集与跨季中文目录，并在 `libmeta.pick()` 中加入安全的电视剧季数后缀兜底。

@@ -244,6 +244,7 @@
           </div></header>
         <label class="bigsearch"><span data-ic="search" data-ics="22"></span>
           <input type="search" id="bsQuery" placeholder="搜 B 站视频、影视剧、番剧、UP 主，或粘贴视频链接" maxlength="300" autocomplete="off" spellcheck="false" aria-label="搜索或粘贴链接"></label>
+        <div class="shist" id="searchHist" hidden></div>
         <div id="linkHit" hidden></div>
         <div class="agg" id="aggHits" hidden></div>
         <div class="chips noguest" id="bsKinds" role="group" aria-label="搜什么">
@@ -528,11 +529,14 @@
           <button class="pcb" id="pcMute" aria-label="静音" title="静音（M）" data-ic="vol"></button>
           <input type="range" id="pcVol" min="0" max="1" step="0.05" value="1" aria-label="音量">
           <button class="pctxt" id="pcSkip" aria-haspopup="menu" aria-label="跳过片头片尾" title="跳过片头片尾" hidden>跳过</button>
+          <button class="pctxt" id="pcAudio" aria-haspopup="menu" aria-label="音轨" title="音轨" hidden>音轨</button>
           <button class="pctxt" id="pcSubs" aria-haspopup="menu" aria-label="字幕" title="字幕（C）" hidden>字幕</button>
           <input type="file" id="pcSubFile" accept=".srt,.ass,.ssa,.vtt" hidden>
           <button class="pctxt" id="pcRate" aria-haspopup="menu" aria-label="播放速度" title="播放速度（&lt; &gt;）" hidden>1×</button>
           <button class="pctxt" id="pcQuality" aria-haspopup="menu" aria-label="清晰度" title="清晰度" hidden>720P</button>
+          <button class="pctxt" id="pcAspect" aria-label="画面比例" title="画面比例">原始</button>
           <button class="pctxt" id="pcPartsBtn" aria-haspopup="dialog" title="选集（E）">选集</button>
+          <button class="pcb" id="pcShot" aria-label="截图" title="截图（S）" data-ic="camera"></button>
           <button class="pcb" id="pcPip" aria-label="画中画" title="画中画（P）" data-ic="pip" hidden></button>
           <button class="pcb" id="pcFull" aria-label="全屏" title="全屏（F）" data-ic="full"></button>
         </div>
@@ -618,6 +622,7 @@
             </div>
             <div class="rpc-rate"><span>倍速</span><span class="seg" id="rPcRateSeg" role="group" aria-label="播放速度"></span></div>
           </div>
+          <details class="rpc-queue" id="rPcQueue" hidden></details>
           <div class="dials off" id="dials">
             <label class="dial"><span class="ico" data-ic="vol"></span><span>音量</span><input type="range" id="vol" min="0" max="100" step="10" value="0" aria-label="音量"><b id="volv">--</b></label>
             <div class="dial tvonly"><span class="ico" data-ic="sun"></span><span>亮度</span><span class="seg" id="briSeg" role="group" aria-label="亮度"></span><b id="briv">--</b></div>
