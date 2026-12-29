@@ -386,6 +386,7 @@ class SubtitleTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name) / "v"
         lib_base.touch(root / "Movie (2020).mkv", b"x")
+        lib_base.touch(root / "OtherMovie (2020).mkv", b"x")
         lib_base.touch(root / "Movie (2020).zh.srt", b"1")
         lib_base.touch(root / "Movie (2020).简体.ass", b"1")
         lib_base.touch(root / "Movie (2020).srt", b"1")
@@ -393,7 +394,7 @@ class SubtitleTests(unittest.TestCase):
         lib_base.touch(root / "Movie (2020).nfo", b"<movie/>")
         lib = lib_base.quiet(Path(tmp.name) / "data")
         self.assertTrue(lib.add({"kind": "local", "path": str(root)})["ok"])
-        item = lib.items()[0]
+        item = next(x for x in lib.items() if x["path"] == "Movie (2020).mkv")
         self.assertEqual(item["subs"], ["Movie (2020).srt", "Movie (2020).zh.srt", "Movie (2020).简体.ass"])
         tracks = library.subtitle_tracks(item, {"streams": [s(2, "subtitle", "ass", lang="eng"),
                                                             s(3, "subtitle", "hdmv_pgs_subtitle", lang="chi")]})

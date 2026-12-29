@@ -1332,6 +1332,24 @@ _LANGS = {"chi": "中文", "zho": "中文", "zh": "中文", "chs": "简体中文
           "ger": "德文", "deu": "德文", "de": "德文", "spa": "西班牙文", "es": "西班牙文", "rus": "俄文", "ru": "俄文",
           "ita": "意大利文", "it": "意大利文", "por": "葡萄牙文", "pt": "葡萄牙文", "tha": "泰文", "th": "泰文",
           "und": ""}
+_AUDIO_LANGS = {
+    **_LANGS,
+    "chi": "国语", "zho": "国语", "zh": "国语", "cmn": "国语", "zh-cn": "国语",
+    "chs": "国语", "zh-hans": "国语", "mandarin": "国语",
+    "yue": "粤语", "cantonese": "粤语", "zh-hk": "粤语",
+    "zh-tw": "台配", "cht": "中文", "zh-hant": "中文",
+    "eng": "英语", "en": "英语",
+    "jpn": "日语", "ja": "日语", "jp": "日语",
+    "kor": "韩语", "ko": "韩语",
+    "fre": "法语", "fra": "法语", "fr": "法语",
+    "ger": "德语", "deu": "德语", "de": "德语",
+    "spa": "西班牙语", "es": "西班牙语",
+    "rus": "俄语", "ru": "俄语",
+    "ita": "意大利语", "it": "意大利语",
+    "por": "葡萄牙语", "pt": "葡萄牙语",
+    "tha": "泰语", "th": "泰语",
+}
+_SUB_DIRS = frozenset({"subs", "subtitles"})
 _STREAM = re.compile(r"^\s*Stream #0:(\d+)(?:\[[^\]]*\])?(?:\(([^)]*)\))?: (Video|Audio|Subtitle|Attachment|Data): "
                      r"([A-Za-z0-9_]+)(?: \(([^)]*)\))?(.*)$")
 _DURATION = re.compile(r"Duration: (?:(\d+):(\d+):(\d+(?:\.\d+)?)|N/A)(?:, start: (-?\d+(?:\.\d+)?))?")
@@ -1511,22 +1529,93 @@ def first_video(media: dict | None) -> dict | None:
     return next((s for s in (media or {}).get("streams") or [] if s.get("t") == "video" and not s.get("pic")), None)
 
 
-def audio_choice(media: dict | None, ext: str) -> tuple[dict | None, bool]:
-    """放哪一路声音、能不能直接复制：有 AAC 的挑 AAC（默认的那路优先，否则第一路 AAC），直接复制（ADTS 的容器除外）；
-    没有时挑默认的那一路（没有默认的就第一路），转成 AAC 立体声（很便宜）。没有声音时 (None, False)。"""
+def _channel_label(channels: int) -> str:
+    if channels == 1:
+        return "单声道"
+    if channels == 2:
+        return "立体声"
+    if channels == 6:
+        return "5.1"
+    if channels == 8:
+        return "7.1"
+    return f"{channels}声道" if channels > 0 else ""
+
+
+def audio_label(row: dict) -> str:
+    """音轨菜单里的一项：「国语 · AAC · 立体声」「日语 · EAC3 · 5.1」。"""
+    lang_code = (row.get("lang") or "").strip()
+    lang = _AUDIO_LANGS.get(lang_code.casefold(), lang_code)
+    title = (row.get("title") or "").strip()
+    parts: list[str] = []
+    head = title or lang or f"音轨 {row['n'] + 1}"
+    parts.append(head)
+    if title and lang and lang not in title:
+        parts.append(lang)
+    codec = (row.get("codec") or "").strip().upper()
+    joined_cf = " ".join(parts).casefold()
+    if codec and codec.casefold() not in joined_cf:
+        parts.append(codec)
+    ch = _channel_label(int(row.get("channels") or 0))
+    if ch and ch not in " ".join(parts):
+        parts.append(ch)
+    return " · ".join(parts)[:60]
+
+
+def audio_tracks(media: dict | None) -> list[dict]:
+    """这个视频的所有音轨（按流的顺序）。每条 {n, stream, codec, lang, title, channels, def, label}。"""
+    rows = []
+    for s in (media or {}).get("streams") or []:
+        if s.get("t") == "audio":
+            row = {
+                "n": len(rows),
+                "stream": s["i"],
+                "codec": s.get("c") or "",
+                "lang": s.get("lang") or "",
+                "title": s.get("title") or "",
+                "channels": int(s.get("ch") or 0),
+                "def": bool(s.get("def")),
+            }
+            row["label"] = audio_label(row)
+            rows.append(row)
+    return rows
+
+
+def audio_index(media: dict | None, decision: dict) -> int:
+    """本次播放选中的音轨在 audio_tracks(media) 里的序号 n（direct 时浏览器放第一路，为 0）。"""
+    tracks = audio_tracks(media)
+    if not tracks:
+        return 0
+    if decision.get("how") == "direct":
+        return 0
+    stream_i = decision.get("audio")
+    if stream_i is not None:
+        for t in tracks:
+            if t["stream"] == stream_i:
+                return t["n"]
+    return next((t["n"] for t in tracks if t.get("def")), 0)
+
+
+def audio_choice(media: dict | None, ext: str, audio: int | None = None) -> tuple[dict | None, bool]:
+    """放哪一路声音、能不能直接复制：显式指定合法序号时挑那一路；否则有 AAC 的挑 AAC（默认的那路优先，否则第一路 AAC），
+    直接复制（ADTS 的容器除外）；没有时挑默认的那一路（没有默认的就第一路），转成 AAC 立体声（很便宜）。没有声音时 (None, False)。"""
     audios = [s for s in (media or {}).get("streams") or [] if s.get("t") == "audio"]
     if not audios:
         return None, False
+    if isinstance(audio, int) and not isinstance(audio, bool) and 0 <= audio < len(audios):
+        picked = audios[audio]
+        return picked, picked.get("c") == "aac" and ext not in ADTS_CONTAINERS
     aac = [s for s in audios if s.get("c") == "aac"]
     if aac:
         return next((s for s in aac if s.get("def")), aac[0]), ext not in ADTS_CONTAINERS
     return next((s for s in audios if s.get("def")), audios[0]), False
 
 
-def plan(media: dict | None, ext: str, caps=None, remote: bool = False, remux: bool = False) -> dict:
+def plan(media: dict | None, ext: str, caps=None, remote: bool = False, remux: bool = False,
+         audio: int | None = None) -> dict:
     """这一次在电脑上怎么放（按探测的结果和页面报的能力）：
     - how "direct"：浏览器按 Range 直接放原文件（不起 ffmpeg）。只在容器是 mp4 / m4v / mov、画面浏览器放得了、
-      第一路声音是 AAC / MP3（或者没有声音）时；网盘上的文件有内嵌文字字幕时也不直接放（字幕要边放边抽）。
+      第一路声音是 AAC / MP3（或者没有声音）时；网盘上的文件有内嵌文字字幕时也不直接放（字幕要边放边抽）；
+      多音轨容器显式选中了非第一路音轨时也不直接放（<video> 只放第一路）。
     - how "remux"：经 watch.py 封装成分片 MP4：video / audio 是要的那两路的序号，vcopy 画面只换封装（否则转成
       H.264），tag 是 "hvc1"（HEVC 只换封装时），acopy 声音直接复制（否则转成 AAC）。字幕、附件从不放进去。
     - how "none"：文件里没有能放的画面和声音。
@@ -1540,21 +1629,27 @@ def plan(media: dict | None, ext: str, caps=None, remote: bool = False, remux: b
         return {"how": "remux", "video": None, "audio": None, "vcodec": "", "vcopy": False, "acopy": False, "tag": "",
                 "generic": True, "note": "没探测到，按通用的办法转"}
     video = first_video(media)
-    audio, acopy = audio_choice(media, ext)
-    if video is None and audio is None:
+    tracks = audio_tracks(media)
+    explicit_audio = isinstance(audio, int) and not isinstance(audio, bool) and 0 <= audio < len(tracks)
+    chosen_audio, acopy = audio_choice(media, ext, audio=audio if explicit_audio else None)
+    if video is None and chosen_audio is None:
         return {"how": "none", "note": "这个文件里没有能放的画面和声音"}
     first_audio = next((s for s in streams if s.get("t") == "audio"), None)
+    force_audio_remux = bool(explicit_audio and len(tracks) > 1 and chosen_audio is not None
+                             and chosen_audio["i"] != (first_audio["i"] if first_audio else None))
     text_subs = any(s.get("t") == "subtitle" and s.get("c") in TEXT_SUBS for s in streams)
     # 缺显示顺序的（with_order 查出来的 noct）：直接放、只换封装都会丢帧抖动，画面要转码。
     broken = video is not None and bool(video.get("noct"))
-    if not remux and not broken and ext in DIRECT_CONTAINERS and (video is None or video_ok(video, caps, True)) \
+    if not remux and not force_audio_remux and not broken and ext in DIRECT_CONTAINERS \
+            and (video is None or video_ok(video, caps, True)) \
             and (first_audio is None or first_audio.get("c") in DIRECT_AUDIO) and not (remote and text_subs):
         return {"how": "direct", "note": "直接放原文件"}
     vcopy = video is not None and not broken and video_ok(video, caps, False)
     encoded = f"画面 {video['c']} 缺显示顺序，转成 H.264" if broken else f"画面 {video['c']} 转成 H.264" if video else ""
     note = [(f"画面 {video['c']} 只换封装" if vcopy else encoded) if video else "没有画面",
-            (f"声音 {audio['c']} 直接用" if acopy else f"声音 {audio['c']} 转成 AAC") if audio else "没有声音"]
-    return {"how": "remux", "video": video["i"] if video else None, "audio": audio["i"] if audio else None,
+            (f"声音 {chosen_audio['c']} 直接用" if acopy else f"声音 {chosen_audio['c']} 转成 AAC") if chosen_audio else "没有声音"]
+    return {"how": "remux", "video": video["i"] if video else None,
+            "audio": chosen_audio["i"] if chosen_audio else None,
             "vcodec": video["c"] if video else "", "vcopy": vcopy, "acopy": acopy,
             "tag": "hvc1" if vcopy and video["c"] == "hevc" else "", "note": "，".join(note)}
 
@@ -3391,10 +3486,20 @@ class Library:
         for entry in files:
             by_dir.setdefault(entry.rel.rpartition("/")[0], {})[entry.name.casefold()] = entry
         videos_in: dict[str, int] = {}
+        main_videos_in: dict[str, int] = {}
         for entry in files:
             if _ext(entry.name) in VIDEO_TYPES:
                 folder = entry.rel.rpartition("/")[0]
                 videos_in[folder] = videos_in.get(folder, 0) + 1
+                if not _EXTRA.search(os.path.splitext(entry.name)[0]):
+                    main_videos_in[folder] = main_videos_in.get(folder, 0) + 1
+        sub_dirs: dict[str, list[dict[str, Entry]]] = {}
+        for d, entries in by_dir.items():
+            if not d:
+                continue
+            parent, _, base = d.rpartition("/")
+            if base.casefold() in _SUB_DIRS:
+                sub_dirs.setdefault(parent, []).append(entries)
         nfo_budget = NFO_PER_SCAN if source.kind == "webdav" else 1 << 30
         now = int(self.clock())
         items = []
@@ -3406,7 +3511,8 @@ class Library:
             folder = entry.rel.rpartition("/")[0]
             here = by_dir.get(folder, {})
             iid = item_id(sid, entry.rel)
-            subs = self._sidecars(entry, here)
+            subs = self._sidecars(entry, here, single_video=main_videos_in.get(folder, 0) == 1,
+                                  sub_dirs=sub_dirs.get(folder))
             previous = old.get(iid)
             same = previous is not None and previous.get("size") == entry.size and previous.get("mtime") == entry.mtime
             if same and previous.get("pv") == PARSE_VERSION:
@@ -3465,13 +3571,46 @@ class Library:
         return items
 
     @staticmethod
-    def _sidecars(entry: Entry, here: dict[str, Entry]) -> list[str]:
+    def _sidecars(entry: Entry, here: dict[str, Entry], single_video: bool = False,
+                  sub_dirs: list[dict[str, Entry]] | None = None) -> list[str]:
         """视频旁边的字幕文件：<名字>.srt / .ass / .ssa / .vtt，或者名字后面再带一段（<名字>.zh.srt、<名字>.简体.ass）。
+        文件夹里只有这一部视频时，同目录下其他名字的字幕文件（如 chs.ass、中文特效.srt）也一并挂上。
+        同时检查同级 Subs/、Subtitles/（不区分大小写）子目录中匹配文件名的字幕（单视频目录则全部挂上）。
         只记路径，扫描时不读。"""
         stem = os.path.splitext(entry.name)[0].casefold()
-        found = [e.rel for name, e in here.items() if _ext(name) in SIDE_SUBS and e.size <= SUB_FILE_MAX
-                 and (os.path.splitext(name)[0] == stem or name.startswith(stem + "."))]
-        return sorted(found)[:SIDE_SUBS_MAX]
+
+        def _matches(name: str) -> bool:
+            return os.path.splitext(name)[0] == stem or name.startswith(stem + ".")
+
+        same_matched: list[str] = []
+        same_extra: list[str] = []
+        for name, e in here.items():
+            if _ext(name) not in SIDE_SUBS or e.size > SUB_FILE_MAX:
+                continue
+            if _matches(name):
+                same_matched.append(e.rel)
+            elif single_video:
+                same_extra.append(e.rel)
+        sub_matched: list[str] = []
+        sub_extra: list[str] = []
+        for sub_here in sub_dirs or ():
+            for name, e in sub_here.items():
+                if _ext(name) not in SIDE_SUBS or e.size > SUB_FILE_MAX:
+                    continue
+                if _matches(name):
+                    sub_matched.append(e.rel)
+                elif single_video:
+                    sub_extra.append(e.rel)
+        found: list[str] = []
+        seen: set[str] = set()
+        for group in (same_matched, same_extra, sub_matched, sub_extra):
+            for rel in sorted(group):
+                if rel not in seen:
+                    seen.add(rel)
+                    found.append(rel)
+                    if len(found) >= SIDE_SUBS_MAX:
+                        return found
+        return found
 
     def _carry_meta(self, old: dict[str, dict], items: list[dict]) -> None:
         """扫描后剧名变了（识别的规则改了、文件夹改了名）：旧剧名下的资料（对上的、手动「不匹配」的）搬到新剧名下，
@@ -4522,7 +4661,22 @@ class Library:
                                video_filter=tonemap_vf(tonemap, watch_pc.ENCODE_SCALE, PC_VT_SIZE) if tonemap else "",
                                video_input=tuple(tonemap_input(tonemap, hwaccel)) if tonemap else ())
 
-    # ---- 字幕 ----
+    # ---- 音轨 / 字幕 ----
+
+    @staticmethod
+    def audio_view(media: dict | None) -> list[dict]:
+        """给播放器的音轨菜单：{n, label, lang, channels, codec, def}。"""
+        return [
+            {
+                "n": t["n"],
+                "label": t["label"],
+                "lang": t["lang"],
+                "channels": t["channels"],
+                "codec": t["codec"],
+                "def": t["def"],
+            }
+            for t in audio_tracks(media)
+        ]
 
     def subs_view(self, item: dict, media: dict | None, live: bool) -> list[dict]:
         """给播放器的字幕菜单：{n, label, lang, ok, def, live?}。live：网盘上的内嵌字幕边放边抽，播放器隔一会儿再取。"""

@@ -2125,9 +2125,9 @@ class Relay:
         self.pc_sync(caller.user)
         prefer = _prefer(body)
         if body.get("library") is not None:
-            # caps：页面能不能放 HEVC（MediaSource、<video>）；remux：直接放出了错，要求换一种放法。
+            # caps：页面能不能放 HEVC（MediaSource、<video>）；remux：直接放出了错，要求换一种放法；audio：选定的音轨序号。
             return self._pc_library(caller, viewer, body.get("library"), start, body.get("caps"),
-                                    body.get("remux") is True, body.get("why"))
+                                    body.get("remux") is True, body.get("why"), body.get("audio"))
         if body.get("bililive") is not None:
             room = str(body.get("bililive") or "").strip()
             title = str(body.get("title") or f"B 站直播 {room}")
@@ -2257,7 +2257,7 @@ class Relay:
                 **self._watch_answer(stream, duration, start=source.start if native else None), **extra}
 
     def _pc_library(self, caller: Caller, viewer: str, iid, start: float | None, caps=None,
-                    remux: bool = False, why=None) -> dict:
+                    remux: bool = False, why=None, audio=None) -> dict:
         """片库里的一个视频在电脑上放（library.py）。先看探测的结果（第一次放时探测，缓存在索引里）和页面报的能力
         （caps）定怎么放（library.plan）：
         - 直接放：浏览器按 Range 取 api/library/file/<id>（同源，带登录的 cookie），不经 vod.py 的那一路；
@@ -2271,7 +2271,8 @@ class Relay:
             return {"ok": False, "error": "片库里没有这个视频（可能刚重新扫描过，刷新一下）"}
         media = library.with_order(found["id"], library.media_of(found["id"]))
         remote = library.remote(found)
-        decision = library_api.plan(media, found.get("ext") or "", caps, remote=remote, remux=remux)
+        audio_idx = audio if isinstance(audio, int) and not isinstance(audio, bool) and audio >= 0 else None
+        decision = library_api.plan(media, found.get("ext") or "", caps, remote=remote, remux=remux, audio=audio_idx)
         if decision["how"] == "none":
             return {"ok": False, "error": decision["note"]}
         slot = self._pc_slot(caller, viewer)
@@ -2321,6 +2322,9 @@ class Relay:
         live = decision["how"] == "remux" and remote
         answer.update(channel="lib", name=name, library=found["id"], kind="video",
                       subs=library.subs_view(found, media, live), subs_url=f"api/library/subs/{found['id']}/")
+        audios = library.audio_view(media)
+        if len(audios) > 1:
+            answer.update(audios=audios, audio=library_api.audio_index(media, decision))
         if start is None and offset > 0:
             answer["resume"] = round(offset, 1)
         if parts is not None:

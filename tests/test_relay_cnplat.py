@@ -765,6 +765,62 @@ class CNPlatTests(RelayHarness):
         _, qq_exp = self.request("GET", "/tv/api/cnplat/history?site=qq&fresh=1", user=self.admin)
         self.assertEqual(qq_exp["state"], "login")
 
+    def test_record_watch_progress_persistence_and_home(self):
+        ep1 = "https://v.qq.com/x/cover/mzc999/ep1.html"
+        ep2 = "https://v.qq.com/x/cover/mzc999/ep2.html"
+        # Save progress midway through episode 1
+        _, r1 = self.request("POST", "/tv/api/cnplat/watch", {
+            "site": "qq", "id": "mzc999", "url": ep1, "title": "三体", "episode": "第01集",
+            "position": 600, "duration": 2700,
+        }, user=self.admin)
+        self.assertTrue(r1["ok"])
+        self.assertEqual((r1["recent"][0]["position"], r1["recent"][0]["duration"], r1["recent"][0]["done"]),
+                         (600, 2700, False))
+
+        # Bare re-open with matching URL preserves position/duration/done
+        _, r2 = self.request("POST", "/tv/api/cnplat/watch", {
+            "site": "qq", "id": "mzc999", "url": ep1, "title": "三体", "episode": "第01集",
+        }, user=self.admin)
+        self.assertEqual((r2["recent"][0]["position"], r2["recent"][0]["duration"], r2["recent"][0]["done"]),
+                         (600, 2700, False))
+
+        # Partial update (position only) preserves duration and computes done threshold (dur - 15)
+        _, r3 = self.request("POST", "/tv/api/cnplat/watch", {
+            "site": "qq", "id": "mzc999", "url": ep1, "title": "三体", "episode": "第01集",
+            "position": 2685,
+        }, user=self.admin)
+        self.assertEqual((r3["recent"][0]["position"], r3["recent"][0]["duration"], r3["recent"][0]["done"]),
+                         (2685, 2700, True))
+
+        # Bare re-open after done preserves done=True
+        _, r4 = self.request("POST", "/tv/api/cnplat/watch", {
+            "site": "qq", "id": "mzc999", "url": ep1, "title": "三体", "episode": "第01集",
+        }, user=self.admin)
+        self.assertEqual((r4["recent"][0]["position"], r4["recent"][0]["duration"], r4["recent"][0]["done"]),
+                         (2685, 2700, True))
+
+        # recent_for_home surfaces persisted progress fields
+        caller = type("Caller", (), {"user": self.admin})()
+        home_items = self.relay.cnplat.recent_for_home(caller, limit=12)
+        self.assertEqual(len(home_items), 1)
+        self.assertEqual((home_items[0]["position"], home_items[0]["duration"], home_items[0]["done"]),
+                         (2685, 2700, True))
+
+        # Opening a different episode URL of the same show does NOT inherit ep1 progress
+        _, r5 = self.request("POST", "/tv/api/cnplat/watch", {
+            "site": "qq", "id": "mzc999", "url": ep2, "title": "三体", "episode": "第02集",
+        }, user=self.admin)
+        self.assertEqual((r5["recent"][0]["position"], r5["recent"][0]["duration"], r5["recent"][0]["done"]),
+                         (0, 0, False))
+
+        # Invalid/negative values are clamped/ignored safely
+        _, r6 = self.request("POST", "/tv/api/cnplat/watch", {
+            "site": "qq", "id": "mzc999", "url": ep2, "title": "三体", "episode": "第02集",
+            "position": -5, "duration": 100,
+        }, user=self.admin)
+        self.assertEqual((r6["recent"][0]["position"], r6["recent"][0]["duration"], r6["recent"][0]["done"]),
+                         (0, 100, False))
+
 
 class CNPlatCloudTests(RelayHarness):
     selfhost = False

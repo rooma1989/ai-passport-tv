@@ -192,6 +192,18 @@ def _to_sec(val) -> int:
     return n // 1000 if n > 10**12 else n
 
 
+def _parse_opt_sec(val) -> int | None:
+    if val is None or isinstance(val, bool) or val == "":
+        return None
+    try:
+        f = float(val)
+    except (ValueError, TypeError):
+        return None
+    if f != f or f == float("inf") or f == float("-inf"):
+        return None
+    return max(0, int(f))
+
+
 _TITLE_NORM_RE = re.compile(r"[\s·:：\-—_（）()《》【】\[\]]+")
 
 
@@ -1542,6 +1554,8 @@ class CNPlat:
         title = _clean(body.get("title") or SITE_LABELS[site], 100)
         poster_raw = str(body.get("poster") or "").strip()
         poster = poster_raw if poster_raw.startswith("api/cnplat/thumb?") else thumb_proxy(poster_raw)
+        pos_val = _parse_opt_sec(body.get("position"))
+        dur_val = _parse_opt_sec(body.get("duration"))
         entry = {
             "id": str(body.get("id") or f"{site}:{url}")[:120],
             "site": site,
@@ -1556,6 +1570,20 @@ class CNPlat:
         new_key = _history_show_key(entry)
 
         def change(d: dict):
+            prev = next((r for r in d["recent"] if r.get("url") == url), None)
+            if pos_val is not None or dur_val is not None:
+                pos = pos_val if pos_val is not None else max(0, int((prev or {}).get("position") or 0))
+                dur = dur_val if dur_val is not None else max(0, int((prev or {}).get("duration") or 0))
+                done = bool(dur > 0 and pos >= dur - 15)
+            elif prev is not None:
+                pos = max(0, int(prev.get("position") or 0))
+                dur = max(0, int(prev.get("duration") or 0))
+                done = bool(prev.get("done")) if "done" in prev else bool(dur > 0 and pos >= dur - 15)
+            else:
+                pos, dur, done = 0, 0, False
+            entry["position"] = pos
+            entry["duration"] = dur
+            entry["done"] = done
             d["recent"] = [entry] + [
                 r for r in d["recent"]
                 if r.get("url") != url and not (r.get("site") == site and _history_show_key(r) == new_key)

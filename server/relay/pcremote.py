@@ -20,6 +20,7 @@ MAX_COMMANDS = 32
 ALLOWED_ACTIONS = frozenset({
     "play", "open_cn", "pause", "resume", "toggle", "seek", "next", "previous",
     "ch_up", "ch_down", "volume", "stop", "fullscreen", "big", "pip", "pin", "mute", "rate",
+    "queue_add", "queue_play",
 })
 
 
@@ -59,13 +60,27 @@ def _clean_kind(val: Any) -> str:
 
 def _sanitize_state(raw: Any, now: float) -> dict[str, Any]:
     if not isinstance(raw, dict):
-        return {"playing": False, "updated_at": now}
+        return {"playing": False, "queue": [], "updated_at": now}
     vol = max(0, min(100, _int(raw.get("volume"), 100)))
     pos = max(0.0, _num(raw.get("position"), 0.0))
     dur = max(0.0, _num(raw.get("duration"), 0.0))
     raw_rate = _num(raw.get("rate"), 1.0)
     rate = round(max(0.5, min(3.0, raw_rate if raw_rate > 0 else 1.0)), 2)
     mode = raw.get("mode") if raw.get("mode") in ("idle", "live", "video") else ("live" if raw.get("channel") else "idle")
+    raw_queue = raw.get("queue")
+    queue: list[dict[str, Any]] = []
+    if isinstance(raw_queue, list):
+        for x in raw_queue:
+            if not isinstance(x, dict):
+                continue
+            queue.append({
+                "title": _str(x.get("title"), 120),
+                "subtitle": _str(x.get("subtitle"), 80),
+                "index": max(0, _int(x.get("index"), 0)),
+                "active": bool(x.get("active")),
+            })
+            if len(queue) >= 15:
+                break
     return {
         "playing": bool(raw.get("playing")),
         "paused": bool(raw.get("paused")),
@@ -90,6 +105,7 @@ def _sanitize_state(raw: Any, now: float) -> dict[str, Any]:
         "rate": rate,
         "episode": max(0, _int(raw.get("episode"), 0)),
         "total": max(0, _int(raw.get("total"), 0)),
+        "queue": queue,
         "updated_at": now,
     }
 

@@ -870,5 +870,138 @@ class SmartCleaningAndRescanTests(unittest.TestCase):
             self.assertIn(old_key, due)
 
 
+class MultiAudioAndSubtitleDiscoveryTests(unittest.TestCase):
+    def test_audio_tracks_labels_and_view(self):
+        media = {
+            "streams": [
+                library._stream_row(0, "video", "hevc", profile="Main 10", pix="yuv420p10le"),
+                library._stream_row(1, "audio", "aac", channels=2, lang="chi", default=True),
+                library._stream_row(2, "audio", "eac3", channels=6, lang="jpn"),
+                library._stream_row(3, "audio", "ac3", channels=2, lang="eng", title="导演评论"),
+                library._stream_row(4, "audio", "flac", channels=8, lang="yue"),
+                library._stream_row(5, "audio", "dts", channels=1),
+                library._stream_row(6, "subtitle", "ass", lang="chi"),
+            ]
+        }
+        tracks = library.audio_tracks(media)
+        self.assertEqual([t["n"] for t in tracks], [0, 1, 2, 3, 4])
+        self.assertEqual([t["stream"] for t in tracks], [1, 2, 3, 4, 5])
+        self.assertEqual(
+            [t["label"] for t in tracks],
+            [
+                "国语 · AAC · 立体声",
+                "日语 · EAC3 · 5.1",
+                "导演评论 · 英语 · AC3 · 立体声",
+                "粤语 · FLAC · 7.1",
+                "音轨 5 · DTS · 单声道",
+            ],
+        )
+        view = library.Library.audio_view(media)
+        self.assertEqual(
+            view[0],
+            {"n": 0, "label": "国语 · AAC · 立体声", "lang": "chi", "channels": 2, "codec": "aac", "def": True},
+        )
+        self.assertNotIn("stream", view[0])
+        self.assertEqual(library.Library.audio_view(None), [])
+
+    def test_plan_non_default_audio_forces_remux(self):
+        media = {
+            "streams": [
+                library._stream_row(0, "video", "h264", profile="High", pix="yuv420p"),
+                library._stream_row(1, "audio", "aac", channels=2, lang="chi", default=True),
+                library._stream_row(2, "audio", "aac", channels=2, lang="jpn"),
+                library._stream_row(3, "audio", "eac3", channels=6, lang="eng"),
+            ]
+        }
+        # Default / track 0 keeps direct play on MP4.
+        d_default = library.plan(media, ".mp4", {})
+        self.assertEqual(d_default["how"], "direct")
+        self.assertEqual(library.audio_index(media, d_default), 0)
+        d_zero = library.plan(media, ".mp4", {}, audio=0)
+        self.assertEqual(d_zero["how"], "direct")
+        self.assertEqual(library.audio_index(media, d_zero), 0)
+        # Choosing track 1 (AAC, non-first) forces remux and copies audio.
+        d_one = library.plan(media, ".mp4", {}, audio=1)
+        self.assertEqual((d_one["how"], d_one["audio"], d_one["acopy"]), ("remux", 2, True))
+        self.assertEqual(library.audio_index(media, d_one), 1)
+        # Choosing track 2 (EAC3) forces remux and transcodes audio.
+        d_two = library.plan(media, ".mp4", {}, audio=2)
+        self.assertEqual((d_two["how"], d_two["audio"], d_two["acopy"]), ("remux", 3, False))
+        self.assertEqual(library.audio_index(media, d_two), 2)
+        # Bool or out-of-range index falls back to default behavior.
+        self.assertEqual(library.plan(media, ".mp4", {}, audio=True)["how"], "direct")
+        self.assertEqual(library.plan(media, ".mp4", {}, audio=99)["how"], "direct")
+        self.assertEqual(library.plan(media, ".mp4", {}, audio=-1)["how"], "direct")
+
+    def test_single_video_folder_and_subs_subfolder_discovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "videos"
+            # Single-movie folder: unmatched sibling subs + sample video should not disqualify single-movie rule.
+            single = root / "Solo (2024)"
+            touch(single / "Solo.2024.1080p.mkv", MP4[:100])
+            touch(single / "Solo.2024.1080p-sample.mkv", MP4[:10])
+            touch(single / "Solo.2024.1080p.srt", b"1")
+            touch(single / "chs.ass", b"1")
+            touch(single / "中文特效.vtt", b"WEBVTT")
+            touch(single / "Subs" / "English.srt", b"1")
+            touch(single / "subtitles" / "extra.ssa", b"1")
+            touch(single / "Subs" / "readme.txt", b"ignored")
+            # Multi-video folder: only matching-stem subs (same dir or Subs/) attach.
+            multi = root / "Series"
+            touch(multi / "Ep01.mkv", MP4[:100])
+            touch(multi / "Ep02.mkv", MP4[:100])
+            touch(multi / "Ep01.zh.srt", b"1")
+            touch(multi / "random.ass", b"1")
+            touch(multi / "Subs" / "Ep01.eng.srt", b"1")
+            touch(multi / "Subs" / "Ep02.srt", b"1")
+            touch(multi / "Subs" / "unmatched.srt", b"1")
+
+            lib = quiet(base / "data")
+            self.assertTrue(lib.add({"kind": "local", "path": str(root)})["ok"])
+            by_path = {i["path"]: i for i in lib.items()}
+
+            self.assertEqual(
+                by_path["Solo (2024)/Solo.2024.1080p.mkv"]["subs"],
+                [
+                    "Solo (2024)/Solo.2024.1080p.srt",
+                    "Solo (2024)/chs.ass",
+                    "Solo (2024)/中文特效.vtt",
+                    "Solo (2024)/Subs/English.srt",
+                    "Solo (2024)/subtitles/extra.ssa",
+                ],
+            )
+            self.assertEqual(
+                by_path["Series/Ep01.mkv"]["subs"],
+                ["Series/Ep01.zh.srt", "Series/Subs/Ep01.eng.srt"],
+            )
+            self.assertEqual(
+                by_path["Series/Ep02.mkv"]["subs"],
+                ["Series/Subs/Ep02.srt"],
+            )
+
+    def test_webdav_single_video_and_subs_subfolder_discovery(self):
+        files = {
+            "电影/流浪地球 (2019)/Wandering.Earth.2019.mkv": MP4[:100],
+            "电影/流浪地球 (2019)/中文特效.ass": b"1",
+            "电影/流浪地球 (2019)/Subs/eng.srt": b"1",
+        }
+        server, _handler = dav_server(files)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                lib = quiet(Path(tmp))
+                url = f"http://127.0.0.1:{server.server_address[1]}/dav"
+                ans = lib.add({"kind": "webdav", "url": url, "user": "family", "password": PASSWORD})
+                self.assertTrue(ans["ok"], ans)
+                item = lib.items()[0]
+                self.assertEqual(
+                    item["subs"],
+                    ["电影/流浪地球 (2019)/中文特效.ass", "电影/流浪地球 (2019)/Subs/eng.srt"],
+                )
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()

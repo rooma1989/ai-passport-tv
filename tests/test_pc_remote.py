@@ -135,6 +135,52 @@ class PcRemoteBridgeTests(unittest.TestCase):
         self.assertEqual(result[0]["commands"][0]["action"], "play")
         self.assertEqual(result[0]["commands"][0]["payload"]["label"], "CCTV5")
 
+    def test_queue_actions_and_sanitization(self):
+        bridge = pcremote.PcRemoteBridge()
+        bridge.heartbeat("1", name="Mac", state={"playing": False})
+
+        # queue_add and queue_play are accepted and enqueued cleanly.
+        add_res = bridge.enqueue("1", "queue_add", {"item": {"kind": "channel", "channel": "cctv1"}, "label": "CCTV1"})
+        play_res = bridge.enqueue("1", "queue_play", {"index": 2})
+        self.assertTrue(add_res["ok"])
+        self.assertTrue(play_res["ok"])
+        cmds = bridge.poll("1", after_id=0, wait_s=0.0)["commands"]
+        self.assertEqual([c["action"] for c in cmds], ["queue_add", "queue_play"])
+        self.assertEqual(cmds[0]["payload"]["label"], "CCTV1")
+        self.assertEqual(cmds[1]["payload"]["index"], 2)
+
+        # Queue defaults to [] when absent or invalid.
+        self.assertEqual(bridge.heartbeat("1", state={"playing": False})["state"]["queue"], [])
+        self.assertEqual(bridge.heartbeat("1", state={"playing": False, "queue": "bad"})["state"]["queue"], [])
+        self.assertEqual(pcremote._sanitize_state("not-a-dict", 1.0)["queue"], [])
+
+        # Valid items preserved, malformed items skipped, strings truncated, index clamped.
+        long_title = "T" * 150
+        long_sub = "S" * 100
+        snap = bridge.heartbeat("1", state={
+            "playing": True,
+            "queue": [
+                "bad",
+                None,
+                {"title": f"  {long_title}  ", "subtitle": long_sub, "index": 0, "active": 1},
+                42,
+                {"title": "Second", "subtitle": "Ep 2", "index": -3, "active": False},
+                {"title": 123, "subtitle": None, "index": "bad", "active": ""},
+            ],
+        })
+        self.assertEqual(snap["state"]["queue"], [
+            {"title": "T" * 120, "subtitle": "S" * 80, "index": 0, "active": True},
+            {"title": "Second", "subtitle": "Ep 2", "index": 0, "active": False},
+            {"title": "", "subtitle": "", "index": 0, "active": False},
+        ])
+
+        # Capped at 15 items (even with malformed items interspersed).
+        many = ["skip"] + [{"title": f"Item {i}", "subtitle": "", "index": i, "active": i == 0} for i in range(20)]
+        snap_cap = bridge.heartbeat("1", state={"playing": True, "queue": many})
+        self.assertEqual(len(snap_cap["state"]["queue"]), 15)
+        self.assertEqual(snap_cap["state"]["queue"][0]["title"], "Item 0")
+        self.assertEqual(snap_cap["state"]["queue"][-1]["title"], "Item 14")
+
 
 class PcRemoteHttpTests(RelayHarness):
     def setUp(self):
