@@ -148,6 +148,7 @@ const IC = {
   sys: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
   list: '<path d="M8 6h12M8 12h12M8 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>',
   keys: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M8 14h8"/>',
+  refresh: '<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/>',
   star: '<path d="M12 3.5l2.6 5.3 5.9.86-4.25 4.14 1 5.86L12 16.9l-5.25 2.76 1-5.86L3.5 9.66l5.9-.86z"/>',
 };
 const ic = (n, s = 20) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ""}</svg>`;
@@ -357,6 +358,7 @@ const imgTag = (url, cls) => url ? `<img src="${esc(url)}" alt="" loading="lazy"
 // 整块重画（扫描时每 3 秒一次）时把已经显示出来的图原样搬回去：换成新的 <img> 时 Safari 会先空一下再重新解码，
 // 海报几秒闪一次。同一个 src 的新图换成旧的那个元素（按出现的先后一一对上）。
 function setKeepImgs(box, html) {
+  if (box._keepHtml === html && (html === "" ? box.childElementCount === 0 : box.childElementCount > 0)) return;
   const old = new Map();
   for (const img of box.querySelectorAll("img")) {
     if (!img.complete || !img.naturalWidth) continue;
@@ -364,6 +366,7 @@ function setKeepImgs(box, html) {
     if (!old.has(key)) old.set(key, []);
     old.get(key).push(img);
   }
+  box._keepHtml = html;
   box.innerHTML = html;
   if (!old.size) return;
   for (const img of box.querySelectorAll("img")) {
@@ -622,7 +625,7 @@ $("logout2").onclick = logout;
 
 // ======================================================================= 外框：路由、顶栏、底栏
 
-const TITLES = { home: "首页", live: "直播", movies: "电影", series: "剧集", anime: "动画", videos: "视频", bili: "B 站", yt: "YouTube", up: "UP 主", web: "网址片源", lib: "私人片库", search: "搜索",
+const TITLES = { home: "首页", live: "直播", movies: "电影", series: "剧集", anime: "动画", videos: "视频", bili: "B 站", yt: "YouTube", qq: "腾讯视频", youku: "优酷", iqiyi: "爱奇艺", mgtv: "芒果 TV", up: "UP 主", web: "网址片源", lib: "私人片库", search: "搜索",
                  devices: "设备与遥控", settings: "设置", remote: "遥控", me: "我的", admin: "管理" };
 const GUEST_ROUTES = ["home", "live", "search", "settings", "remote", "me"];
 // 顶栏按内容频道划分：首页 / 直播 / 电影 / 剧集 / 动画 / 视频 / 片库；B 站 / YouTube / UP 主归在「视频」里，网站片源归在「片库」里。
@@ -693,7 +696,7 @@ function showApp() {
   for (const b of qsa(".noguest")) b.hidden = isGuest();
   $("adminList").hidden = !isAdmin();            // 「管理」（console-admin.js）：服务端也只给管理员
   applyLite();
-  if (liteOff("youtube", EDITION) && searchSrc === "yt") {   // 精简版只搜 B 站（切换按钮也藏了）
+  if (liteOff("youtube", EDITION) && (searchSrc === "yt" || searchSrc === "all")) {   // 精简版只搜 B 站（切换按钮也藏了）
     searchSrc = "bili";
     renderSearchSource();
     bsSay(BS_HELLO);
@@ -729,7 +732,10 @@ function showApp() {
 let shownPath = "";
 let videoPlat = lsGet("rootv.videoPlat", "bili");
 let libBackRoute = "";
-const ROUTE_ORDER = ["home", "live", "movies", "series", "anime", "videos", "bili", "yt", "up", "lib", "web", "search", "devices", "admin", "settings"];
+const ROUTE_ORDER = ["home", "live", "movies", "series", "anime", "videos", "bili", "yt", "qq", "youku", "iqiyi", "mgtv", "up", "lib", "web", "search", "devices", "admin", "settings"];
+const VIDEO_ROUTES = new Set(["bili", "yt", "qq", "youku", "iqiyi", "mgtv", "up"]);
+const CN_SITES = ["qq", "youku", "iqiyi", "mgtv"];
+const isCNSite = (s) => CN_SITES.includes(s);
 let lastTabInd = null;
 function routeParts() {
   const h = decodeURIComponent(location.hash.slice(1)) || "/home";
@@ -739,11 +745,24 @@ function parseRoute() { return routeParts()[0] || "home"; }
 function renderVideoPlatBar(active) {
   const bar = $("videoPlatBar");
   if (!bar) return;
-  const show = ["bili", "yt", "up"].includes(active) && !isGuest();
+  const show = VIDEO_ROUTES.has(active) && !isGuest();
   bar.hidden = !show;
   if (!show) return;
-  const tabs = [["bili", "B 站推荐"], ["yt", "YouTube 推荐"], ["up", "UP 主与关注"]]
-    .filter(([id]) => fpTab(id) && liteRoute(id, EDITION) === id);
+  const tabs = [["bili", "B 站推荐"], ["yt", "YouTube 推荐"], ["qq", "腾讯视频"], ["youku", "优酷"], ["iqiyi", "爱奇艺"], ["mgtv", "芒果 TV"], ["up", "UP 主与关注"]]
+    .filter(([id]) => {
+      if (isCNSite(id) && !feedsOn()) return false;
+      return fpTab(id) && liteRoute(id, EDITION) === id;
+    });
+  const sig = tabs.map(([id]) => id).join(",");
+  if (bar._tabsSig === sig && bar.childElementCount === tabs.length) {
+    for (let i = 0; i < tabs.length; i++) {
+      const a = bar.children[i];
+      if (tabs[i][0] === active) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    }
+    return;
+  }
+  bar._tabsSig = sig;
   bar.innerHTML = tabs.map(([id, t]) => `<a href="#/${id}"${id === active ? ' aria-current="page"' : ""}>${t}</a>`).join("");
 }
 
@@ -770,7 +789,7 @@ function showRoute() {
   const was = route, wasPath = shownPath;
   shownPath = routeParts().join("/");
   route = name;
-  if (["bili", "yt", "up"].includes(name)) { videoPlat = name; lsSet("rootv.videoPlat", name); }
+  if (VIDEO_ROUTES.has(name)) { videoPlat = name; lsSet("rootv.videoPlat", name); }
   if (name !== "lib" && was === "lib") libBackRoute = "";
   lsSet("rootv.route", name === "remote" || name === "me" ? "home" : name);
   for (const p of qsa(".page")) {
@@ -778,7 +797,7 @@ function showRoute() {
     p.classList.toggle("on", on);
     if (!on) p.classList.remove("enter-r", "enter-l", "enter-u");
   }
-  if (was && was !== name) {
+  if (was && was !== name && !VIDEO_ROUTES.has(name)) {
     const prevIdx = ROUTE_ORDER.indexOf(was), nextIdx = ROUTE_ORDER.indexOf(name);
     const enterCls = (prevIdx >= 0 && nextIdx >= 0 && prevIdx < 10 && nextIdx < 10)
       ? (nextIdx > prevIdx ? "enter-r" : "enter-l") : "enter-u";
@@ -820,6 +839,7 @@ function showRoute() {
   if (name === "movies") { renderMovies(); loadLib(false); loadWebLib(false); }
   if (name === "anime") { renderAnime(); loadLib(false); loadSeriesWall(); loadWebLib(false); }
   if (name === "bili" || name === "yt") fpOpen(name);
+  if (isCNSite(name)) openCNPlat(name);
   if (name === "settings" && isAdmin() && webOn()) webSettingsLoad();
   if (name === "up") { renderUpLatest(); renderFollows(); loadFollows(); }
   if (name === "home") { loadFeeds(); loadWebLib(false); }
@@ -862,7 +882,7 @@ addEventListener("hashchange", () => {
 });
 
 function tabOf(name) {
-  if (name === "bili" || name === "yt" || name === "up" || name === "videos") return "videos";
+  if (VIDEO_ROUTES.has(name) || name === "videos") return "videos";
   if (name === "web") return "lib";
   return name;
 }
@@ -920,7 +940,7 @@ function syncTabInd(animate) {
 }
 function layoutTopTabs(animate) {
   closeTopMore();
-  const top = $("top"), tl = qs("#top .tl"), nav = qs("#top .ttabs"), tr = qs("#top .tr"), moreBtn = $("topMoreBtn");
+  const top = $("top"), nav = qs("#top .ttabs"), moreBtn = $("topMoreBtn");
   const menu = ensureTopMoreMenu();
   if (!top || !nav || !moreBtn || isM()) { if (menu) menu.hidden = true; return; }
   const links = qsa("a", nav);
@@ -928,34 +948,8 @@ function layoutTopTabs(animate) {
   moreBtn.hidden = true;
   moreBtn.removeAttribute("aria-current");
   moreBtn.querySelector("span").textContent = "更多";
+  menu.hidden = true;
   menu.replaceChildren();
-  const cs = getComputedStyle(top);
-  const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
-  const gap = parseFloat(cs.columnGap || cs.gap) || 12;
-  const avail = Math.floor(top.clientWidth - padX - (tl ? tl.offsetWidth : 0) - (tr ? tr.offsetWidth : 0) - gap * 2 - 4);
-  if (avail > 0 && nav.scrollWidth > avail && links.length > 2) {
-    moreBtn.hidden = false;
-    const folded = [];
-    for (let i = links.length - 1; i >= 2 && nav.scrollWidth > avail; i--) {
-      links[i].hidden = true;
-      folded.unshift(links[i]);
-    }
-    const activeFolded = folded.find((a) => a.getAttribute("aria-current") === "page");
-    if (activeFolded) {
-      moreBtn.querySelector("span").textContent = activeFolded.textContent;
-      moreBtn.setAttribute("aria-current", "page");
-      let i = links.length - folded.length - 1;
-      while (i >= 2 && nav.scrollWidth > avail) {
-        links[i].hidden = true;
-        folded.unshift(links[i]);
-        i--;
-      }
-    }
-    menu.innerHTML = folded.map((a) => {
-      const cur = a.getAttribute("aria-current") === "page";
-      return `<a role="menuitem" href="${esc(a.getAttribute("href"))}"${cur ? ' aria-current="page"' : ""}><span>${esc(a.textContent)}</span>${cur ? '<span class="dot"></span>' : ""}</a>`;
-    }).join("");
-  }
   syncTabInd(animate);
 }
 function renderTop() {
@@ -968,12 +962,14 @@ function renderTop() {
   const role = me ? (me.role === "admin" ? "管理员" : me.role === "guest" ? "访客 · 只能遥控一台" : "家人") : "";
   $("top").innerHTML = `<div class="tl"><a class="wml" href="#/home" aria-label="${BRAND} ${BRAND_ZH} 首页">${brandIconHTML(36, false)}${wordmarkSVG(24, false)}</a></div>
     <nav class="ttabs" aria-label="主导航"><i class="tind" aria-hidden="true"></i>${tabs.map(([id, t, i]) => `<a href="#/${id}" ${cr(id)}>${i ? ic(i, 17) : ""}${t}</a>`).join("")}<button type="button" class="tmore" id="topMoreBtn" aria-haspopup="menu" aria-expanded="false" hidden><span>更多</span>${ic("down", 14)}</button></nav>
-    <div class="tr">${!isGuest() && !liteOff("phoneLink", EDITION) ? `<button type="button" class="topqr" id="topPhoneQr" title="手机扫码当遥控器" aria-label="手机遥控">${ic("remote", 17)}<span>手机遥控</span></button>` : ""}${chipHTML()}<div class="tbtns"><a class="iconbtn" id="topSearch" href="#/search" aria-label="搜索" title="搜索（按 / 键）" ${cr("search")}>${ic("search", 20)}</a>${isGuest() ? "" : `<a class="iconbtn" href="#/devices" aria-label="设备与遥控" title="设备与遥控" ${cr("devices")}>${ic("tv", 20)}</a>`}${isAdmin() ? `<a class="iconbtn" href="#/admin" aria-label="管理" title="管理：用户、设备、频道表" ${cr("admin")}>${ic("sliders", 20)}</a>` : ""}<a class="iconbtn${ytAlert() ? " alert" : ""}" href="#/settings" aria-label="${ytAlert() ? "设置（YouTube 要求重新登录）" : "设置"}" title="${ytAlert() ? "设置：YouTube 要求重新登录" : "设置"}" ${cr("settings")}>${ic("set", 20)}</a></div><a class="me" href="#/settings" title="${esc((me ? me.name : "") + " · " + role)}" aria-label="当前用户：${esc(me ? me.name : "")}，${role}">${esc(initial)}</a></div>
+    <div class="tr">${!isGuest() && !liteOff("phoneLink", EDITION) ? `<button type="button" class="topqr" id="topPhoneQr" title="手机扫码当遥控器" aria-label="手机遥控">${ic("remote", 17)}<span>手机遥控</span></button>` : ""}${chipHTML()}<div class="tbtns"><button type="button" class="iconbtn" id="topRefresh" aria-label="刷新当前页面" title="刷新当前页面">${ic("refresh", 19)}</button><a class="iconbtn" id="topSearch" href="#/search" aria-label="搜索" title="搜索（按 / 键）" ${cr("search")}>${ic("search", 20)}</a>${isGuest() ? "" : `<a class="iconbtn" href="#/devices" aria-label="设备与遥控" title="设备与遥控" ${cr("devices")}>${ic("tv", 20)}</a>`}${isAdmin() ? `<a class="iconbtn" href="#/admin" aria-label="管理" title="管理：用户、设备、频道表" ${cr("admin")}>${ic("sliders", 20)}</a>` : ""}<a class="iconbtn${ytAlert() ? " alert" : ""}" href="#/settings" aria-label="${ytAlert() ? "设置（YouTube 要求重新登录）" : "设置"}" title="${ytAlert() ? "设置：YouTube 要求重新登录" : "设置"}" ${cr("settings")}>${ic("set", 20)}</a></div><a class="me" href="#/settings" title="${esc((me ? me.name : "") + " · " + role)}" aria-label="当前用户：${esc(me ? me.name : "")}，${role}">${esc(initial)}</a></div>
     <span class="ntitle" aria-hidden="true">${esc(TITLES[route])}</span>`;
   $("top").classList.toggle("home", route === "home");
   layoutTopTabs(true);
   const topQr = $("topPhoneQr");
   if (topQr) topQr.onclick = phoneLink;
+  const topRefresh = $("topRefresh");
+  if (topRefresh) topRefresh.onclick = () => triggerTopRefresh(topRefresh);
   const moreBtn = $("topMoreBtn");
   if (moreBtn) moreBtn.onclick = toggleTopMore;
   // 点放大镜和按 / 一样：进搜索页、光标放进搜索框，可以直接打字。
@@ -996,14 +992,19 @@ function renderTabs() {
     .map(([id, t, i]) => `<a href="#/${id}" ${id === cur ? 'aria-current="page"' : ""}>${ic(i, 24)}${t}</a>`).join("");
 }
 // 滚动时：顶栏从透明变成毛玻璃；手机上大标题滚走后，导航栏中间出现小标题。
+let scrollingUntil = 0, topScrollRaf = 0, nearScrollRaf = 0;
 function updateTop() {
+  topScrollRaf = 0;
   const st = $("main").scrollTop, solid = st > 8;
   const hero = route === "home" && $("view").classList.contains("bleed");
   $("top").classList.toggle("solid", solid);
   $("top").classList.toggle("dk", hero && !solid);
   $("top").classList.toggle("tt", st > 44);
 }
-$("main").addEventListener("scroll", () => requestAnimationFrame(updateTop), { passive: true });
+$("main").addEventListener("scroll", () => {
+  scrollingUntil = performance.now() + 140;
+  if (!topScrollRaf) topScrollRaf = requestAnimationFrame(updateTop);
+}, { passive: true });
 
 function applyLayout(force) {
   const m = innerWidth < 700, was = isM();
@@ -1015,11 +1016,14 @@ addEventListener("resize", () => { applyLayout(false); layoutTopTabs(false); });
 
 function renderMe() {
   const rows = [["movies", "电影", "series"], ["series", "剧集", "series"], ["anime", "动画", "star"],
-                ["bili", "B 站推荐", "up"], ["yt", "YouTube 推荐", "play"], ["up", "UP 主与关注", "up"],
-                ["lib", "私人片库", "lib"], ["live", "直播和分组", "live"],
+                ["bili", "B 站推荐", "up"], ["yt", "YouTube 推荐", "play"], ["qq", "腾讯视频", "play"], ["youku", "优酷", "play"], ["iqiyi", "爱奇艺", "play"], ["mgtv", "芒果 TV", "play"], ["up", "UP 主与关注", "up"],
+                ["lib", "私人片库", "lib"], ["lib/favs", "我的收藏", "star"], ["live", "直播和分组", "live"],
                 ["devices", "设备", "tv"], ["settings", "设置", "set"], ["admin", "管理", "sliders"]]
-    .filter(([id]) => (!isGuest() || GUEST_ROUTES.includes(id)) && (id !== "admin" || isAdmin()) && fpTab(id)
-      && liteRoute(id, EDITION) === id);   // 精简版：剧集、片库不显示
+    .filter(([id]) => {
+      const base = id.split("/")[0];
+      return (!isGuest() || GUEST_ROUTES.includes(base)) && (base !== "admin" || isAdmin()) && fpTab(base)
+        && liteRoute(base, EDITION) === base;
+    });   // 精简版：剧集、片库不显示
   $("meList").innerHTML = rows.map(([id, t, i]) => `<a class="li" href="#/${id === "settings" && ytAlert() ? "settings/youtube" : id}"><span class="ico">${ic(i, 18)}</span><span class="tx">${t}</span>${id === "settings" && ytAlert() ? '<i class="adot" title="YouTube 要求重新登录"></i>' : ""}<em>›</em></a>`).join("")
     + (isGuest() ? "" : `<a class="li" href="/tv/?classic=1"><span class="ico">${ic("remote", 18)}</span><span class="tx">精简遥控版<small>只保留遥控器和直播台的轻量界面</small></span><em>›</em></a>`)
     + `<div class="li"><span class="me">${esc(me ? [...me.name][0] : "?")}</span><span class="tx">${esc(me ? me.name : "")}<small>${me && me.role === "admin" ? "管理员" : isGuest() ? "访客" : "家人"}</small></span></div>`;
@@ -1312,6 +1316,11 @@ function render() {
   renderPets();
   renderWatch();
   renderMini();
+  renderVideoPlatBar(route);
+  if (isCNSite(route) && cn[route].waitingData) {
+    cn[route].waitingData = false;
+    openCNPlat(route);
+  }
   if (route === "live") renderLive();
   if (route === "series" && !detailRoute()) { renderSeriesGrid(); loadSeriesWall(); }
   if (detailRoute()) refreshMarks();
@@ -1323,6 +1332,7 @@ function render() {
   renderBiliGate();
   if (route === "settings") renderAbout();
   if (feedsOn() && !feedsInfo && !feedsAt) loadFeeds();
+  if (feedsOn() && !favs.loaded && !favs.busy) loadFavs();
   if (route === "up" && feedsOn() && !fw && $("followsBox").hidden) { renderFollows(); loadFollows(); }
   if (feedsInfo) applyFeedSettings();
   applyWallSetting();
@@ -1519,6 +1529,9 @@ function pressed(node, promise) {
 // 播放一个节目（/api/home 的 play，或者页面自己拼的 {kind, channel, …}）：播到 to，不给就是记住的地方。
 async function play(item, to, label, poster) {
   if (!item || !me) return null;
+  if (item.kind === "cnplat" && item.url) {
+    return playCNItem({ site: item.site || "qq", id: item.id || item.url, url: item.url, title: item.title || label || "", art: poster || "" }, 0, "official");
+  }
   if (item.kind === "library" && item.playable === false) { toast("这个文件放不了（里面没有画面也没有声音）", true); return null; }
   if (!to) {
     to = currentTarget();
@@ -1723,7 +1736,7 @@ $("homeHintOk").onclick = () => {
 // ======================================================================= 抽屉、弹窗
 
 let lastFocus = null;
-const SHEETS = ["sheet", "rsheet", "drawer", "allsheet"];
+const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet"];
 function anyOverlay() { return SHEETS.some((id) => !$(id).hidden) || !$("modal").hidden; }
 function openSheet(node) {
   if (!anyOverlay()) lastFocus = document.activeElement;
@@ -2213,10 +2226,22 @@ function renderMini2() {
     renderMiniProgress();
     return;
   }
+  if (cn.player && cn.player.active) {
+    const cp = cn.player;
+    const label = cnPlatLabel(cp.site);
+    const stateText = cp.pip ? "画中画播放中" : cp.pinned ? "已置顶播放中" : "剧场窗口播放中";
+    m.className = "";
+    const html = `<div class="mprog"><i id="miniBar" style="width:100%"></i></div>
+      <button class="mart" data-mk="cnfocus" aria-label="切回${esc(label)}播放窗口">${art(cp.title || label, "w")}${imgTag(cp.art)}</button>
+      <div class="mtx" data-mk="cnfocus" role="button" tabindex="0"><b>${esc(cp.title || label)}</b><span><span class="dot"></span>${esc(label)} · ${stateText} · 点击前置</span></div>
+      <div class="mctl"><button class="btn sm pri" data-mk="cnfocus">切回窗口</button><button class="iconbtn" data-mk="cnpip" aria-label="画中画">${ic("pip", 17)}</button><button class="iconbtn" data-mk="cnclose" aria-label="关闭播放窗口">${ic("x", 18)}</button></div>`;
+    setKeepImgs(m, html);
+    return;
+  }
   const now = data && data.now;
   if (!now || !(now.online && now.channel)) {
     m.className = "idle";
-    m.innerHTML = `<div class="mtx"><b>没有在播</b><span>${hasTv() ? esc(deviceName()) + (now && !now.online ? "没在线 · " : " · ") : ""}点任何节目开始；「播放到」选播在哪</span></div>${chipHTML()}`;
+    setKeepImgs(m, `<div class="mtx"><b>没有在播</b><span>${hasTv() ? esc(deviceName()) + (now && !now.online ? "没在线 · " : " · ") : ""}点任何节目开始；「播放到」选播在哪</span></div>${chipHTML()}`);
     return;
   }
   const v = now.video;
@@ -2274,7 +2299,7 @@ function renderMiniProgress() {
   bar.style.width = (Math.max(0, Math.min(1, pct)) * 100).toFixed(1) + "%";
 }
 $("mini").addEventListener("click", (event) => {
-  const b = event.target.closest("button");
+  const b = event.target.closest("[data-mk], [data-mini-open]");
   if (!b) return;
   const k = b.dataset.mk;
   if (b.dataset.miniOpen !== undefined) { if (watching && (miniWho === "pc" || !tvOnline())) $("watchVideo").focus(); else openRemote(); return; }
@@ -2286,6 +2311,9 @@ $("mini").addEventListener("click", (event) => {
   else if (k === "pcprev") pcPrev();      // 和播放器、Shift+N 同一条路：片库剧集在这一版本这一季里换集
   else if (k === "pcnext") pcNextStep();  // 和播放器左下角的下一集同一条路
   else if (k === "pcclose") stopWatch();
+  else if (k === "cnfocus") { try { window.webkit?.messageHandlers?.rootvWindow?.postMessage({ action: "focusCNPlayer" }); } catch (_) {} }
+  else if (k === "cnpip") { try { window.webkit?.messageHandlers?.rootvWindow?.postMessage({ action: "toggleCNPip" }); } catch (_) {} }
+  else if (k === "cnclose") { try { window.webkit?.messageHandlers?.rootvWindow?.postMessage({ action: "closeCNPlayer" }); } catch (_) {} }
 });
 
 // ======================================================================= 在电脑上看（浮动窗口里的播放器）
@@ -2668,6 +2696,25 @@ function lostState(s) {
 // 一路 HLS（fMP4 段）用 MediaSource 放：取 master 里的 CODECS，接上初始化段，再按列表一段段接。
 // opts：say（画面上的提示）、ended（放完了）、live（直播：落后太多时追到最新附近）、gap（视频落到中转的窗口外了）、
 // notice（换线路时中转说的话）、reopen（直播放了一阵断了、中转说还有别的线路：页面重开一次，返回 true 表示接手了）。
+// ---- 手机原生 HLS 与拖动进度纯函数（tests/console_mobile_seek_test.mjs 截出这一段单独测）----
+function nativeHlsOrigin(bufStart, curTime, m3u8Origin) {
+  const base = Number.isFinite(bufStart) ? bufStart : (Number.isFinite(curTime) ? curTime : 0);
+  if (Number.isFinite(m3u8Origin) && m3u8Origin >= 0) {
+    if (!(base < 0.5 && m3u8Origin >= 1.5) && m3u8Origin >= base - 0.5 && m3u8Origin <= base + 30) {
+      return m3u8Origin;
+    }
+  }
+  return base;
+}
+function seekCommitTarget(preview, eventTarget, eventType) {
+  if (eventType === "lostpointercapture" || !Number.isFinite(eventTarget)) {
+    return Number.isFinite(preview) ? preview : null;
+  }
+  if (Number.isFinite(preview) && eventType === "pointerup") return preview;
+  return eventTarget;
+}
+// ---- 手机原生 HLS 与拖动进度纯函数到此 ----
+
 class WatchPlayer {
   constructor(video, base, opts) {
     this.video = video; this.base = base; this.say = opts.say; this.live = !!opts.live; this.gap = opts.gap || (() => {});
@@ -2683,6 +2730,7 @@ class WatchPlayer {
     this.prebuffer = !this.live && !!opts.prebuffer;
     this.fed = opts.fed || (() => {});
     this.alive = true; this.next = -1; this.ms = null; this.sb = null; this.started = false; this.origin = null; this.ended = false;
+    this.native = false; this.nativeOriginSet = false; this.m3u8Origin = NaN;
     // 视频：接上了多少字节、多少秒（算码率，缓冲按字节封顶，见 VOD_BUFFER）。
     this.gotBytes = 0; this.gotSecs = 0;
     // 视频：接上的各段在缓冲里的开头（都是关键帧；往回清时不过「现在这一段的前一段」的开头，见 vodTrimEnd）。
@@ -2700,13 +2748,17 @@ class WatchPlayer {
       // 缓冲还没攒够、用户自己点了播放（画中画、媒体键）：照用户的，从这里放。
       if (this.hold) { this.hold = 0; this.started = true; this.unsay(); }
     };
-    this.onTime = () => this.gate();
+    this.onTime = () => { if (this.native) this.nativeReady(); this.gate(); };
+    this.onLoadedData = () => this.nativeReady();
     video.addEventListener("pause", this.onPause);
     video.addEventListener("play", this.onPlay);
     video.addEventListener("timeupdate", this.onTime);
+    video.addEventListener("loadeddata", this.onLoadedData);
     // 出画面了（换台时收起上一台停住的画面，见 switching）。
     this.onPlaying = () => {
-      if (!this.alive || this.playedAt) return;
+      if (!this.alive) return;
+      if (this.native) this.nativeReady();
+      if (this.playedAt) return;
       this.playedAt = performance.now();
       if (opts.playing) opts.playing(Math.round(this.playedAt - this.t0));
     };
@@ -2756,7 +2808,8 @@ class WatchPlayer {
     } else if (how === "relayout") {
       // 跟缩小一样让画面换个大小重新排（少 1 像素、STUCK.RELAYOUT_MS 后还原，看不出来）。
       v.style.width = "calc(100% - 1px)";
-      setTimeout(() => { v.style.width = ""; }, STUCK.RELAYOUT_MS);
+      v.style.transform = "translate3d(0,0,0.01px)";
+      setTimeout(() => { v.style.width = ""; v.style.transform = ""; }, STUCK.RELAYOUT_MS);
     }
   }
   // 卡住的那一阵过去了（走起来了，或者停了、换片了）：出过手的话记一条 unstuck。
@@ -2769,15 +2822,40 @@ class WatchPlayer {
     diagNote("unstuck", { n: s.n, secs: Math.round((performance.now() - s.from) / 100) / 10, moved: moved ? 1 : 0,
                           resized: s.big !== pcBig() ? 1 : 0 });
   }
+  nativeReady() {
+    if (!this.native || !this.alive) return;
+    const v = this.video, b = v.buffered;
+    if (!this.nativeOriginSet && (b.length || v.readyState >= 2 || v.currentTime > 0)) {
+      const bufStart = b.length ? b.start(0) : NaN;
+      this.origin = nativeHlsOrigin(bufStart, v.currentTime, this.m3u8Origin);
+      this.nativeOriginSet = true;
+      if (!this.live && b.length && this.origin > b.start(0) + 0.2
+          && this.origin >= b.start(0) && this.origin < b.end(0) - 0.1
+          && Math.abs(v.currentTime - this.origin) > 0.2) {
+        try { v.currentTime = this.origin; } catch (_) {}
+      }
+    }
+    if (!this.started && (v.readyState >= 2 || v.currentTime > 0)) {
+      this.started = true;
+      this.say("");
+      this.fed();
+    }
+  }
   async start() {
     const v = this.video;
     if (!window.MediaSource) {
       // 没有 MediaSource（老 iPhone Safari）：先等中转准备好 master.m3u8 再喂给 <video>，避免直接 503 失败；再让浏览器自己放 HLS。
       if (!v.canPlayType("application/vnd.apple.mpegurl")) { this.say("这个浏览器放不了，换 Chrome、Edge 或 Safari 试试", true); return; }
-      this.origin = 0;
+      this.native = true;
+      this.origin = null;
       if (!this.live) pcStage(this.opening || "正在连接…");
       try {
         await this.fetch("master.m3u8", "text");
+        try {
+          const pl = await this.fetch("index.m3u8", "text");
+          const m = pl.match(/#EXT-X-RTV-ORIGIN:(-?[\d.]+)/);
+          if (m) this.m3u8Origin = Number(m[1]);
+        } catch (_) {}
       } catch (error) {
         if (!this.alive) return;
         if (error.reopen && this.reopen(error.message)) return;
@@ -3076,6 +3154,7 @@ class WatchPlayer {
     v.removeEventListener("pause", this.onPause);
     v.removeEventListener("play", this.onPlay);
     v.removeEventListener("timeupdate", this.onTime);
+    v.removeEventListener("loadeddata", this.onLoadedData);
     v.defaultPlaybackRate = v.playbackRate = 1;
     v.pause();
     v.removeAttribute("src");
@@ -3096,31 +3175,97 @@ const LIB_CAPS = (() => {
   return { hevc: mse("hvc1.1.6.L150.B0"), hevc10: mse("hvc1.2.4.L153.B0"), direct_hevc: can("hvc1.1.6.L150.B0"), direct_hevc10: can("hvc1.2.4.L153.B0") };
 })();
 const RATES = [0.75, 1, 1.25, 1.5, 2];
-function savedRate() { const r = Number(lsGet("rootv.rate", "1")); return RATES.includes(r) ? r : 1; }
+// ---- 单剧偏好记忆的纯函数（tests/console_prefs_test.mjs 截出这一段单独测）----
+const SHOW_PREFS_MAX = 80;
+function watchPrefKey(w) {
+  if (!w) return "";
+  if (w.parts && w.parts.kind === "library") {
+    const nm = String(w.parts.show || w.parts.name || w.name || "").trim();
+    return nm ? "libshow:" + nm : "";
+  }
+  if (w.again && w.again.library) return "lib:" + w.again.library;
+  if (w.channel && /^(up|sr|fv)\d\d$/.test(w.channel)) return "ch:" + w.channel;
+  if (w.video && w.video.site && w.video.id) return "vid:" + w.video.site + ":" + w.video.id;
+  return "";
+}
+function prefGet(map, key, field) {
+  return map && key && map[key] ? map[key][field] : undefined;
+}
+function prefPut(map, key, patch, now, cap = SHOW_PREFS_MAX) {
+  const out = Object.assign({}, map);
+  if (!key) return out;
+  out[key] = Object.assign({}, out[key], patch, { at: now });
+  const keys = Object.keys(out);
+  if (keys.length > cap) {
+    keys.sort((a, b) => (out[a].at || 0) - (out[b].at || 0));
+    for (let i = 0; i < keys.length - cap; i++) delete out[keys[i]];
+  }
+  return out;
+}
+function shouldPrereadNext(pos, dur, alreadyId, nextId) {
+  if (!nextId || nextId === alreadyId || !(dur >= 60)) return false;
+  return (dur - pos <= 150) || (pos / dur >= 0.8);
+}
+// ---- 单剧偏好记忆的纯函数到此 ----
+function loadShowPrefs() {
+  try {
+    const raw = JSON.parse(lsGet("rootv.showPrefs", "") || "{}");
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch (_) { return {}; }
+}
+let showPrefs = loadShowPrefs();
+function saveShowPref(w, patch) {
+  const key = watchPrefKey(w);
+  if (!key) return;
+  showPrefs = prefPut(showPrefs, key, patch, Date.now());
+  lsSet("rootv.showPrefs", JSON.stringify(showPrefs));
+}
+function savedRate(w) {
+  const per = Number(prefGet(showPrefs, watchPrefKey(w || watching), "rate"));
+  if (RATES.includes(per)) return per;
+  const r = Number(lsGet("rootv.rate", "1"));
+  return RATES.includes(r) ? r : 1;
+}
 class VodPlayer {
   constructor(video, url, opts) {
     this.vod = true; this.video = video; this.url = url; this.say = opts.say; this.at = Math.max(0, opts.start || 0);
     this.alive = true; this.started = false; this.ready = false; this.ended = false; this.origin = 0; this.failed = false;
+    this.needSeek = this.at > 0;
     this.stats = { start: null, seeks: [] };
     const on = (name, fn) => { video.addEventListener(name, fn); this.offs.push(() => video.removeEventListener(name, fn)); };
     this.offs = [];
+    const tryResumeSeek = () => {
+      if (!this.alive || !this.needSeek) return;
+      if (Math.abs(video.currentTime - this.at) <= 1.5) { this.needSeek = false; return; }
+      if (video.readyState >= 1) {
+        try { video.currentTime = this.at; } catch (_) {}
+        if (Math.abs(video.currentTime - this.at) <= 1.5) this.needSeek = false;
+      }
+    };
     on("loadedmetadata", () => {
       if (!this.alive) return;
-      // 有的浏览器不认 #t=：自己跳过去。倍速每次换片源都会被重置。
-      if (this.at > 0 && Math.abs(video.currentTime - this.at) > 1.5) video.currentTime = this.at;
+      // 有的浏览器（尤其 iPhone Safari）不认 #t=，或 metadata 阶段还不能跳：在后续事件继续重试。
+      tryResumeSeek();
       video.defaultPlaybackRate = video.playbackRate = savedRate();
       this.ready = true;
       if (opts.meta) opts.meta();
     });
+    on("loadeddata", tryResumeSeek);
+    on("durationchange", () => { if (this.alive && opts.meta) opts.meta(); });
     on("playing", () => {
       if (!this.alive) return;
+      tryResumeSeek();
       if (!this.started) { this.started = true; this.stats.start = Math.round(performance.now() - this.t0); this.say(""); }
       if (this.seekT) { this.stats.seeks.push(Math.round(performance.now() - this.seekT)); this.seekT = 0; }
     });
     on("seeking", () => { if (this.alive) { this.ended = false; this.seekT = performance.now(); } });
-    on("seeked", () => { if (this.alive && video.paused && this.seekT) { this.stats.seeks.push(Math.round(performance.now() - this.seekT)); this.seekT = 0; } });
+    on("seeked", () => {
+      if (!this.alive) return;
+      if (this.needSeek && Math.abs(video.currentTime - this.at) <= 1.5) this.needSeek = false;
+      if (video.paused && this.seekT) { this.stats.seeks.push(Math.round(performance.now() - this.seekT)); this.seekT = 0; }
+    });
     on("waiting", () => { if (this.alive && this.started) this.slow = setTimeout(() => { if (this.alive && !this.failed && video.readyState < 3) this.say("缓冲中…"); }, 1500); });
-    on("canplay", () => { clearTimeout(this.slow); if (this.alive && this.started && !this.failed) this.say(""); });
+    on("canplay", () => { tryResumeSeek(); clearTimeout(this.slow); if (this.alive && this.started && !this.failed) this.say(""); });
     on("ended", () => { if (this.alive) { this.ended = true; opts.ended(); } });
     on("error", () => {
       if (!this.alive || this.failed) return;
@@ -3138,7 +3283,7 @@ class VodPlayer {
       if (this.alive && error && error.name === "NotAllowedError") { switched(); this.say("点一下画面开始播放"); }
     });
   }
-  seek(target) { if (this.alive) this.video.currentTime = Math.max(0, target); }
+  seek(target) { if (this.alive) { this.needSeek = false; this.video.currentTime = Math.max(0, target); } }
   stop() {
     this.alive = false;
     clearTimeout(this.slow);
@@ -3456,7 +3601,7 @@ class DashPlayer {
     if (gone && this.opts.gone) { this.gone = true; this.opts.gone(text); }
     else if (!this.started) this.opts.fallback(text, gone); else this.opts.broken(text, gone);
   }
-  seek(target) { if (this.alive) this.video.currentTime = Math.max(0, target); }
+  seek(target) { if (this.alive) { this.needSeek = false; this.video.currentTime = Math.max(0, target); } }
   stop() {
     this.alive = false;
     clearTimeout(this.slow);
@@ -3580,6 +3725,7 @@ function setPoster(url) {
 }
 function ytIdOfItem(item) {
   if (!item) return "";
+  if (item.kind === "ytlive" && /^[A-Za-z0-9_-]{11}$/.test(item.id || "")) return item.id;
   if (item.site === "youtube" && /^[A-Za-z0-9_-]{11}$/.test(item.id || "")) return item.id;
   if (item.video && item.video.site === "youtube") return item.video.id || "";
   const m = String(item.url || "").match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/live\/)([A-Za-z0-9_-]{11})/);
@@ -3591,7 +3737,7 @@ function pcOpening(item, label, poster) {
   const n = ++openSeq;
   openedAt = performance.now();
   opening = { n };
-  const yt = ytIdOfItem(item) || ytIdOfCard({ art: { url: poster } }), live = item.kind === "live";
+  const yt = ytIdOfItem(item) || ytIdOfCard({ art: { url: poster } }), live = item.kind === "live" || item.kind === "bililive" || item.kind === "ytlive";
   const name = label || item.title || item.channel || "";
   if (pcWantBig() && !macPipOn) pcSetBig(true, false);
   $("pcwin").hidden = false;
@@ -3761,9 +3907,10 @@ function pcPos() {
   if (!watching) return 0;
   if (watching.seeking != null) return watching.seeking;
   const p = watching.player, v = $("watchVideo");
-  if (p && p.vod) return p.ready ? v.currentTime : watching.start || 0;      // 点播：就是 currentTime
+  if (p && p.vod) return (p.ready && !p.needSeek) ? v.currentTime : watching.start || 0;      // 点播：就是 currentTime
   if (!p || p.origin == null || !p.started) return watching.start || 0;
-  return Math.max(0, (watching.start || 0) + v.currentTime - p.origin);
+  const pos = Math.max(0, (watching.start || 0) + v.currentTime - p.origin);
+  return watching.duration ? Math.min(watching.duration, pos) : pos;
 }
 let seekTimer = 0;
 // 跳到 target 秒：缓冲里有就直接跳，没有就让中转从那里重起一路（拖动时停手一会儿才发）。
@@ -3947,9 +4094,9 @@ async function playPart(n, note) {
   if (!body) return;
   hideUpNext();
   closeParts();
-  await pcReport();
+  switching(watching.name || watching.channel, note || "正在换到" + partWord(n) + "…");
   if (note) toast(note);
-  watchSay(note || "正在换到" + partWord(n) + "…");
+  pcReport().catch(() => {});
   startDirect(body, { group: watching.group });
 }
 // 播放器的选集里点了别的版本的一集：换到那个文件（那个版本成了现在放的版本，上一集 / 下一集跟着它走）。
@@ -3957,16 +4104,26 @@ async function playLibFile(id, label) {
   if (!watching || watching.busy) return;
   hideUpNext();
   closeParts();
-  await pcReport();
-  watchSay("正在换到" + (label || "这一集") + "…");
+  switching(watching.name || watching.channel, "正在换到" + (label || "这一集") + "…");
+  pcReport().catch(() => {});
   startDirect({ library: id }, { group: watching.group });
 }
 let pcPartsSig = "";
 function openParts() {
   if (!watching || !watching.parts) return;
+  closeMenu();
   const box = $("pcParts"), list = $("pcPartsList"), parts = watching.parts;
   $("pcPartsName").textContent = parts.name || watching.name || "选集";
-  if (parts.kind === "library") { libPartsFill(parts); return libPartsShow(box, list); }
+  if (parts.kind === "library") {
+    const next = nextPart();
+    const nextId = next && next.body && next.body.library ? next.body.library : "";
+    if (nextId && watching.prereadNext !== nextId) {
+      watching.prereadNext = nextId;
+      libPreread({ id: nextId });
+    }
+    libPartsFill(parts);
+    return libPartsShow(box, list);
+  }
   $("pcPartsVers").hidden = true;
   const seen = parts.items.filter((x) => x.watched).length;
   $("pcPartsSub").textContent = "共 " + parts.items.length + (parts.kind === "pages" ? " P" : parts.kind === "up" ? " 个视频" : " 集")
@@ -3996,7 +4153,7 @@ function openParts() {
 function libPartsShow(box, list) {
   box.hidden = false;
   $("pcResume").hidden = true;
-  if (!$("pcwin").classList.contains("big") && !pcIsFull()) pcLayout();
+  if (!$("pcwin").classList.contains("big") && !pcIsFull()) pcLayoutSoon();
   requestAnimationFrame(() => {
     const cur = list.querySelector(".cur") || list.firstChild;
     if (!cur) return;
@@ -4053,7 +4210,7 @@ function closeParts() {
   if ($("pcParts").hidden) return;
   const had = $("pcParts").contains(document.activeElement);
   $("pcParts").hidden = true;
-  pcLayout();
+  if (!$("pcwin").classList.contains("big") && !pcIsFull()) pcLayoutSoon();
   if (had) $("pcPartsBtn").focus({ preventScroll: true });
 }
 
@@ -4225,8 +4382,8 @@ function renderPc() {
     for (let i = 0; i < v.buffered.length; i++) {
       if (v.buffered.start(i) <= pos + 0.5 && v.buffered.end(i) >= pos) buf = Math.min(1, v.buffered.end(i) / dur);
     }
-  } else if (dur && p && p.origin != null && v.buffered.length && watching.seeking == null) {
-    buf = Math.min(1, (watching.start + v.buffered.end(v.buffered.length - 1) - p.origin) / dur);
+  } else if (dur && p && p.origin != null && p.started && v.buffered.length && watching.seeking == null) {
+    buf = Math.min(1, Math.max(0, (watching.start + v.buffered.end(v.buffered.length - 1) - p.origin) / dur));
   }
   $("pcBuf").style.width = (Math.max(buf, frac) * 100).toFixed(2) + "%";
   bar.setAttribute("aria-valuemax", String(Math.round(dur)));
@@ -4241,6 +4398,7 @@ function renderPc() {
     pp.title = paused ? "播放（空格 / K）" : "暂停（空格 / K）";
   }
   $("pcBack").hidden = $("pcFwd").hidden = !seekable;
+  maybePrereadNext(pos, dur);
   const next = nextPart();
   const stepUp = watching.mode === "direct" && watching.kind === "video" && /^up\d\d$/.test(watching.channel);
   $("pcNext").hidden = !(next || stepUp);
@@ -4294,6 +4452,15 @@ function renderPc() {
 }
 // 暂停着没有：为缓冲停着（WatchPlayer 的 hold）不算暂停——控制条上还是「暂停」键，按一下是用户暂停。
 function pcPaused() { return $("watchVideo").paused && !(watching && watching.player && watching.player.hold); }
+function pcNudgeVideoLayer() {
+  if (!pcIsFull()) return;
+  const v = $("watchVideo");
+  if (!v) return;
+  v.style.transform = "translate3d(0,0,0.01px)";
+  requestAnimationFrame(() => {
+    if (v.isConnected) v.style.transform = "translateZ(0)";
+  });
+}
 function pcTogglePlay() {
   const v = $("watchVideo");
   if (!watching) return;
@@ -4399,7 +4566,9 @@ function setRate(r) {
   const v = $("watchVideo");
   v.defaultPlaybackRate = v.playbackRate = r;
   lsSet("rootv.rate", String(r));
-  renderPc();
+  saveShowPref(watching, { rate: r });
+  if ($("pcRate")) $("pcRate").textContent = rateLabel(r);
+  pcOsd("play", "播放速度 " + rateLabel(r));
 }
 // 能调速度的：浏览器直接放的点播（VodPlayer、DashPlayer），和这个页面自己看的片库视频（中转不按实时速度读，跑在
 // 播放器前面，2× 也供得上，只要网盘够快）。中转按实时速度转的（B 站经中转的、直播、跟着小电视的）永远 1×：快放
@@ -4699,7 +4868,7 @@ function pickQuality(q) {
   lsSet(watching.quality.site === "youtube" ? "rootv.ytQuality" : "rootv.quality", q);
   if (watching.quality.current === q) return;
   const at = Math.round(pcPos() * 10) / 10;
-  watchSay("正在换成 " + q.toUpperCase() + "…");
+  switching(watching.name || watching.channel, "正在切换到 " + q.toUpperCase() + "…");
   if (watching.mode === "direct") startDirect(Object.assign({}, watching.again, { start: at }), { group: watching.group, seek: true, again: true });
   else startWatch(false, true, at);
 }
@@ -4737,6 +4906,7 @@ function menuAnchor(kind) { return kind === "rate" ? $("pcRate") : kind === "lin
 function openMenu(kind) {
   const menu = $("pcMenu"), anchor = menuAnchor(kind);
   if (!menu.hidden && menu.dataset.kind === kind) { closeMenu(); return; }
+  if (!$("pcParts").hidden && !$("pcwin").classList.contains("big") && !pcIsFull()) closeParts();
   menu.dataset.kind = kind;
   menu.setAttribute("aria-label", kind === "rate" ? "播放速度" : kind === "line" ? "线路" : kind === "subs" ? "字幕" : "清晰度");
   menu.replaceChildren();
@@ -4785,7 +4955,7 @@ function closeMenu() {
 }
 document.addEventListener("pointerdown", (event) => {
   const menu = $("pcMenu");
-  if (!menu.hidden && !menu.contains(event.target) && ![$("pcRate"), $("pcQuality"), $("pcSubs"), $("watchLine")].includes(event.target)) closeMenu();
+  if (!menu.hidden && !menu.contains(event.target) && !(event.target && event.target.closest && event.target.closest("#pcRate, #pcQuality, #pcSubs, #watchLine"))) closeMenu();
 }, true);
 // YouTube 的 DASH 还没放起来就出错（浏览器放不了、取不到索引）：改要合体的 360p 文件（没有时中转给 HLS）。
 function dashFallback(why) {
@@ -4832,8 +5002,10 @@ function subsClear() {
   for (const cue of Array.from(subsTrack.cues || [])) subsTrack.removeCue(cue);
 }
 function subsChinese(s) { return /^(chi|zho|zh|chs|cht|sc|tc|gb|big5)([-_].*)?$/i.test(s.lang || "") || /中|简|繁/.test(s.label || ""); }
-function subsAuto(list) {
-  const ok = list.filter((s) => s.ok), pref = lsGet("rootv.subs", "");
+function subsAuto(list, w) {
+  const ok = list.filter((s) => s.ok);
+  const showPref = prefGet(showPrefs, watchPrefKey(w || watching), "subs");
+  const pref = showPref != null ? showPref : lsGet("rootv.subs", "");
   if (pref === "off" || !ok.length) return -1;
   const same = pref && ok.find((s) => (s.lang || s.label) === pref);
   if (same) return same.n;
@@ -4852,6 +5024,7 @@ function subsPick(n) {
   const s = (watching.subs || []).find((x) => x.n === n);
   if (n >= 0 && (!s || !s.ok)) { toast("这条字幕是图片的，放不了", true); return; }
   lsSet("rootv.subs", n < 0 ? "off" : s.lang || s.label);
+  saveShowPref(watching, { subs: n < 0 ? "off" : (s.lang || s.label) });
   if (n >= 0) { lsSet("rootv.subsLast", s.lang || s.label); subs.last = n; subs.lastSid = watching.sid; }
   else if (subs.n >= 0) { subs.last = subs.n; subs.lastSid = watching.sid; }
   subsClear();
@@ -4967,9 +5140,10 @@ function pcActive() {
   };
   bar.addEventListener("pointerdown", (event) => {
     if (!watching || !watching.seekable || !watching.duration || event.button > 0) return;
+    event.preventDefault();
     drag = true;
     bar.classList.add("drag");
-    bar.setPointerCapture(event.pointerId);
+    try { bar.setPointerCapture(event.pointerId); } catch (_) {}
     clearTimeout(skipTimer); clearTimeout(seekTimer);
     watching.preview = at(event);
     seekPreview(watching.preview); showTip(event);
@@ -4986,7 +5160,9 @@ function pcActive() {
     bar.classList.remove("drag");
     tip.hidden = true;
     if (!watching) return;
-    const target = cancel ? null : at(event);
+    const prev = watching.preview;
+    const raw = cancel ? null : at(event);
+    const target = cancel ? null : seekCommitTarget(prev, raw, event && event.type);
     watching.preview = null;
     if (target == null) { if (watching.seeking != null) seekRestart(watching.seeking); else renderPc(); return; }
     skipAt = performance.now();
@@ -5057,6 +5233,7 @@ let pcTapShow = false;
 $("pcBox").addEventListener("pointerdown", (event) => { pcTapShow = event.pointerType !== "mouse" && $("pcBox").classList.contains("idle"); }, true);
 $("watchVideo").addEventListener("click", () => {
   if (pcTapShow) { pcTapShow = false; pcActive(); return; }
+  if (!$("pcParts").hidden && $("pcParts").parentNode === $("pcBox")) { closeParts(); pcActive(); return; }
   pcTogglePlay(); $("pcBox").focus({ preventScroll: true });
 });
 $("watchVideo").addEventListener("dblclick", () => { if (!pipWin) pcToggleFull(); });
@@ -5073,7 +5250,7 @@ window.addEventListener("rootv-fullscreen", (event) => {
   v.volume = isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1;
   v.muted = lsGet("rootv.muted", "0") === "1";
 }
-for (const ev of ["play", "pause", "volumechange", "progress", "seeked", "ratechange", "durationchange"]) $("watchVideo").addEventListener(ev, () => { renderPc(); if (ev === "play" || ev === "pause") { renderMini(); pcActive(); pipSync(); } });
+for (const ev of ["play", "pause", "volumechange", "progress", "seeked", "ratechange", "durationchange"]) $("watchVideo").addEventListener(ev, () => { renderPc(); if (ev === "play" || ev === "pause") { pcNudgeVideoLayer(); renderMini(); pcActive(); pipSync(); } });
 $("watchVideo").addEventListener("play", () => { if (watching && watching.stale) { watching.stale = false; seekRestart(pcPos(), "stale"); } });
 $("watchVideo").addEventListener("timeupdate", () => { renderPc(); renderMiniProgress(); });
 
@@ -5086,12 +5263,13 @@ $("watchVideo").addEventListener("timeupdate", () => { renderPc(); renderMiniPro
 //   target："input" 在打字，"menu" 选集 / 菜单里，"slider" 音量滑块（方向键它自己用），"button" 播放器上的按钮，
 //   "player" 画面或进度条，"page" 页面上别的地方。
 // 回答动作的名字，不归播放器时 null。动作能不能做（有没有字幕、下一集、画中画）由调用的地方再看。
-const PC_KEY_ONCE = new Set(["play", "mute", "full", "pip", "subs", "next", "prev", "help", "rateUp", "rateDown",
+const PC_KEY_ONCE = new Set(["play", "mute", "full", "pip", "subs", "parts", "big", "next", "prev", "help", "rateUp", "rateDown",
   "pct0", "pct1", "pct2", "pct3", "pct4", "pct5", "pct6", "pct7", "pct8", "pct9"]);
 // 帮助里的那张表（「快捷键」）：键、做什么。
 const PC_KEY_HELP = [
   ["空格 / K", "暂停 / 继续"], ["← / →", "后退 / 前进 5 秒"], ["J / L", "后退 / 前进 10 秒"], ["↑ / ↓", "音量"],
   ["M", "静音"], ["F", "全屏"], ["Esc", "退出全屏 / 缩小"], ["P", "画中画"], ["C", "字幕"],
+  ["E", "选集"], ["T", "大窗 / 侧栏"],
   ["N / Shift+N", "下一集 / 上一集"], ["< / >", "速度"], ["0–9", "跳到 0%–90%"], ["?", "这张表"],
 ];
 function pcKeyAction(c) {
@@ -5115,6 +5293,8 @@ function pcKeyAction(c) {
   if (k === "f") return "full";
   if (k === "p") return "pip";
   if (k === "c") return "subs";
+  if (k === "e") return "parts";
+  if (k === "t") return "big";
   if (k === "n") return c.shift ? "prev" : "next";
   if (key === "<" || key === ">") return c.vod ? (key === ">" ? "rateUp" : "rateDown") : null;
   if (/^[0-9]$/.test(key)) return c.seekable ? "pct" + key : null;
@@ -5145,6 +5325,8 @@ function pcCan(act) {
   const v = $("watchVideo");
   if (act === "pip") return pipOk(v);
   if (act === "subs") return !!(watching.subs && watching.subs.some((s) => s.ok));
+  if (act === "parts") return !$("pcPartsBtn").hidden;
+  if (act === "big") return !isM() && !pcIsFull() && !macPipOn;
   // 剧集、分 P 的：只在集里换（第一集再往前不跳到上一台）；没有选集的直播台、视频是上一台 / 下一台。
   if (act === "next") return !$("pcNext").hidden || (!watching.parts && !$("watchNextCh").hidden);
   if (act === "prev") return !!prevPart() || pcStepUp() || (!watching.parts && !$("watchPrevCh").hidden);
@@ -5161,6 +5343,8 @@ function pcKeyRun(act) {
   else if (act === "full") pcToggleFull();
   else if (act === "pip") pcTogglePip();
   else if (act === "subs") subsToggle();
+  else if (act === "parts") { if ($("pcParts").hidden) openParts(); else closeParts(); }
+  else if (act === "big") pcSetBig(!$("pcwin").classList.contains("big"));
   else if (act === "next") { if (!$("pcNext").hidden) $("pcNext").click(); else stepChannel(1); }
   else if (act === "prev") pcPrev();
   else if (act === "rateUp" || act === "rateDown") stepRate(act === "rateUp" ? 1 : -1);
@@ -5226,6 +5410,11 @@ function pcKeysToggle(open) {
 }
 $("pcKeysX").onclick = () => pcKeysToggle(false);
 $("pcKeysBtn").onclick = () => pcKeysToggle();
+if ($("pcFavBtn")) $("pcFavBtn").onclick = () => {
+  if (!watching) return;
+  const c = favCanonical(watching);
+  if (c) toggleFavorite(watching);
+};
 $("pcKeys").addEventListener("click", (event) => { if (event.target === $("pcKeys")) pcKeysToggle(false); });
 
 // 播放器的键（表在上面的 pcKeyAction）。先于整页的方向键焦点引擎（捕获阶段），用掉的键不再往下传。
@@ -5305,6 +5494,7 @@ function followOpen(answer, device, key, hls, reconnect) {
   renderWatch();
   renderMini();
   renderPc();
+  syncPcFavBtn();
   renderSideQueue(true);
   player.start();
 }
@@ -5389,6 +5579,7 @@ function openDirect(answer, ctx) {
   renderWatchTitle();
   render();
   renderPc();
+  syncPcFavBtn();
   renderSideQueue(true);
   pcActive();
   if (!same) player.start();
@@ -5430,6 +5621,7 @@ function stopWatch() {
   watching = null;
   pcPartsSig = "";
   miniWho = "tv";
+  syncPcFavBtn();
   histAfterPlay();
   watchSay("");
   $("pcResume").hidden = true;
@@ -5479,6 +5671,32 @@ function pcStateSnapshot() {
   const big = $("pcwin").classList.contains("big");
   const rate = v ? (Math.round((v.playbackRate || 1) * 100) / 100) : 1;
   if (!w) {
+    if (cn && cn.player && cn.player.active) {
+      const cp = cn.player;
+      const lbl = cnPlatLabel(cp.site);
+      const dur = Number(cp.duration || 0);
+      return {
+        playing: true,
+        paused: !!cp.paused,
+        mode: "video",
+        channel: "cn:" + cp.site,
+        n: 0,
+        name: lbl,
+        group: "",
+        title: cp.title || lbl,
+        subtitle: lbl + " · 剧场窗口",
+        position: Math.round(Number(cp.position || 0) * 10) / 10,
+        duration: Math.round(dur * 10) / 10,
+        seekable: dur > 0,
+        volume: Math.round(Number(cp.volume ?? 100)),
+        muted: !!cp.muted,
+        fullscreen: !!cp.fullscreen,
+        big: false,
+        rate: Number(cp.rate || 1),
+        episode: 0,
+        total: 0,
+      };
+    }
     return { playing: false, paused: false, mode: "idle", channel: "", n: 0, name: "", group: "",
              title: "", subtitle: "", position: 0, duration: 0, seekable: false, volume: vol, muted: !!(v && v.muted),
              fullscreen: full, big: false, rate, episode: 0, total: 0 };
@@ -5518,6 +5736,15 @@ function pcRemotePush(force) {
 async function handlePcRemoteCmd(cmd) {
   if (!cmd || !cmd.action) return;
   const a = cmd.action, p = cmd.payload || {};
+  if (!watching && cn && cn.player && cn.player.active && hasMacWindowBridge()
+      && ["pause", "resume", "toggle", "seek", "volume", "mute", "rate", "fullscreen", "big", "pip", "stop"].includes(a)) {
+    const forwardCmd = a === "big" ? "fullscreen" : a;
+    try {
+      window.webkit.messageHandlers.rootvWindow.postMessage({ action: "controlCNPlayer", cmd: forwardCmd, payload: p });
+    } catch {}
+    pcRemotePush(true);
+    return;
+  }
   if (a === "play" && p.item) {
     try { window.webkit?.messageHandlers?.rootvWindow?.postMessage({ action: "show" }); } catch {}
     await playOnPc(p.item, p.label || "", p.poster || "");
@@ -5833,6 +6060,7 @@ function sideCurrentArt() {
 }
 let pcAmbTimer = 0;
 function pcAmbientTick() {
+  if (performance.now() < scrollingUntil) return;
   const amb = $("pcAmb"), w = $("pcwin"), c = $("pcAmbCanvas"), v = $("watchVideo");
   if (!amb || !w || !c || !v || document.hidden || w.hidden || !w.classList.contains("rail")) return;
   if (v.readyState < 2 || !v.videoWidth) return;
@@ -6213,17 +6441,25 @@ async function loadPlatLive(plat, force) {
   if (!force && st.items !== null && st.q === q && Date.now() - st.at < 120000) { renderPlatLive(plat); return; }
   st.busy = true;
   st.q = q;
+  if ($("livePlatFresh")) $("livePlatFresh").disabled = true;
   if (st.items === null) renderPlatLive(plat);
   try {
     const ep = plat === "bili" ? "api/live/bilibili" : "api/live/youtube";
     const ans = await call("GET", ep + (q ? "?q=" + encodeURIComponent(q) : ""));
-    if (ans && ans.ok) { st.items = ans.items || []; st.error = ""; st.at = Date.now(); }
-    else if (st.items === null || force) { st.items = []; st.error = (ans && ans.error) || "取不到直播列表"; }
+    if (ans && ans.ok) {
+      st.items = ans.items || []; st.error = ""; st.at = Date.now();
+      if (force) toast("已刷新直播");
+    } else if (st.items === null || force) {
+      if (st.items === null) { st.items = []; st.error = (ans && ans.error) || "取不到直播列表"; }
+      else toast((ans && ans.error) || "刷新直播失败", true);
+    }
   } catch (error) {
-    if (error instanceof SignedOut) { st.busy = false; signedOut(); return; }
-    if (st.items === null || force) { st.items = []; st.error = "网络不通"; }
+    if (error instanceof SignedOut) { st.busy = false; if ($("livePlatFresh")) $("livePlatFresh").disabled = false; signedOut(); return; }
+    if (st.items === null) { st.items = []; st.error = "网络不通"; }
+    else if (force) toast("刷新直播失败", true);
   }
   st.busy = false;
+  if ($("livePlatFresh")) $("livePlatFresh").disabled = false;
   if (route === "live" && livePlat === plat) renderPlatLive(plat);
 }
 function renderPlatLive(plat) {
@@ -7031,10 +7267,15 @@ function renderSeriesGrid() {
     },
   );
 
+  const tsOf = (x) => Number(x && (x.updated || x.added || x.at || (x.progress && x.progress.at) || 0)) || 0;
+  const byNewest = (a, b) => tsOf(b) - tsOf(a);
+  const shownLibSorted = shownLib.slice().sort(byNewest);
+  const filteredTrackedSorted = filteredTracked.slice().sort(byNewest);
+  const shownWebSorted = shownWeb.slice().sort(byNewest);
   const cards = [
-    ...shownLib.map((s) => libChannelShowCard(s, "series")),
-    ...filteredTracked.map(seriesPoster),
-    ...shownWeb.map(webLibCard),
+    ...shownLibSorted.map((s) => libChannelShowCard(s, "series")),
+    ...filteredTrackedSorted.map(seriesPoster),
+    ...shownWebSorted.map(webLibCard),
   ];
   grid.innerHTML = !cards.length
     ? `<div class="empty" style="grid-column:1/-1"><div class="eic">${ic("series", 40)}</div><b>还没有剧集</b><p>网盘/本地片库里的剧集、B 站番剧、YouTube 播放列表与私人网址剧集都会汇聚在这里。</p><a class="btn pri sm" href="#/lib/local">去片库同步目录</a></div>`
@@ -7065,12 +7306,31 @@ function isLibAnime(x) {
   if (m && (m.genres || []).some((g) => /动画|Anime/i.test(g))) return true;
   return /动画|番剧|动漫|anime|ova/i.test((x.folder || "") + " " + (x.title || "") + " " + (x.guess || ""));
 }
+let movieComposing = false, animeComposing = false, libComposing = false, libScanPollTimer = 0;
+function movieResultsHTML() {
+  const libMovies = (lib.data && lib.data.movies) || [];
+  const webMovies = (webLib.items || []).filter((x) => x.channel === "movie");
+  const hit = (t) => libQueryHit(t, chState.mQ);
+  const shownLib = (chState.mSrc === "all" || chState.mSrc === "library")
+    ? libSort(libMovies.filter((c) => hit(c.title) || hit(c.guess) || hit(c.file)), chState.mSort) : [];
+  const shownWeb = (chState.mSrc === "all" || chState.mSrc === "web")
+    ? webMovies.filter((w) => hit(w.title) || hit(w.site)) : [];
+  const q = chState.mQ.trim();
+  const countEl = $("movieCount");
+  if (countEl) countEl.textContent = `显示 ${shownLib.length + shownWeb.length} 部`;
+  if (!lib.data && !webLib.at) return '<p class="hint">正在读取片库…</p>';
+  if (!shownLib.length && !shownWeb.length) {
+    return `<div class="empty"><div class="eic">${ic("series", 40)}</div><b>${q ? "没有找到匹配的电影" : "还没有电影"}</b><p>在「私人片库」勾选网盘电影目录，或粘贴电影网址 / 直链加入片库。</p><a class="btn pri sm" href="#/lib/local">去片库管理</a></div>`;
+  }
+  return `<div class="pgrid">${shownLib.map((c) => libChannelMovieCard(c, "movies")).join("")}${shownWeb.map(webLibCard).join("")}</div>`;
+}
+function renderMoviesResults() {
+  const r = $("movieResults");
+  if (r) setKeepImgs(r, movieResultsHTML());
+}
 function renderMovies() {
   const box = $("moviesBox");
   if (!box || route !== "movies") return;
-  const fk = focusKey();
-  const focusQ = document.activeElement && document.activeElement.id === "movieQ";
-  const caret = focusQ ? document.activeElement.selectionStart : 0;
   const libMovies = (lib.data && lib.data.movies) || [];
   const webMovies = (webLib.items || []).filter((x) => x.channel === "movie");
   const sources = [
@@ -7079,35 +7339,60 @@ function renderMovies() {
     ["web", "网址片源", webMovies.length],
   ].filter(([id, , n]) => id === "all" || n > 0);
   if (!sources.some(([id]) => id === chState.mSrc)) chState.mSrc = "all";
-  const q = chState.mQ.trim().toLowerCase();
-  const hit = (t) => !q || String(t || "").toLowerCase().includes(q);
-  const shownLib = (chState.mSrc === "all" || chState.mSrc === "library")
-    ? libSort(libMovies.filter((c) => hit(c.title) || hit(c.guess)), chState.mSort) : [];
-  const shownWeb = (chState.mSrc === "all" || chState.mSrc === "web")
-    ? webMovies.filter((w) => hit(w.title) || hit(w.site)) : [];
+  if (document.activeElement && document.activeElement.id === "movieQ" && $("movieResults")) {
+    renderMoviesResults();
+    return;
+  }
+  const fk = focusKey();
+  const hit = (t) => libQueryHit(t, chState.mQ);
+  const shownCount = ((chState.mSrc === "all" || chState.mSrc === "library")
+    ? libMovies.filter((c) => hit(c.title) || hit(c.guess) || hit(c.file)).length : 0)
+    + ((chState.mSrc === "all" || chState.mSrc === "web")
+    ? webMovies.filter((w) => hit(w.title) || hit(w.site)).length : 0);
   let o = `<header class="ph"><h1 class="lt">电影</h1><p class="hint">网盘/本地电影与私人网址电影（共 ${libMovies.length + webMovies.length} 部）</p><span class="sp"></span>
     <a class="ghost sm" href="#/lib/douban">豆瓣榜单</a><a class="ghost sm" href="#/lib/web">加网址片源</a><a class="ghost sm" href="#/lib/local">管理片源</a></header>`;
   if (sources.length > 1) o += `<nav class="chips" style="margin:0 0 14px" aria-label="电影片源">${sources.map(([id, t, n]) => `<button type="button" data-msrc="${id}" aria-pressed="${id === chState.mSrc}">${t} <em>${n}</em></button>`).join("")}</nav>`;
   o += `<div class="chbar"><input type="search" id="movieQ" placeholder="搜电影片名" value="${esc(chState.mQ)}" aria-label="搜电影片名">
     <select class="field lsel" id="movieSort" aria-label="排序">${LIB_SORTS.map(([v, t]) => `<option value="${esc(v)}"${v === chState.mSort ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>
-    <small>显示 ${shownLib.length + shownWeb.length} 部</small></div>`;
-  if (!lib.data && !webLib.at) {
-    o += '<p class="hint">正在读取片库…</p>';
-  } else if (!shownLib.length && !shownWeb.length) {
-    o += `<div class="empty"><div class="eic">${ic("series", 40)}</div><b>${q ? "没有找到匹配的电影" : "还没有电影"}</b><p>在「私人片库」勾选网盘电影目录，或粘贴电影网址 / 直链加入片库。</p><a class="btn pri sm" href="#/lib/local">去片库管理</a></div>`;
-  } else {
-    o += `<div class="pgrid">${shownLib.map((c) => libChannelMovieCard(c, "movies")).join("")}${shownWeb.map(webLibCard).join("")}</div>`;
-  }
+    <small id="movieCount">显示 ${shownCount} 部</small></div>`;
+  o += `<div id="movieResults">${movieResultsHTML()}</div>`;
   setKeepImgs(box, o);
-  if (focusQ && $("movieQ")) { $("movieQ").focus(); $("movieQ").setSelectionRange(caret, caret); }
-  else restoreFocus(fk);
+  restoreFocus(fk);
+}
+function animeResultsHTML() {
+  const libShows = (lib.data && lib.data.shows || []).filter((s) => !s.pending && isLibAnime(s));
+  const libMovies = (lib.data && lib.data.movies || []).filter(isLibAnime);
+  const isSeriesAnime = (s) => {
+    if (!s) return false;
+    if (s.category === "anime") return true;
+    if (s.category === "drama" || s.category === "movie") return false;
+    return /番|动漫|动画|动画片|葫芦|ova/i.test(s.name || "");
+  };
+  const biliAnime = (sw.list || []).filter(isSeriesAnime);
+  const webAnime = (webLib.items || []).filter((x) => x.channel === "anime");
+  const hit = (t) => libQueryHit(t, chState.aQ);
+  const sLibShows = (chState.aSrc === "all" || chState.aSrc === "library") ? libShows.filter((s) => hit(s.title) || hit(s.guess)) : [];
+  const sLibMovies = (chState.aSrc === "all" || chState.aSrc === "library") ? libMovies.filter((c) => hit(c.title) || hit(c.guess) || hit(c.file)) : [];
+  const sBili = (chState.aSrc === "all" || chState.aSrc === "bilibili") ? biliAnime.filter((s) => hit(s.name)) : [];
+  const sWeb = (chState.aSrc === "all" || chState.aSrc === "web") ? webAnime.filter((w) => hit(w.title) || hit(w.site)) : [];
+  const countEl = $("animeCount");
+  if (countEl) countEl.textContent = `显示 ${sLibShows.length + sLibMovies.length + sBili.length + sWeb.length} 部`;
+  const q = chState.aQ.trim();
+  if (!lib.data && !sw.list) return '<p class="hint">正在读取…</p>';
+  if (!sLibShows.length && !sLibMovies.length && !sBili.length && !sWeb.length) {
+    return `<div class="empty"><div class="eic">${ic("star", 40)}</div><b>${q ? "没有找到匹配的动画" : "还没有动画内容"}</b><p>片库里的动画剧集/动画电影、B 站追番以及私人网址动画都会出现在这里。</p><a class="btn pri sm" href="#/search">去搜索 B 站番剧</a></div>`;
+  }
+  const tsOf = (x) => Number(x && (x.updated || x.added || x.at || (x.progress && x.progress.at) || 0)) || 0;
+  const byNewest = (a, b) => tsOf(b) - tsOf(a);
+  return `<div class="pgrid">${sLibShows.slice().sort(byNewest).map((s) => libChannelShowCard(s, "anime")).join("")}${sLibMovies.slice().sort(byNewest).map((c) => libChannelMovieCard(c, "anime")).join("")}${sBili.slice().sort(byNewest).map(seriesPoster).join("")}${sWeb.slice().sort(byNewest).map(webLibCard).join("")}</div>`;
+}
+function renderAnimeResults() {
+  const r = $("animeResults");
+  if (r) setKeepImgs(r, animeResultsHTML());
 }
 function renderAnime() {
   const box = $("animeBox");
   if (!box || route !== "anime") return;
-  const fk = focusKey();
-  const focusQ = document.activeElement && document.activeElement.id === "animeQ";
-  const caret = focusQ ? document.activeElement.selectionStart : 0;
   const libShows = (lib.data && lib.data.shows || []).filter((s) => !s.pending && isLibAnime(s));
   const libMovies = (lib.data && lib.data.movies || []).filter(isLibAnime);
   const isSeriesAnime = (s) => {
@@ -7126,38 +7411,53 @@ function renderAnime() {
     ["web", "网址片源", webAnime.length],
   ].filter(([id, , n]) => id === "all" || n > 0);
   if (!sources.some(([id]) => id === chState.aSrc)) chState.aSrc = "all";
-  const q = chState.aQ.trim().toLowerCase();
-  const hit = (t) => !q || String(t || "").toLowerCase().includes(q);
-  const sLibShows = (chState.aSrc === "all" || chState.aSrc === "library") ? libShows.filter((s) => hit(s.title) || hit(s.guess)) : [];
-  const sLibMovies = (chState.aSrc === "all" || chState.aSrc === "library") ? libMovies.filter((c) => hit(c.title) || hit(c.guess)) : [];
-  const sBili = (chState.aSrc === "all" || chState.aSrc === "bilibili") ? biliAnime.filter((s) => hit(s.name)) : [];
-  const sWeb = (chState.aSrc === "all" || chState.aSrc === "web") ? webAnime.filter((w) => hit(w.title) || hit(w.site)) : [];
+  if (document.activeElement && document.activeElement.id === "animeQ" && $("animeResults")) {
+    renderAnimeResults();
+    return;
+  }
+  const fk = focusKey();
+  const hit = (t) => libQueryHit(t, chState.aQ);
+  const shownCount = ((chState.aSrc === "all" || chState.aSrc === "library")
+    ? libShows.filter((s) => hit(s.title) || hit(s.guess)).length + libMovies.filter((c) => hit(c.title) || hit(c.guess) || hit(c.file)).length : 0)
+    + ((chState.aSrc === "all" || chState.aSrc === "bilibili") ? biliAnime.filter((s) => hit(s.name)).length : 0)
+    + ((chState.aSrc === "all" || chState.aSrc === "web") ? webAnime.filter((w) => hit(w.title) || hit(w.site)).length : 0);
   let o = `<header class="ph"><h1 class="lt">动画</h1><p class="hint">片库动漫 / 剧场版与 B 站番剧（共 ${libTotal + biliAnime.length + webAnime.length} 部）</p><span class="sp"></span>
     <a class="ghost sm" href="#/lib/web">加网址片源</a><a class="ghost sm" href="#/lib/local">管理片源</a></header>`;
   if (sources.length > 1) o += `<nav class="chips" style="margin:0 0 14px" aria-label="动画片源">${sources.map(([id, t, n]) => `<button type="button" data-asrc="${id}" aria-pressed="${id === chState.aSrc}">${t} <em>${n}</em></button>`).join("")}</nav>`;
-  o += `<div class="chbar"><input type="search" id="animeQ" placeholder="搜动画 / 番剧名" value="${esc(chState.aQ)}" aria-label="搜动画名"><small>显示 ${sLibShows.length + sLibMovies.length + sBili.length + sWeb.length} 部</small></div>`;
-  if (!lib.data && !sw.list) {
-    o += '<p class="hint">正在读取…</p>';
-  } else if (!sLibShows.length && !sLibMovies.length && !sBili.length && !sWeb.length) {
-    o += `<div class="empty"><div class="eic">${ic("star", 40)}</div><b>${q ? "没有找到匹配的动画" : "还没有动画内容"}</b><p>片库里的动画剧集/动画电影、B 站追番以及私人网址动画都会出现在这里。</p><a class="btn pri sm" href="#/search">去搜索 B 站番剧</a></div>`;
-  } else {
-    o += `<div class="pgrid">${sLibShows.map((s) => libChannelShowCard(s, "anime")).join("")}${sLibMovies.map((c) => libChannelMovieCard(c, "anime")).join("")}${sBili.map(seriesPoster).join("")}${sWeb.map(webLibCard).join("")}</div>`;
-  }
+  o += `<div class="chbar"><input type="search" id="animeQ" placeholder="搜动画 / 番剧名" value="${esc(chState.aQ)}" aria-label="搜动画名"><small id="animeCount">显示 ${shownCount} 部</small></div>`;
+  o += `<div id="animeResults">${animeResultsHTML()}</div>`;
   setKeepImgs(box, o);
-  if (focusQ && $("animeQ")) { $("animeQ").focus(); $("animeQ").setSelectionRange(caret, caret); }
-  else restoreFocus(fk);
+  restoreFocus(fk);
 }
 $("moviesBox").addEventListener("click", (e) => {
   const b = e.target.closest("[data-msrc]");
   if (b) { chState.mSrc = b.dataset.msrc; renderMovies(); }
 });
-$("moviesBox").addEventListener("input", (e) => { if (e.target.id === "movieQ") { chState.mQ = e.target.value; renderMovies(); } });
+$("moviesBox").addEventListener("compositionstart", (e) => { if (e.target.id === "movieQ") movieComposing = true; });
+$("moviesBox").addEventListener("compositionend", (e) => {
+  if (e.target.id === "movieQ") { movieComposing = false; chState.mQ = e.target.value; renderMoviesResults(); }
+});
+$("moviesBox").addEventListener("input", (e) => {
+  if (e.target.id !== "movieQ") return;
+  chState.mQ = e.target.value;
+  if (e.isComposing || movieComposing) return;
+  if ($("movieResults")) renderMoviesResults(); else renderMovies();
+});
 $("moviesBox").addEventListener("change", (e) => { if (e.target.id === "movieSort") { chState.mSort = e.target.value; renderMovies(); } });
 $("animeBox").addEventListener("click", (e) => {
   const b = e.target.closest("[data-asrc]");
   if (b) { chState.aSrc = b.dataset.asrc; renderAnime(); }
 });
-$("animeBox").addEventListener("input", (e) => { if (e.target.id === "animeQ") { chState.aQ = e.target.value; renderAnime(); } });
+$("animeBox").addEventListener("compositionstart", (e) => { if (e.target.id === "animeQ") animeComposing = true; });
+$("animeBox").addEventListener("compositionend", (e) => {
+  if (e.target.id === "animeQ") { animeComposing = false; chState.aQ = e.target.value; renderAnimeResults(); }
+});
+$("animeBox").addEventListener("input", (e) => {
+  if (e.target.id !== "animeQ") return;
+  chState.aQ = e.target.value;
+  if (e.isComposing || animeComposing) return;
+  if ($("animeResults")) renderAnimeResults(); else renderAnime();
+});
 
 // ---- 资料页：打开、取数据、画 ----
 
@@ -7343,7 +7643,7 @@ for (const id of ["seriesDetail", "upDetail"]) {
 function renderUpLatest() {
   const box = $("upLatest");
   const list = (homeData && homeData.creator_updates) || [];
-  box.innerHTML = list.length ? shelf("最新视频", "还没看的，新的在前", list.map((x) => cardVideo(x)).join("")) : "";
+  setKeepImgs(box, list.length ? shelf("最新视频", "还没看的，新的在前", list.map((x) => cardVideo(x)).join("")) : "");
 }
 
 $("addCreator").onclick = () => busy($("addCreator"), async () => {
@@ -7368,11 +7668,51 @@ $("addSeries").onclick = () => busy($("addSeries"), async () => {
 const bs = { kind: "video", q: "", page: 0, pages: 0, items: [], pgc: [], run: 0, timer: 0, retried: false };
 const BS_HELLO = "输入关键词，或粘贴视频链接直接播放";
 const BS_WHAT = { video: "的视频", user: "的 UP 主（有投稿的）", bangumi: "的番剧", ft: "的影视剧" };
-// 在哪儿搜（bili / yt），每个浏览器记住；YouTube 的结果另放，切回来还在。
-let searchSrc = lsGet("console.search.src", "bili") === "yt" ? "yt" : "bili";
+// 在哪儿搜（all / bili / yt / qq / youku / iqiyi / mgtv / pan），每个浏览器记住；各平台结果另放，切回来还在。
+const SEARCH_SRCS = ["all", "bili", "yt", "qq", "youku", "iqiyi", "mgtv", "pan"];
+const ALL_HELLO = "输入关键词，一次搜遍片库、优酷、腾讯、B 站、YouTube 和网盘，或粘贴链接直接播放";
+const ALL_SEARCH_ORDER = ["lib", "youku", "qq", "iqiyi", "mgtv", "bili", "yt", "pan"];
+const ALL_SEARCH_TITLES = {
+  lib: "私人片库", youku: "优酷", qq: "腾讯视频", iqiyi: "爱奇艺", mgtv: "芒果 TV",
+  bili: "B 站", yt: "YouTube", pan: "网盘 · 盘搜",
+};
+const _savedSearchSrc = lsGet("console.search.src", "all");
+let searchSrc = SEARCH_SRCS.includes(_savedSearchSrc) ? _savedSearchSrc : "all";
+const allS = { q: "", run: 0, groups: {} };
 const YT_KINDS = ["video", "channel", "playlist"];
 const yts = { kind: YT_KINDS.includes(lsGet("console.yt.kind", "")) ? lsGet("console.yt.kind", "") : "video",
               q: "", items: [], tries: 0, ticker: 0, error: null };
+const _newCNState = () => ({
+  tab: "tv", q: "", searched: false, waitingData: false, items: [], page: 0, more: false, busy: false, error: "",
+  pageQ: "", pageItems: [], pageBusy: false,
+  hist: { items: [], state: "", remote: false, message: "", busy: false, at: 0 },
+  favs: { items: [], state: "", remote: false, message: "", busy: false, at: 0 },
+});
+const cn = {
+  loaded: false,
+  player: { active: false, site: "", title: "", url: "", pip: false, pinned: false, art: "", paused: false, position: 0, duration: 0, volume: 100, muted: false, rate: 1, fullscreen: false },
+  sessions: {
+    qq: { logged_in: false, updated_at: 0, cookie_count: 0 },
+    youku: { logged_in: false, updated_at: 0, cookie_count: 0 },
+    iqiyi: { logged_in: false, updated_at: 0, cookie_count: 0 },
+    mgtv: { logged_in: false, updated_at: 0, cookie_count: 0 },
+  },
+  recent: [],
+  likes: [],
+  qq: _newCNState(),
+  youku: _newCNState(),
+  iqiyi: _newCNState(),
+  mgtv: _newCNState(),
+};
+const ps = {
+  cfg: { base_url: "https://www.pansou1.com", mode: "auto", default_url: "https://www.pansou1.com", can_edit: false, drive_ready: false },
+  cfgLoaded: false, cfgOpen: false,
+  categories: [], cat: 0, hot: [],
+  squareItems: [], squarePage: 0, squareMore: false, squareSupported: true, squareMsg: "",
+  q: "", platform: "", searchItems: [], searched: false,
+  pageQ: "", pagePlat: "", pageItems: [], pageBusy: false,
+  busy: false, error: "", timer: 0,
+};
 const YT_WAIT_MS = 30000;   // 服务器最多等节点 25 秒，这里多留几秒
 const LINKY = /(https?:\/\/|bilibili\.com|b23\.tv|youtube\.com|youtu\.be|^BV[0-9A-Za-z]{10}$)/i;
 function bsSay(text, kind) {
@@ -7421,7 +7761,10 @@ function renderLinkHit() {
 async function bsSearch(fresh) {
   if (renderLinkHit()) return;
   if (isGuest()) { bsSay("访客能搜直播台和节目，或粘贴视频链接播放。"); return; }
+  if (searchSrc === "all") return allSearch(fresh);
   if (searchSrc === "yt") return ytSearch(false);
+  if (isCNSite(searchSrc)) return cnSearchPage(searchSrc);
+  if (searchSrc === "pan") return panSearchPage(fresh);
   const q = $("bsQuery").value.trim().replace(/\s+/g, " ");
   if (!q) { bsSay(BS_HELLO); return; }
   if (q.length > 40) { bsSay("关键词太长了（最多 40 个字）", "bad"); return; }
@@ -7461,7 +7804,10 @@ $("bsQuery").addEventListener("input", () => {
   if (renderLinkHit()) return;
   const q = $("bsQuery").value.trim();
   // 停手 0.9 秒再搜，不逐字去问 B 站；YouTube 每次都要跑一次 yt-dlp，停手 1.5 秒。
-  if (searchSrc === "yt") { if (q.length >= 2 && q !== yts.q && !isGuest() && ytReady()) bs.timer = setTimeout(() => bsSearch(true), 1500); }
+  if (searchSrc === "all") { if (q.length >= 2 && q !== allS.q && !isGuest()) bs.timer = setTimeout(() => bsSearch(true), 700); }
+  else if (searchSrc === "yt") { if (q.length >= 2 && q !== yts.q && !isGuest() && ytReady()) bs.timer = setTimeout(() => bsSearch(true), 1500); }
+  else if (isCNSite(searchSrc)) { if (q.length >= 2 && q !== cn[searchSrc].pageQ && !isGuest()) bs.timer = setTimeout(() => bsSearch(true), 800); }
+  else if (searchSrc === "pan") { if (q.length >= 2 && q !== ps.pageQ && !isGuest()) bs.timer = setTimeout(() => bsSearch(true), 800); }
   else if (q.length >= 2 && q !== bs.q && !isGuest()) bs.timer = setTimeout(() => bsSearch(true), 900);
 });
 $("bsQuery").addEventListener("keydown", (event) => {
@@ -7567,7 +7913,14 @@ function renderAgg() {
     for (const x of s.items) { o += aggRow(x, first); first = false; }
     o += "</div></section>";
   }
-  if (!isGuest()) o += `<div class="bshead aggmore"><b>${searchSrc === "yt" ? "YouTube" : "B 站"}上的结果</b></div>`;
+  if (!isGuest()) {
+    const moreLbl = searchSrc === "all" ? "全平台搜索结果"
+      : searchSrc === "yt" ? "YouTube 上的结果"
+      : searchSrc === "pan" ? "网盘上的结果"
+      : (searchSrc === "qq" || searchSrc === "youku" || searchSrc === "iqiyi" || searchSrc === "mgtv") ? `${cnPlatLabel(searchSrc)}上的结果`
+      : "B 站上的结果";
+    o += `<div class="bshead aggmore"><b>${esc(moreLbl)}</b></div>`;
+  }
   box.innerHTML = o;
   restoreFocus(k);
 }
@@ -7628,13 +7981,20 @@ function renderYtGate() {
 }
 // 来源切换、种类按钮、输入框的提示跟着「在哪儿搜」走（render() 每次刷新都会调，不变就不动）。
 function renderSearchSource() {
-  const yt = searchSrc === "yt";
+  const isAll = searchSrc === "all", yt = searchSrc === "yt", pan = searchSrc === "pan",
+        isCN = searchSrc === "qq" || searchSrc === "youku" || searchSrc === "iqiyi" || searchSrc === "mgtv";
   for (const x of qsa("#srcSwitch button")) x.setAttribute("aria-pressed", String(x.dataset.src === searchSrc));
   for (const x of qsa("#ytKinds button")) x.setAttribute("aria-pressed", String(x.dataset.kind === yts.kind));
-  $("bsKinds").hidden = yt;
+  for (const x of qsa("#panKinds button")) x.setAttribute("aria-pressed", String(x.dataset.pplat === ps.pagePlat));
+  $("bsKinds").hidden = isAll || yt || pan || isCN;
   $("ytKinds").hidden = !yt;
-  $("bsQuery").placeholder = yt ? "搜 YouTube 视频、频道、播放列表，或粘贴视频链接" : "搜 B 站视频、影视剧、番剧、UP 主，或粘贴视频链接";
-  if (yt) $("castYt").hidden = true;    // 没开 YouTube 的说明由 ytGate 写
+  if ($("panKinds")) $("panKinds").hidden = !pan;
+  $("bsQuery").placeholder = isAll ? "搜全平台（片库、优酷、腾讯、B 站、YouTube、网盘）或粘贴链接"
+    : isCN ? `搜${cnPlatLabel(searchSrc)}剧集、电影、动漫、综艺`
+    : pan ? "搜网盘影视资源（夸克 / 百度 / UC / 阿里等）"
+    : yt ? "搜 YouTube 视频、频道、播放列表，或粘贴视频链接"
+    : "搜 B 站视频、影视剧、番剧、UP 主，或粘贴视频链接";
+  if (isAll || yt || pan || isCN) $("castYt").hidden = true;    // 没开 YouTube 的说明由 ytGate 写
   renderYtGate();
 }
 function ytHello() {
@@ -7648,17 +8008,30 @@ function setSource(src) {
   lsSet("console.search.src", src);
   clearTimeout(bs.timer);
   bs.run++;                              // 切走了：还在路上的那个搜索回来也不画
+  allS.run++;
   yts.error = null;
-  if (route === "search" && data) $("castYt").hidden = !data.youtube_off;
+  if (route === "search" && data) $("castYt").hidden = src !== "bili" || !data.youtube_off;
   renderSearchSource();
   renderSearch();
   renderAgg();                           // 「B 站 / YouTube 上的结果」那行跟着换
   const q = $("bsQuery").value.trim();
   if (renderLinkHit()) return;
-  if (src === "yt") {
+  if (src === "all") {
+    if (q && q !== allS.q) bsSearch(true);
+    else if (q && allS.q === q) updateAllSearchStatus();
+    else bsSay(ALL_HELLO);
+  } else if (src === "yt") {
     if (q && q !== yts.q && ytReady()) bsSearch(true);
     else if (yts.items.length) bsSay("YouTube 上「" + yts.q + "」的 " + yts.items.length + " 个结果");
     else ytHello();
+  } else if (isCNSite(src)) {
+    if (q && q !== cn[src].pageQ) bsSearch(true);
+    else if (cn[src].pageItems.length) bsSay(`${cnPlatLabel(src)}找到「${cn[src].pageQ}」的 ${cn[src].pageItems.length} 个结果`);
+    else bsSay(`输入片名搜索${cnPlatLabel(src)}正片资源（支持应用内 VIP 完整播放）`);
+  } else if (src === "pan") {
+    if (q && q !== ps.pageQ) bsSearch(true);
+    else if (ps.pageItems.length) bsSay("网盘找到「" + ps.pageQ + "」的 " + ps.pageItems.length + " 条资源");
+    else bsSay("输入片名搜索夸克 / 百度 / UC / 阿里等网盘资源");
   } else if (q && q !== bs.q) bsSearch(true);
   else bsSay(bs.items.length ? "" : BS_HELLO);
 }
@@ -7677,6 +8050,7 @@ for (const b of qsa("#ytKinds button")) {
 }
 renderSearchSource();
 if (searchSrc === "yt") bsSay(YT_HELLO);
+else if (searchSrc === "all") bsSay(ALL_HELLO);
 function ytStopTicker() { clearInterval(yts.ticker); yts.ticker = 0; }
 async function ytSearch(retry) {
   if (!retry) yts.tries = 0;
@@ -7881,14 +8255,260 @@ function markSubscribed() {
     b.classList.toggle("was", done);
   }
 }
+// ---------- 全平台并行搜索（all）：各来源独立完成、增量渲染，绝不互相阻塞 ----------
+function allSearchCNSites() {
+  const sites = ["youku", "qq"];
+  for (const s of ["iqiyi", "mgtv"]) {
+    if (qs(`#srcSwitch button[data-src="${s}"]`)) sites.push(s);
+  }
+  return sites;
+}
+function filterLibForAllSearch(q) {
+  if (!lib.data) return [];
+  const kw = String(q || "").trim().toLowerCase();
+  if (!kw) return [];
+  const out = [];
+  const hitText = (item) => [item.title, item.original_title, item.guess, item.year, item.folder]
+    .filter(Boolean).join(" ").toLowerCase().includes(kw);
+  for (const s of lib.data.shows || []) {
+    if (s.pending || !hitText(s)) continue;
+    out.push({ kind: "show", id: s.id, title: s.title, art: s.art || "",
+               sub: ["剧集", s.year, s.count ? s.count + " 集" : ""].filter(Boolean).join(" · "),
+               playable: s.playable !== false });
+  }
+  for (const m of lib.data.movies || []) {
+    if (!hitText(m)) continue;
+    out.push({ kind: "movie", id: m.id, title: m.title, art: m.art || "",
+               sub: ["电影", m.year].filter(Boolean).join(" · "),
+               playable: m.playable !== false });
+  }
+  for (const v of lib.data.videos || []) {
+    if (!hitText(v)) continue;
+    out.push({ kind: "video", id: v.id, title: v.title, art: v.art || "",
+               sub: ["视频", v.folder ? libFolderName(v.folder) : ""].filter(Boolean).join(" · "),
+               playable: v.playable !== false });
+  }
+  return out.slice(0, 8);
+}
+function updateAllSearchStatus() {
+  if (searchSrc !== "all") return;
+  if (!allS.q) { bsSay(ALL_HELLO); return; }
+  const groups = Object.values(allS.groups);
+  const loading = groups.filter((g) => g.state === "loading").length;
+  const total = groups.reduce((acc, g) => acc + (g.state === "done" ? g.items.length : 0), 0);
+  if (loading > 0) bsSay(`正在全平台搜「${allS.q}」…已找到 ${total} 条（还有 ${loading} 个平台加载中）`, "busy");
+  else if (total > 0) bsSay(`全平台共展示 ${total} 条「${allS.q}」精选结果`);
+  else bsSay(`没有搜到「${allS.q}」相关内容，可换个关键词试试`);
+}
+function allSearch() {
+  const q = $("bsQuery").value.trim().replace(/\s+/g, " ");
+  if (!q) { allS.run++; allS.q = ""; allS.groups = {}; bsSay(ALL_HELLO); renderSearch(); return; }
+  if (q.length > 60) { bsSay("关键词太长了（最多 60 个字）", "bad"); return; }
+  clearTimeout(bs.timer);
+  const run = ++allS.run;
+  allS.q = q;
+  allS.groups = {};
+  const setGroup = (key, patch) => {
+    if (run !== allS.run || searchSrc !== "all") return;
+    allS.groups[key] = Object.assign({ key, title: ALL_SEARCH_TITLES[key] || key, state: "loading", items: [], total: 0, error: "", moreSrc: "", moreHref: "" }, allS.groups[key], patch);
+    renderAllSearchHits($("bsHits"));
+    updateAllSearchStatus();
+  };
+  const cnSites = feedsOn() ? allSearchCNSites() : [];
+  const wantBili = q.length <= 40;
+  const wantYt = !isGuest() && ytReady() && (!data || !!data.youtube);
+  const wantPan = feedsOn();
+
+  // 1. 私人片库（本地/网盘）
+  if (!isGuest()) {
+    if (lib.data) {
+      const hits = filterLibForAllSearch(q);
+      setGroup("lib", { state: "done", items: hits, total: hits.length, moreHref: "#/lib/local" });
+    } else {
+      setGroup("lib", { state: "loading", items: [], total: 0, moreHref: "#/lib/local" });
+      Promise.resolve(loadLib(false)).then(() => {
+        const hits = filterLibForAllSearch(q);
+        setGroup("lib", { state: "done", items: hits, total: hits.length, moreHref: "#/lib/local" });
+      }).catch(() => {
+        setGroup("lib", { state: "error", error: "片库读取失败" });
+      });
+    }
+  }
+  // 2. 国内平台（优酷 / 腾讯视频，Track B 接入 iqiyi / mgtv 后自动并行加入）
+  for (const site of cnSites) {
+    setGroup(site, { title: cnPlatLabel(site), state: "loading", moreSrc: site });
+    call("GET", "api/cnplat/search?" + new URLSearchParams({ site, q, page: "1" }).toString())
+      .then((answer) => {
+        if (!answer || !answer.ok) {
+          setGroup(site, { state: "error", error: (answer && answer.error) || "搜索失败" });
+          return;
+        }
+        const rows = Array.isArray(answer.items) ? answer.items : [];
+        for (const it of rows) cnItemCache.set(it.id, it);
+        setGroup(site, { state: "done", items: rows.slice(0, 8), total: rows.length, moreSrc: site });
+      })
+      .catch((error) => {
+        if (error instanceof SignedOut) { signedOut(); return; }
+        setGroup(site, { state: "error", error: "网络不通" });
+      });
+  }
+  // 3. B 站
+  if (wantBili) {
+    setGroup("bili", { state: "loading", moreSrc: "bili" });
+    call("GET", "api/bili/search?" + new URLSearchParams({ q, kind: "video", page: "1" }).toString())
+      .then((answer) => {
+        if (!answer || !answer.ok) {
+          setGroup("bili", { state: "error", error: (answer && answer.error) || "B 站搜索失败" });
+          return;
+        }
+        const pgc = Array.isArray(answer.pgc) ? answer.pgc.slice(0, 4) : [];
+        const vids = Array.isArray(answer.items) ? answer.items : [];
+        const combined = pgc.concat(vids).slice(0, 8);
+        setGroup("bili", { state: "done", items: combined, total: answer.total || combined.length, moreSrc: "bili" });
+      })
+      .catch((error) => {
+        if (error instanceof SignedOut) { signedOut(); return; }
+        setGroup("bili", { state: "error", error: "连不上服务器" });
+      });
+  }
+  // 4. YouTube（仅在开启且可用时并发）
+  if (wantYt) {
+    setGroup("yt", { state: "loading", moreSrc: "yt" });
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), YT_WAIT_MS);
+    fetch("api/yt/search?" + new URLSearchParams({ q, kind: "video" }), { credentials: "same-origin", signal: abort.signal })
+      .then(async (response) => {
+        if (response.status === 404) throw new SignedOut("登录已失效");
+        return response.json();
+      })
+      .then((answer) => {
+        if (!answer || !answer.ok) {
+          setGroup("yt", { state: "error", error: (answer && answer.error) || "YouTube 搜索失败" });
+          return;
+        }
+        const rows = Array.isArray(answer.items) ? answer.items : [];
+        setGroup("yt", { state: "done", items: rows.slice(0, 8), total: rows.length, moreSrc: "yt" });
+      })
+      .catch((error) => {
+        if (error instanceof SignedOut) { signedOut(); return; }
+        setGroup("yt", { state: "error", error: error && error.name === "AbortError" ? "搜索超时" : "连不上服务器" });
+      })
+      .finally(() => clearTimeout(timer));
+  }
+  // 5. 盘搜（网盘资源）
+  if (wantPan) {
+    setGroup("pan", { state: "loading", moreSrc: "pan" });
+    call("GET", "api/pansou/search?" + new URLSearchParams({ q }).toString())
+      .then((answer) => {
+        if (!answer || !answer.ok) {
+          setGroup("pan", { state: "error", error: (answer && answer.error) || "盘搜失败" });
+          return;
+        }
+        const rows = Array.isArray(answer.items) ? answer.items : [];
+        for (const it of rows) psCacheItems.set(it.id, it);
+        setGroup("pan", { state: "done", items: rows.slice(0, 6), total: rows.length, moreSrc: "pan" });
+      })
+      .catch((error) => {
+        if (error instanceof SignedOut) { signedOut(); return; }
+        setGroup("pan", { state: "error", error: "网络不通" });
+      });
+  }
+  renderAllSearchHits($("bsHits"));
+  updateAllSearchStatus();
+}
+function renderAllSearchHits(box) {
+  const keys = ALL_SEARCH_ORDER.filter((k) => allS.groups[k]);
+  if (!keys.length) {
+    box.replaceChildren();
+    return;
+  }
+  const sections = keys.map((key) => {
+    const g = allS.groups[key];
+    const meta = g.state === "loading" ? "搜索中…"
+      : g.state === "error" ? "暂不可用"
+      : g.total > g.items.length ? `${g.items.length} / ${bigNumber(g.total)}`
+      : `${g.items.length} 条`;
+    const moreBtn = g.moreHref
+      ? `<a class="more" href="${esc(g.moreHref)}">查看全部 ›</a>`
+      : g.moreSrc
+      ? `<button type="button" class="more" data-allsrc="${esc(g.moreSrc)}">查看全部 ›</button>`
+      : "";
+    let body = "";
+    if (g.state === "loading") {
+      body = `<p class="allsec-msg">正在检索 ${esc(g.title)}…</p>`;
+    } else if (g.state === "error") {
+      body = `<p class="allsec-msg bad">${esc(g.error || "加载失败")}</p>`;
+    } else if (!g.items.length) {
+      body = `<p class="allsec-msg">暂无匹配结果</p>`;
+    } else if (key === "lib") {
+      body = `<div class="cn-grid allsec-grid">${g.items.map((it) => {
+        const attr = it.kind === "show" ? `data-alllibshow="${esc(it.id)}"` : `data-alllibitem="${esc(it.id)}"`;
+        const media = it.art ? `<img src="${esc(it.art)}" alt="" loading="lazy" decoding="async">` : `<span class="ph-art">${esc(it.title)}</span>`;
+        return `<button type="button" class="cn-card${it.playable === false ? " dead" : ""}" ${attr}><span class="art">${media}<span class="srcbadge lib">片库</span></span><span class="t">${esc(it.title)}</span><span class="s">${esc(it.sub || "片库")}</span></button>`;
+      }).join("")}</div>`;
+    } else if (key === "youku" || key === "qq" || key === "iqiyi" || key === "mgtv") {
+      body = `<div class="cn-grid allsec-grid">${g.items.map(cnCardHTML).join("")}</div>`;
+    } else if (key === "pan") {
+      body = `<div class="ps-list">${g.items.map(psItemRowHTML).join("")}</div>`;
+    } else if (key === "bili" || key === "yt") {
+      body = `<div class="allsec-vgrid">${g.items.map((it) => {
+        const isPgc = key === "bili" && it.kind === "pgc";
+        const coverUrl = it.cover ? `api/bili/thumb?` + new URLSearchParams({ s: isPgc ? "p" : "v", u: it.cover }).toString() : "";
+        const playObj = isPgc
+          ? { kind: "cast", url: it.link, title: it.title }
+          : { kind: "cast", url: it.link, title: it.title };
+        const regId = reg({ id: `all:${key}:${it.id || it.link}`, title: it.title, play: playObj, art: { url: coverUrl } });
+        const media = coverUrl ? `<img src="${esc(coverUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : art(it.title || "?", "w");
+        const dur = it.duration ? `<span class="badge r b num">${esc(clock(it.duration))}</span>` : "";
+        const sub = key === "bili"
+          ? [isPgc ? (it.badge || "影视") : (it.author || "B 站"), it.play ? "播放 " + bigNumber(it.play) : (it.year || "")].filter(Boolean).join(" · ")
+          : [it.channel || "YouTube", it.views ? "播放 " + bigNumber(it.views) : ""].filter(Boolean).join(" · ");
+        return `<button type="button" class="allsec-vcard" data-play="${esc(regId)}"><span class="art">${media}${dur}</span><span class="t">${esc(it.title)}</span><span class="s">${esc(sub)}</span></button>`;
+      }).join("")}</div>`;
+    }
+    return `<section class="allsec" aria-label="${esc(g.title)}"><div class="allsec-head"><b>${esc(g.title)}</b><span class="allsec-meta">${esc(meta)}</span>${moreBtn}</div>${body}</section>`;
+  }).join("");
+  box.innerHTML = `<div class="allsecs">${sections}</div>`;
+}
+$("bsHits").addEventListener("click", (event) => {
+  const srcBtn = event.target.closest("[data-allsrc]");
+  if (srcBtn) { setSource(srcBtn.dataset.allsrc); return; }
+  const showBtn = event.target.closest("[data-alllibshow]");
+  if (showBtn) {
+    lib.show = showBtn.dataset.alllibshow; lib.item = ""; lib.match = null; lib.more = false; lib.season = 0;
+    location.hash = "#/lib/local";
+    return;
+  }
+  const itemBtn = event.target.closest("[data-alllibitem]");
+  if (itemBtn) {
+    lib.show = ""; lib.item = itemBtn.dataset.alllibitem; lib.match = null; lib.more = false; lib.season = 0;
+    location.hash = "#/lib/local";
+  }
+});
+
 function renderSearch() {
   const box = $("bsHits");
   box.replaceChildren();
+  if (searchSrc === "all") {
+    renderAllSearchHits(box);
+    $("bsMore").hidden = true;
+    return;
+  }
   if (searchSrc === "yt") {
     renderYtHits(box);
     $("bsMore").hidden = true;          // YouTube 一次给 20 个，不翻页
     markSubscribed();
     ytPrefetchView();
+    return;
+  }
+  if (isCNSite(searchSrc)) {
+    renderCNSearchHits(searchSrc, box);
+    $("bsMore").hidden = true;
+    return;
+  }
+  if (searchSrc === "pan") {
+    renderPanSearchHits(box);
+    $("bsMore").hidden = true;
     return;
   }
   if (bs.kind === "video" && bs.pgc.length) {
@@ -9191,12 +9811,54 @@ $("lanAuthBar").addEventListener("click", async (event) => {
 
 let feedsInfo = null, feedsAt = 0;   // GET api/feeds：有哪几排、能不能用、设置
 const feedRows = {};                 // 排 id → GET api/feeds/row 的回答
+const feedShelfExtra = {};           // 排 id → { items, page, cursor, busy, done }（首页横向货架下拉/右滑加载更多）
+const FEED_PAGED_KIND = {
+  updates: "updates",
+  bili_history: "bili_hist",
+  bili_rec: "bili_rec",
+  yt_history: "yt_hist",
+  yt_rec: "yt_rec",
+};
+function feedRowItems(rid) {
+  const base = (feedRows[rid] && feedRows[rid].items) || [];
+  const ex = (feedShelfExtra[rid] && feedShelfExtra[rid].items) || [];
+  if (!ex.length) return base;
+  const seen = new Set(base.map((x) => x.id));
+  return base.concat(ex.filter((x) => !seen.has(x.id)));
+}
+async function fetchFeedPage(kind, opts) {
+  const o = opts || {};
+  const page = Math.max(1, Number(o.page) || 1);
+  const fresh = !!o.fresh;
+  if (kind === "bili_hist") {
+    const q = new URLSearchParams();
+    if (!fresh && o.cursor) {
+      q.set("max", o.cursor.max);
+      q.set("view_at", o.cursor.view_at);
+      if (o.cursor.business) q.set("business", o.cursor.business);
+    } else if (fresh) {
+      q.set("fresh", "1");
+    }
+    const qs2 = q.toString();
+    return call("GET", "api/feeds/history" + (qs2 ? "?" + qs2 : ""));
+  }
+  if (kind === "yt_hist") {
+    const q = new URLSearchParams({ site: "youtube", page: String(page) });
+    if (fresh) q.set("fresh", "1");
+    return call("GET", "api/feeds/history?" + q.toString());
+  }
+  const site = kind === "bili_rec" ? "bilibili" : kind === "yt_rec" ? "youtube" : "updates";
+  const q = new URLSearchParams({ site, page: String(page) });
+  if (fresh) q.set("fresh", "1");
+  return call("GET", "api/feeds/page?" + q.toString());
+}
 let feedRowsAt = 0, feedTimer = 0, feedTries = 0;
 const FEED_SUB = { updates: "关注的 UP 主新发的，新的在前", bili_history: "接着上次看到的地方", bili_rec: "B 站首页给你的推荐",
                    yt_history: "YouTube 上看过的", yt_rec: "YouTube 首页给你的推荐" };
 // 登录、退出 B 站以后：几排和关注列表都重新问（服务器那边已经开始同步关注）。
 function resetFeeds() {
   for (const id of Object.keys(feedRows)) delete feedRows[id];
+  for (const id of Object.keys(feedShelfExtra)) delete feedShelfExtra[id];
   feedsInfo = null; feedsAt = 0; feedRowsAt = 0; fw = null;
   setTimeout(() => { loadFeeds(true); if (route === "up") loadFollows(); }, 600);
 }
@@ -9212,7 +9874,7 @@ async function loadFeeds(force) {
   const changed = JSON.stringify(feedsInfo) !== JSON.stringify(answer);
   feedsInfo = answer;
   applyFeedSettings();
-  if (changed) { renderTop(); if (isM()) renderMe(); }
+  if (changed) { renderTop(); renderVideoPlatBar(route); if (isM()) renderMe(); }
   if (changed && route === "home") renderHome();
   loadFeedRows(force);
 }
@@ -9246,12 +9908,13 @@ function scheduleFeeds() {
 }
 // 「换一批」：GET api/feeds/row?next=1。缓存过期了中转顺便在后台重新取（这时 loading，照常每 3 秒再问）。
 async function nextFeedBatch(id, btn) {
-  btn.disabled = true;
+  if (btn) btn.disabled = true;
   let answer;
   try { answer = await call("GET", "api/feeds/row?id=" + encodeURIComponent(id) + "&next=1"); }
-  catch (error) { btn.disabled = false; if (error instanceof SignedOut) signedOut(); else toast("网络不通", true); return; }
-  btn.disabled = false;
+  catch (error) { if (btn) btn.disabled = false; if (error instanceof SignedOut) signedOut(); else toast("网络不通", true); return; }
+  if (btn) btn.disabled = false;
   if (!answer || !answer.ok) return;
+  delete feedShelfExtra[id];
   feedRows[id] = answer;
   if (!answer.more && !answer.loading) toast("推荐就这些了，过几分钟会有新的");
   if (route !== "home") return;
@@ -9260,6 +9923,90 @@ async function nextFeedBatch(id, btn) {
   const sh = row && row.closest("section").querySelector(".shelf");
   if (sh) { sh.scrollLeft = 0; shelfEdges(sh); }
   if (answer.loading) { feedTries = 0; scheduleFeeds(); }
+}
+// 首页 B 站 / YouTube 货架「刷新」：GET api/feeds/row?id=<id>&fresh=1。
+async function freshFeedRow(id, btn) {
+  if (btn) btn.disabled = true;
+  let answer;
+  try { answer = await call("GET", "api/feeds/row?id=" + encodeURIComponent(id) + "&fresh=1"); }
+  catch (error) { if (btn) btn.disabled = false; if (error instanceof SignedOut) signedOut(); else toast("网络不通", true); return; }
+  if (btn) btn.disabled = false;
+  if (!answer || !answer.ok) { toast((answer && answer.error) || "刷新失败", true); return; }
+  if (answer.cooldown) {
+    toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
+    return;
+  }
+  delete feedShelfExtra[id];
+  feedRows[id] = answer;
+  if (route === "home") {
+    renderHome();
+    const row = qs(`#homeBody [data-feed-fresh="${id}"]`);
+    const sh = row && row.closest("section").querySelector(".shelf");
+    if (sh) { sh.scrollLeft = 0; shelfEdges(sh); }
+  }
+  if (answer.loading) { feedTries = 0; scheduleFeeds(); toast("正在刷新…"); }
+  else toast("已刷新");
+}
+// 首页横向货架滚到最右端或点末尾「加载更多」卡片：追加下一页。
+async function loadFeedShelfMore(rid) {
+  const kind = FEED_PAGED_KIND[rid];
+  if (!kind || !feedRows[rid]) return;
+  const ex = feedShelfExtra[rid] || (feedShelfExtra[rid] = { items: [], page: 1, cursor: null, busy: false, done: false });
+  if (ex.busy || ex.done) return;
+  ex.busy = true;
+  if (route === "home") renderHome();
+  let answer;
+  try {
+    if (kind === "bili_hist") {
+      if (!ex.cursor) {
+        const p1 = await fetchFeedPage(kind, { fresh: false });
+        if (!p1 || !p1.ok) throw new Error((p1 && p1.error) || "取不到");
+        const have0 = new Set(feedRowItems(rid).map((x) => x.id));
+        const add0 = (p1.items || []).filter((x) => !have0.has(x.id));
+        ex.items = ex.items.concat(add0);
+        ex.cursor = p1.more || null;
+        if (!ex.cursor) {
+          answer = { ok: true, state: p1.state, items: [], more: null };
+        } else if (add0.length) {
+          answer = { ok: true, state: p1.state, items: [], more: ex.cursor };
+        } else {
+          answer = await fetchFeedPage(kind, { cursor: ex.cursor });
+        }
+      } else {
+        answer = await fetchFeedPage(kind, { cursor: ex.cursor });
+      }
+    } else {
+      answer = await fetchFeedPage(kind, { page: (ex.page || 1) + 1 });
+    }
+  } catch (error) {
+    ex.busy = false;
+    if (error instanceof SignedOut) { signedOut(); return; }
+    toast("加载更多失败，请稍后重试", true);
+    if (route === "home") renderHome();
+    return;
+  }
+  ex.busy = false;
+  if (!answer || !answer.ok) {
+    toast((answer && answer.error) || "取不到更多内容", true);
+    if (route === "home") renderHome();
+    return;
+  }
+  if (answer.state === "loading" && !(answer.items && answer.items.length)) {
+    toast("正在准备更多内容，请稍后再试");
+    if (route === "home") renderHome();
+    return;
+  }
+  const have = new Set(feedRowItems(rid).map((x) => x.id));
+  const freshItems = (answer.items || []).filter((x) => !have.has(x.id));
+  ex.items = ex.items.concat(freshItems);
+  if (kind === "bili_hist") {
+    ex.cursor = answer.more || null;
+    ex.done = !ex.cursor;
+  } else {
+    ex.page = answer.page || (ex.page + 1);
+    ex.done = !answer.more;
+  }
+  if (route === "home") renderHome();
 }
 function applyFeedSettings() {
   const s = (feedsInfo && feedsInfo.settings) || (fw && fw.settings) || {};
@@ -9285,23 +10032,75 @@ async function setFeedSetting(key, sw) {
 $("writebackSw").onclick = (event) => setFeedSetting("writeback", event.currentTarget);
 $("autoTvSw").onclick = (event) => setFeedSetting("autotv", event.currentTarget);
 
+// ---- 推荐与右键菜单的纯函数（tests/console_feed_ux_test.mjs 截出这一段单独测）----
+function fmtViews(n, site) {
+  n = Number(n) || 0;
+  if (!(n > 0)) return "";
+  const unit = site === "youtube" ? "次观看" : "播放";
+  if (n >= 1e8) return (n / 1e8).toFixed(1).replace(/\.0$/, "") + "亿" + unit;
+  if (n >= 1e4) return (n / 1e4).toFixed(1).replace(/\.0$/, "") + "万" + unit;
+  return Math.round(n) + unit;
+}
+function filterFeedByDuration(items, durMode) {
+  const list = items || [];
+  if (!durMode || durMode === "all") return list;
+  if (durMode === "long") return list.filter((x) => (x.duration || 0) >= 600);
+  if (durMode === "mid") return list.filter((x) => (x.duration || 0) >= 180 && (x.duration || 0) < 600);
+  if (durMode === "noshort") return list.filter((x) => !(x.duration > 0) || x.duration >= 60);
+  return list;
+}
+function pickHeroRecs(biliItems, ytItems, fallbackHero) {
+  const usable = (list) => {
+    const withArt = (list || []).filter((x) => x && x.art && x.art.url);
+    const nonShort = withArt.filter((x) => !(x.duration > 0) || x.duration >= 60);
+    return nonShort.length ? nonShort : withArt;
+  };
+  const b = usable(biliItems), y = usable(ytItems);
+  const out = [];
+  for (let i = 0; i < 5 && out.length < 5; i++) {
+    if (b[i]) out.push(Object.assign({}, b[i], { kicker: "B 站推荐", button: "立即播放", heroRec: true }));
+    if (out.length < 5 && y[i]) out.push(Object.assign({}, y[i], { kicker: "YouTube 推荐", button: "立即播放", heroRec: true }));
+  }
+  return out.length ? out : (fallbackHero || []);
+}
+function ctxMenuPos(x, y, menuW, menuH, viewW, viewH) {
+  const pad = 8;
+  const maxL = Math.max(pad, viewW - menuW - pad);
+  const maxT = Math.max(pad, viewH - menuH - pad);
+  return {
+    left: Math.min(maxL, Math.max(pad, Math.round(x))),
+    top: Math.min(maxT, Math.max(pad, Math.round(y))),
+  };
+}
+// ---- 推荐与右键菜单的纯函数到此 ----
+
 function cardFeed(x) {
   const id = reg(x);
   const cr = x.creator || {};
   const face = cr.face ? `<img src="${esc(cr.face)}" alt="" loading="lazy">` : avatarSVG(cr.name || x.subtitle || "?", 20);
   const p = x.progress;
   const pct = p && p.duration ? (p.done ? 1 : p.position / p.duration) : 0;
+  const isRec = /^(bili_rec|bili_page|bili_liked|yt_rec|yt_page|fav|bili_fav|yt_watchlater|yt_liked):/.test(String(x.id || ""));
   let badges = x.duration ? `<span class="badge r b num">${clock(x.duration)}</span>` : "";
   if (p && p.done) badges += '<span class="badge">看完了</span>';
   else if (x.reason) badges += `<span class="badge">${esc(x.reason)}</span>`;
   if (x.pc_only) badges += '<span class="badge r">电脑上看</span>';
-  const meta = [cr.name || x.subtitle || ""];
-  if (x.id.startsWith("updates:")) meta.push(siteTag(x.source));
-  if (p) meta.push(p.done ? "" : p.position ? "看到 " + clock(p.position) : "", x.watched_at ? ago(x.watched_at) : "");
-  else if (x.pubdate) meta.push(ago(x.pubdate));
+  const moreBtn = isRec ? `<span class="cardmore" role="button" tabindex="0" data-card-menu="${esc(id)}" aria-label="更多操作" title="更多操作">⋯</span>` : "";
+  const cname = cr.name || x.subtitle || "";
+  const metaParts = [];
+  if (x.id.startsWith("updates:")) metaParts.push(siteTag(x.source));
+  const vw = fmtViews(x.views, x.source);
+  if (vw) metaParts.push(vw);
+  if (p) metaParts.push(p.done ? "" : p.position ? "看到 " + clock(p.position) : "", x.watched_at ? ago(x.watched_at) : "");
+  else if (x.pubdate) metaParts.push(ago(x.pubdate));
+  const tail = metaParts.filter(Boolean).join(" · ");
+  const canAuthor = !!(cname && ((x.source === "bilibili" && cr.id) || x.source === "youtube"));
+  const whoName = canAuthor
+    ? `<span class="author-link" role="button" tabindex="0" data-open-creator="${esc(id)}">${esc(cname)}</span>`
+    : esc(cname);
   const resume = x.play && x.play.start ? "，从 " + clock(x.play.start) + " 接着看" : "";
-  return `<button class="card" data-play="${esc(id)}" data-k="f-${esc(id)}" aria-label="播放 ${esc(x.title)}${resume}"><span class="art">${itemArt(x, "w")}${badges}${pbar(pct)}</span>
-    <span class="t">${esc(x.title)}</span><span class="who">${face}<span class="s">${esc(meta.filter(Boolean).join(" · "))}</span></span></button>`;
+  return `<button class="card feed" data-play="${esc(id)}" data-k="f-${esc(id)}" aria-label="播放 ${esc(x.title)}${resume}"><span class="art">${itemArt(x, "w")}${badges}${moreBtn}${pbar(pct)}</span>
+    <span class="t">${esc(x.title)}</span><span class="who">${face}<span class="s">${whoName}${tail ? (cname ? " · " : "") + esc(tail) : ""}</span></span></button>`;
 }
 const skelCards = (n) => Array.from({ length: n || 4 }, () => '<span class="card skel" aria-hidden="true"><span class="art"></span><span class="t"></span><span class="s"></span></span>').join("");
 function noteCard(icon, title, text, href) {
@@ -9592,8 +10391,20 @@ $("webCookiesFile").onchange = () => {
 // 和 B 站一样一页一页要（中转让节点接着往下取，一页要等十来秒）；「换一批」让节点重新取（中转那边隔 30 秒以上才会真去
 // 取），从第 1 页重新来。点卡片和首页一样，放到右上角选的地方（默认这台电脑）。
 const FP = { NEAR_PX: 900, POLL_MS: 3000, POLLS: 40, STALE_MS: 10 * 60 * 1000 };
-const fp = { bili: { items: [], page: 0, more: true, busy: false, state: "", message: "", need: "", at: 0 },
-             yt: { items: [], page: 0, more: false, busy: false, state: "", message: "", need: "", at: 0, polls: 0, timer: 0 } };
+const FP_BILI_TABS = [["rec", "综合推荐"], ["popular", "全站热门"], ["weekly", "每周必看"], ["tech", "科技·知识"], ["anime", "影视·动画"], ["history", "观看历史"], ["fav", "收藏夹"], ["liked", "赞过的视频"]];
+const FP_BILI_PERSONAL = new Set(["history", "fav", "liked"]);
+const FP_YT_TABS = [["rec", "首页推荐"], ["history", "观看历史"], ["watchlater", "收藏 · 稍后再看"], ["liked", "赞过的视频"]];
+const FP_DURS = [["all", "全部时长"], ["long", "长视频 ≥10m"], ["mid", "中视频 3–10m"], ["noshort", "过滤短视频"]];
+const fp = {
+  bili: { items: [], page: 0, more: true, busy: false, state: "", message: "", need: "", at: 0, tab: "rec", dur: "all", reqId: 0 },
+  biliLiked: { items: [], state: "", message: "", busy: false, at: 0 },
+  yt: { items: [], page: 0, more: false, busy: false, refreshing: false, pendingToast: "", state: "", message: "", need: "", at: 0, polls: 0, timer: 0, tab: "rec", dur: "all", reqId: 0 },
+  ytLists: {
+    watchlater: { items: [], page: 0, more: false, busy: false, state: "", message: "", at: 0, polls: 0, timer: 0 },
+    liked: { items: [], page: 0, more: false, busy: false, state: "", message: "", at: 0, polls: 0, timer: 0 },
+  },
+  blocked: [],
+};
 // 顶栏、「我的」里列不列这两页：B 站要有自己账号的几排（家庭服务器、电脑客户端，不是访客）；YouTube 还要是管理员、
 // 配了 YouTube（GET api/feeds 的 youtube.shown）。
 function fpTab(id) {
@@ -9603,84 +10414,527 @@ function fpTab(id) {
   if (id === "yt") return feedsOn() && !!(feedsInfo && feedsInfo.youtube && feedsInfo.youtube.shown) && !liteOff("youtube", EDITION);
   return true;
 }
+async function fpLoadBlocked() {
+  if (!feedsOn()) return;
+  try {
+    const res = await call("GET", "api/feeds/dismissed");
+    if (res && res.ok) {
+      const next = res.blocked_authors || [];
+      if (JSON.stringify(fp.blocked || []) !== JSON.stringify(next)) {
+        fp.blocked = next;
+        if (route === "bili" || route === "yt") fpRenderBars(route);
+      }
+    }
+  } catch (_) {}
+}
+function fpRenderBars(site) {
+  if (site === "bili" && $("fpBiliTabs")) {
+    const el = $("fpBiliTabs");
+    if (el.childElementCount === 0) {
+      el.innerHTML = FP_BILI_TABS.map(([id, label]) =>
+        `${id === "history" ? `<span class="tab-sep" aria-hidden="true"></span>` : ""}<button type="button" data-fp-btab="${id}" aria-pressed="${fp.bili.tab === id}">${label}</button>`).join("");
+    } else {
+      for (const b of el.querySelectorAll("[data-fp-btab]")) b.setAttribute("aria-pressed", String(b.dataset.fpBtab === fp.bili.tab));
+    }
+  }
+  if (site === "yt" && $("fpYtTabs")) {
+    const el = $("fpYtTabs");
+    if (el.childElementCount === 0) {
+      el.innerHTML = FP_YT_TABS.map(([id, label]) =>
+        `${id === "history" ? `<span class="tab-sep" aria-hidden="true"></span>` : ""}<button type="button" data-fp-ytab="${id}" aria-pressed="${fp.yt.tab === id}">${label}</button>`).join("");
+    } else {
+      for (const b of el.querySelectorAll("[data-fp-ytab]")) b.setAttribute("aria-pressed", String(b.dataset.fpYtab === fp.yt.tab));
+    }
+  }
+  const bar = $(site === "bili" ? "fpBiliBar" : "fpYtBar");
+  if (!bar) return;
+  const f = fp[site];
+  const hideBar = (site === "bili" && FP_BILI_PERSONAL.has(f.tab)) || (site === "yt" && f.tab !== "rec");
+  bar.hidden = hideBar;
+  if (hideBar) return;
+  const blockedN = (fp.blocked || []).filter((x) => x.site === (site === "bili" ? "bilibili" : "youtube")).length;
+  const sig = String(blockedN);
+  if (bar._barSig === sig && bar.childElementCount > 0) {
+    for (const b of bar.querySelectorAll("[data-fp-dur]")) b.setAttribute("aria-pressed", String(b.dataset.fpDur === f.dur));
+    return;
+  }
+  bar._barSig = sig;
+  bar.innerHTML = `<div class="chips" role="group" aria-label="时长筛选">${FP_DURS.map(([id, label]) =>
+    `<button type="button" data-fp-dur="${id}" data-fp-site="${site}" aria-pressed="${f.dur === id}">${label}</button>`).join("")}</div>`
+    + (blockedN ? `<button type="button" class="ghost sm fp-blocked" data-fp-blocked="${site}">已屏蔽 ${blockedN} 个作者</button>` : "");
+}
+async function loadBiliLiked(fresh) {
+  const st = fp.biliLiked;
+  if (st.busy || (!fresh && st.items.length && Date.now() - st.at < FP.STALE_MS)) return;
+  st.busy = true;
+  if (route === "bili" && fp.bili.tab === "liked") fpRender("bili");
+  let answer;
+  try { answer = await call("GET", "api/favorites/bilibili/liked" + (fresh ? "?fresh=1" : "")); }
+  catch (error) {
+    st.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    else { st.state = "error"; st.message = "网络不通，请重试"; if (route === "bili" && fp.bili.tab === "liked") fpRender("bili"); }
+    return;
+  }
+  st.busy = false;
+  if (!answer || !answer.ok) {
+    st.state = "error"; st.message = (answer && answer.error) || "加载失败";
+    if (route === "bili" && fp.bili.tab === "liked") fpRender("bili");
+    return;
+  }
+  st.at = Date.now();
+  st.state = answer.state || "ready";
+  st.message = answer.message || "";
+  st.items = Array.isArray(answer.items) ? answer.items : [];
+  if (fresh) {
+    if (answer.cooldown) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
+    else if (st.state === "ready") toast("已刷新赞过的视频");
+  }
+  if (route === "bili" && fp.bili.tab === "liked") fpRender("bili");
+}
+async function loadFpYtList(kind, more, fresh, silent = false) {
+  const st = fp.ytLists[kind];
+  if (!st) return;
+  clearTimeout(st.timer);
+  if (!more && !fresh && !silent && st.items.length && Date.now() - st.at < FP.STALE_MS) return;
+  if (st.busy && !silent) return;
+  if (more && !st.more) return;
+  const page = more ? st.page + 1 : 1;
+  if (!silent) {
+    st.busy = true;
+    if (route === "yt" && fp.yt.tab === kind) fpRender("yt");
+  }
+  const params = new URLSearchParams({ kind, page: String(page) });
+  if (fresh) params.set("fresh", "1");
+  let answer;
+  try { answer = await call("GET", "api/favorites/youtube?" + params.toString()); }
+  catch (error) {
+    if (!silent) st.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    else if (!silent) { st.state = "error"; st.message = "网络不通，请重试"; if (route === "yt" && fp.yt.tab === kind) fpRender("yt"); }
+    return;
+  }
+  if (!silent) st.busy = false;
+  if (!answer || !answer.ok) {
+    st.state = "error"; st.message = (answer && answer.error) || "加载失败";
+    if (route === "yt" && fp.yt.tab === kind) fpRender("yt");
+    return;
+  }
+  st.state = answer.state || "ready";
+  st.message = answer.message || "";
+  st.page = answer.page || page;
+  st.more = !!answer.more;
+  const rows = Array.isArray(answer.items) ? answer.items : [];
+  if (more) {
+    const have = new Set(st.items.map((x) => x.id));
+    st.items = st.items.concat(rows.filter((x) => !have.has(x.id)));
+  } else if (rows.length || !answer.loading) {
+    st.items = rows;
+    st.at = Date.now();
+  }
+  if (fresh) {
+    if (answer.cooldown) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
+    else if (!answer.loading && st.state === "ready") toast(`已刷新${kind === "liked" ? "赞过的视频" : "稍后再看"}`);
+  }
+  if ((answer.loading || st.state === "loading") && st.polls++ < 20 && route === "yt" && fp.yt.tab === kind) {
+    st.timer = setTimeout(() => {
+      if (route === "yt" && fp.yt.tab === kind && !document.hidden) loadFpYtList(kind, false, false, true);
+    }, 2500);
+  } else if (!answer.loading) {
+    st.polls = 0;
+  }
+  if (route === "yt" && fp.yt.tab === kind) fpRender("yt");
+}
 function fpOpen(site) {
   const f = fp[site];
-  if (!f.items.length || Date.now() - f.at > FP.STALE_MS) fpLoad(site, true);
+  fpRenderBars(site);
+  fpLoadBlocked();
+  if (site === "bili" && FP_BILI_PERSONAL.has(f.tab)) {
+    fpRender("bili");
+    if (f.tab === "history") loadHist(false, false);
+    else if (f.tab === "fav") { loadFavs(false); if (!favs.bili.items.length && !favs.bili.busy) loadBiliFavs(false, false); }
+    else if (f.tab === "liked") loadBiliLiked(false);
+    return;
+  }
+  if (site === "yt" && f.tab !== "rec") {
+    fpRender("yt");
+    if (f.tab === "history") loadYtHist(false, false);
+    else { loadFavs(false); loadFpYtList(f.tab, false, false); }
+    return;
+  }
+  if (!f.items.length) fpLoad(site, true);
+  else if (Date.now() - f.at > FP.STALE_MS) { fpRender(site); fpLoad(site, true, "", 0, true); }
   else fpRender(site);
 }
-async function fpLoad(site, first, again) {
+async function fpLoad(site, first, mode, _hop = 0, silent = false) {
   const f = fp[site];
-  if (f.busy) return;
+  if (!first && f.busy && _hop === 0) return;
   if (!first && !f.more) return;
-  f.busy = true;
-  fpRender(site);
+  const act = mode === true ? (site === "bili" ? "fresh" : "next") : (mode || "");
+  const isFresh = act === "fresh";
+  const isNext = act === "next";
+  const again = isFresh || isNext;
+  const req = ++f.reqId;
+  if (!silent) {
+    f.busy = true;
+    fpRender(site);
+  }
   const q = `site=${site === "bili" ? "bilibili" : "youtube"}&page=${first ? 1 : f.page + 1}`
-    + (again ? (site === "bili" ? "&fresh=1" : "&next=1") : "");
+    + (site === "bili" ? `&tab=${encodeURIComponent(f.tab)}` : "")
+    + (isFresh ? "&fresh=1" : isNext ? "&next=1" : "");
   let answer;
   try { answer = await call("GET", "api/feeds/page?" + q); }
-  catch (error) { f.busy = false; if (error instanceof SignedOut) signedOut(); else { f.message = "网络不通"; fpRender(site); } return; }
-  f.busy = false;
-  if (!answer || !answer.ok) { f.message = (answer && answer.error) || "取不到"; fpRender(site); return; }
+  catch (error) {
+    if (req !== f.reqId) return;
+    if (!silent) f.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    else if (!silent) { f.message = "网络不通，点下面「加载更多」重试"; fpRender(site); }
+    return;
+  }
+  if (req !== f.reqId) return;
+  if (!silent) f.busy = false;
+  if (!answer || !answer.ok) {
+    if (!silent) { f.message = (answer && answer.error) || "取不到"; fpRender(site); }
+    return;
+  }
+  if (answer.cooldown && again) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
+  else if (again && answer.swapped) {
+    toast("已换一批新推荐");
+  } else if (again && !answer.loading && answer.state === "ready") {
+    toast(isNext ? "已换一批" : "已刷新");
+  }
   f.state = answer.state; f.message = answer.message || ""; f.need = answer.need || "";
   if (site === "bili") {
-    if (first) { f.items = []; f.page = 0; }
-    if (answer.state === "ready") { f.items = f.items.concat(answer.items); f.page = answer.page; f.more = !!answer.more; f.at = first ? Date.now() : f.at; }
+    if (first) {
+      if (silent) {
+        if (answer.state === "ready" && Array.isArray(answer.items) && answer.items.length) {
+          f.items = answer.items; f.page = answer.page; f.more = !!answer.more; f.at = Date.now();
+        }
+      } else {
+        f.items = []; f.page = 0;
+        if (answer.state === "ready") { f.items = f.items.concat(answer.items); f.page = answer.page; f.more = !!answer.more; f.at = Date.now(); }
+      }
+    } else if (answer.state === "ready") { f.items = f.items.concat(answer.items); f.page = answer.page; f.more = !!answer.more; }
   } else if (!first) {
     // YouTube 往下的一页
-    if (answer.state === "ready") { f.items = f.items.concat(answer.items); f.page = answer.page; f.more = !!answer.more; }
+    if (answer.state === "ready") {
+      const have = new Set(f.items.map((x) => x.id));
+      const newItems = (answer.items || []).filter((x) => !have.has(x.id));
+      f.items = f.items.concat(newItems);
+      f.page = answer.page || (f.page + 1);
+      f.more = !!answer.more;
+      if (newItems.length === 0 && f.more && _hop < 3) {
+        return fpLoad(site, false, "", _hop + 1);
+      }
+    }
   } else {
-    if (answer.items.length) { f.items = answer.items; f.at = Date.now(); f.page = 1; }
-    f.more = !!answer.more;
+    const keepPaged = silent && f.page > 1 && !f.pendingToast;
+    if (answer.items.length && !keepPaged) { f.items = answer.items; f.at = Date.now(); f.page = 1; }
+    if (!keepPaged) f.more = !!answer.more;
+    f.refreshing = !!answer.loading;
     clearTimeout(f.timer);
-    if (answer.loading && f.polls++ < FP.POLLS) fpPoll();
-    else if (!answer.loading) f.polls = 0;
+    if (answer.loading && f.polls++ < FP.POLLS) {
+      if (isFresh && !answer.swapped) { f.pendingToast = "已更新推荐"; toast("正在后台拉取最新推荐…"); }
+      else if (isNext && !answer.swapped) { f.pendingToast = "已换一批推荐"; toast("正在获取新推荐…"); }
+      fpPoll();
+    } else if (!answer.loading) {
+      f.polls = 0;
+      f.refreshing = false;
+      if (f.pendingToast) { toast(f.pendingToast); f.pendingToast = ""; }
+    }
   }
   fpRender(site);
   if (first && again) $("main").scrollTop = 0;
-  fpNear();      // 一页没铺满屏幕：接着要下一页
+  if (!silent) requestAnimationFrame(() => fpNear());      // 渲染完成后若一页没铺满屏幕，接着要下一页
 }
 function fpRender(site) {
   if (route !== site) return;
+  fpRenderBars(site);
   const f = fp[site], box = $(site === "bili" ? "fpBili" : "fpYt");
   let o = "";
+  if (site === "bili" && f.tab === "history") {
+    const login = hist.state === "login" || hist.state === "off";
+    const syncRow = (!login && hist.writeback != null)
+      ? `<span class="hsync">同步到 B 站<button class="sw" role="switch" aria-checked="${String(!!hist.writeback)}" data-fp-wsync="1" aria-label="同步到 B 站观看记录"></button></span>` : "";
+    if (login) {
+      o = `<div class="wgrid">${noteCard("up", "登录 B 站", hist.message || "登录 B 站后，这里会显示你的观看历史", "#/settings/bili")}</div>`;
+    } else if (hist.busy && !hist.items.length) {
+      o = `<div class="wgrid">${skelCards(12)}</div>`;
+    } else if (!hist.items.length) {
+      o = `<p class="hint">${esc(hist.message || "还没有观看记录")}</p>`;
+    } else {
+      o = `<div class="fp-subbar"><p class="hint">你的 B 站观看历史（与私人片库同步）</p>${syncRow}</div>`
+        + histList(hist.items, hist.message)
+        + (hist.more ? `<p class="fpmore"><button class="btn sm" data-fp-bhist-more="1"${hist.busy ? " disabled" : ""}>${hist.busy ? "正在加载…" : "加载更多"}</button></p>` : `<p class="hint fpend">已经到底了</p>`);
+    }
+    setKeepImgs(box, o);
+    if ($("fpBiliHint")) $("fpBiliHint").textContent = "你的 B 站观看历史，往下滚自动加载更多";
+    if ($("fpBiliFresh")) { $("fpBiliFresh").disabled = !!hist.busy; $("fpBiliFresh").textContent = hist.busy ? "刷新中…" : "刷新"; }
+    return;
+  }
+  if (site === "bili" && f.tab === "fav") {
+    const b = favs.bili;
+    const foldersHTML = b.folders.length
+      ? `<div class="fav-folders" role="group" aria-label="B 站收藏夹">${b.folders.map((fd) => `<button type="button" data-fp-bfolder="${esc(fd.id)}" aria-pressed="${b.folder === fd.id}">${esc(fd.title)}<small>${fd.count || 0}</small></button>`).join("")}</div>`
+      : "";
+    if (b.state === "login") {
+      o = `<div class="wgrid">${noteCard("up", "登录 B 站", b.message || "登录 B 站后，这里会显示你的 B 站收藏夹", "#/settings/bili")}</div>`;
+    } else if (b.busy && !b.items.length) {
+      o = foldersHTML + `<div class="wgrid">${skelCards(12)}</div>`;
+    } else if (b.state === "blocked" || b.state === "error") {
+      o = foldersHTML + `<p class="hint bad">${esc(b.message || "暂时取不到 B 站收藏夹")}</p>`;
+    } else if (!b.items.length) {
+      o = foldersHTML + `<p class="hint">这个收藏夹是空的，收藏视频后会显示在这里。</p>`;
+    } else {
+      o = foldersHTML + `<div class="wgrid">${b.items.map(cardFeed).join("")}</div>`
+        + (b.more ? `<p class="fpmore"><button class="btn sm" data-fp-bfav-more="1"${b.busy ? " disabled" : ""}>${b.busy ? "正在加载…" : "加载更多"}</button></p>` : `<p class="hint fpend">已经到底了</p>`);
+    }
+    setKeepImgs(box, o);
+    if ($("fpBiliHint")) $("fpBiliHint").textContent = "你的 B 站收藏夹，点收藏夹名称即可切换";
+    if ($("fpBiliFresh")) { $("fpBiliFresh").disabled = !!b.busy; $("fpBiliFresh").textContent = b.busy ? "刷新中…" : "刷新"; }
+    return;
+  }
+  if (site === "bili" && f.tab === "liked") {
+    const st = fp.biliLiked;
+    if (st.state === "login") {
+      o = `<div class="wgrid">${noteCard("up", "登录 B 站", st.message || "登录 B 站后，这里会显示你赞过的视频", "#/settings/bili")}</div>`;
+    } else if (st.busy && !st.items.length) {
+      o = `<div class="wgrid">${skelCards(12)}</div>`;
+    } else if (st.state === "error" || st.state === "blocked") {
+      o = `<div class="fav-empty"><b>暂时取不到赞过的视频</b>${esc(st.message || "请稍后再试")}</div>`;
+    } else if (!st.items.length) {
+      o = `<p class="hint">还没有公开的点赞视频，去 B 站点赞后再刷新看看。</p>`;
+    } else {
+      o = `<div class="wgrid">${st.items.map(cardFeed).join("")}</div>`;
+    }
+    setKeepImgs(box, o);
+    if ($("fpBiliHint")) $("fpBiliHint").textContent = "你最近在 B 站赞过的视频";
+    if ($("fpBiliFresh")) { $("fpBiliFresh").disabled = !!st.busy; $("fpBiliFresh").textContent = st.busy ? "刷新中…" : "刷新"; }
+    return;
+  }
+  if (site === "yt" && f.tab === "history") {
+    if ($("fpYtNext")) $("fpYtNext").hidden = true;
+    if (histYtState.state === "login") {
+      o = `<div class="wgrid">${noteCard("play", "YouTube 要登录", histYtState.message || "导入 YouTube cookies 后，这里会显示你的观看历史", "#/settings/youtube")}</div>`;
+    } else if (histYtState.state === "hidden") {
+      o = `<p class="hint">YouTube 观看历史只给管理员看。</p>`;
+    } else if ((histYtState.busy || histYtState.state === "loading") && !histYtState.items.length) {
+      o = `<div class="wgrid">${skelCards(12)}</div>`;
+    } else if (!histYtState.items.length) {
+      o = `<p class="hint">${esc(histYtState.message || "还没有 YouTube 观看记录")}</p>`;
+    } else {
+      o = histList(histYtState.items, histYtState.message)
+        + (histYtState.more ? `<p class="fpmore"><button class="btn sm" data-fp-ymore="history"${histYtState.busy ? " disabled" : ""}>${histYtState.busy ? "正在加载…" : "加载更多"}</button></p>` : `<p class="hint fpend">已经到底了</p>`);
+    }
+    setKeepImgs(box, o);
+    if ($("fpYtHint")) $("fpYtHint").textContent = "你的 YouTube 观看历史，往下滚自动加载更多";
+    if ($("fpYtFresh")) { $("fpYtFresh").disabled = !!histYtState.busy; $("fpYtFresh").textContent = histYtState.busy ? "刷新中…" : "刷新"; }
+    return;
+  }
+  if (site === "yt" && (f.tab === "watchlater" || f.tab === "liked")) {
+    if ($("fpYtNext")) $("fpYtNext").hidden = true;
+    const kind = f.tab, st = fp.ytLists[kind];
+    if (st.state === "login") {
+      o = `<div class="wgrid">${noteCard("play", "YouTube 要登录", st.message || "导入 YouTube cookies 后可查看稍后再看和赞过的视频", "#/settings/youtube")}</div>`;
+    } else if (st.state === "hidden") {
+      o = `<p class="hint">YouTube 收藏与点赞只给管理员看。</p>`;
+    } else if ((st.busy || st.state === "loading") && !st.items.length) {
+      o = `<div class="wgrid">${skelCards(12)}</div>`;
+    } else if (st.state === "error" || st.state === "blocked") {
+      o = `<div class="fav-empty"><b>加载失败</b>${esc(st.message || "暂时取不到")}</div>`;
+    } else if (!st.items.length) {
+      o = `<p class="hint">这里还没有视频，去 YouTube 添加到「${kind === "liked" ? "赞过的视频" : "稍后再看"}」后再刷新看看。</p>`;
+    } else {
+      o = `<div class="wgrid">${st.items.map(cardFeed).join("")}</div>`
+        + (st.more ? `<p class="fpmore"><button class="btn sm" data-fp-ymore="${kind}"${st.busy ? " disabled" : ""}>${st.busy ? "正在加载…" : "加载更多"}</button></p>` : `<p class="hint fpend">已经到底了</p>`);
+    }
+    if (kind === "watchlater") {
+      const seen = new Set(st.items.map((x) => (x.play && x.play.id) || x.id));
+      const localYt = (favs.items || []).filter((x) => x.source === "youtube" && !seen.has((x.play && x.play.id) || x.id));
+      if (localYt.length) {
+        o += `<div class="cn-recent" style="margin-top:24px"><h3>RooTV 本地收藏的 YouTube 视频</h3><div class="wgrid">${localYt.map(cardFeed).join("")}</div></div>`;
+      }
+    }
+    setKeepImgs(box, o);
+    if ($("fpYtHint")) $("fpYtHint").textContent = kind === "liked" ? "你在 YouTube 赞过的视频，往下滚自动加载更多" : "你在 YouTube 的「稍后再看」及本地收藏";
+    if ($("fpYtFresh")) { $("fpYtFresh").disabled = !!st.busy; $("fpYtFresh").textContent = st.busy ? "刷新中…" : "刷新"; }
+    return;
+  }
+  if (site === "yt" && $("fpYtNext")) $("fpYtNext").hidden = false;
+  const shown = filterFeedByDuration(f.items, f.dur);
   if (f.state === "login") {
     o = site === "bili" ? `<div class="wgrid">${noteCard("up", "登录 B 站", f.message || "登录 B 站后，这里会显示你的 B 站首页推荐", "#/settings/bili")}</div>`
       : `<div class="wgrid">${noteCard("play", "YouTube 要登录", f.message || "导入 YouTube cookies 后，这里会显示 YouTube 首页推荐", "#/settings/youtube")}</div>`;
   } else if (f.state === "hidden") {
     o = `<p class="hint">YouTube 推荐只给管理员看（用的是这台服务器的 YouTube 账号）。</p>`;
   } else {
-    if (f.items.length || f.busy || f.state === "loading") o += `<div class="wgrid">${f.items.map((x) => cardFeed(x)).join("")}${f.busy || f.state === "loading" ? skelCards(site === "bili" && f.items.length ? 4 : 12) : ""}</div>`;
+    const showSkel = f.busy || (f.state === "loading" && !shown.length);
+    if (shown.length || showSkel) o += `<div class="wgrid">${shown.map((x) => cardFeed(x)).join("")}${showSkel ? skelCards(site === "bili" && shown.length ? 4 : 12) : ""}</div>`;
     if (f.message) o += `<p class="hint bad">${esc(f.message)}</p>`;
-    if (!f.busy && f.state !== "loading" && !f.items.length && !f.message) o += `<p class="hint">暂时没有推荐，过一会儿再来看看。</p>`;
-    if (f.items.length && !f.busy && f.state !== "loading") o += f.more ? `<p class="fpmore"><button class="btn sm" data-fp-more="1" data-k="fp-more">加载更多</button></p>` : `<p class="hint fpend">就到这里了，点上面的「${site === "bili" ? "刷新" : "换一批"}」再来一批</p>`;
+    if (!showSkel && !shown.length && !f.message) o += `<p class="hint">${f.items.length ? "当前时长筛选下没有视频，换个时长或点下面「加载更多」试试。" : "暂时没有推荐，过一会儿再来看看。"}</p>`;
+    if (f.items.length && !f.busy) o += f.more ? `<p class="fpmore"><button class="btn sm" data-fp-more="1" data-k="fp-more">加载更多</button></p>` : `<p class="hint fpend">就到这里了，点上面的「刷新」再来一批</p>`;
   }
-  box.innerHTML = o;
-  $("fpBiliFresh").disabled = site === "bili" && f.busy;
-  $("fpYtNext").disabled = site === "yt" && f.busy;
+  setKeepImgs(box, o);
+  if (site === "bili") {
+    if ($("fpBiliHint")) $("fpBiliHint").textContent = "你的 B 站首页推荐，往下滚会接着加载";
+    if ($("fpBiliFresh")) { $("fpBiliFresh").disabled = !!f.busy; $("fpBiliFresh").textContent = f.busy ? "刷新中…" : "刷新"; }
+  } else {
+    if ($("fpYtHint")) $("fpYtHint").textContent = f.refreshing ? "正在后台拉取最新推荐…" : "YouTube 首页推荐，往下滚自动加载更多，看过的不再出现";
+    if ($("fpYtFresh")) { $("fpYtFresh").disabled = !!(f.busy || f.refreshing); $("fpYtFresh").textContent = (f.busy || f.refreshing) ? "刷新中…" : "刷新"; }
+    if ($("fpYtNext")) $("fpYtNext").disabled = !!f.busy;
+  }
 }
-// 节点还在取 YouTube 推荐：过 FP.POLL_MS 再问。页面在后台（看不见）时不问也不停，回到前台接着问；离开这一页就停。
+// 节点还在取 YouTube 推荐：过 FP.POLL_MS 再问（silent 模式不闪骨架屏）。页面在后台时不问也不停，回到前台接着问；离开这一页就停。
 function fpPoll() {
   const f = fp.yt;
   clearTimeout(f.timer);
   f.timer = setTimeout(() => {
     if (route !== "yt") return;
     if (document.hidden) { fpPoll(); return; }
-    fpLoad("yt", true);
+    fpLoad("yt", true, "", 0, true);
   }, FP.POLL_MS);
 }
 // 往下滚到快到底：要下一页。
 function fpNear() {
   if (route !== "bili" && route !== "yt") return;
-  const f = fp[route];
-  if (f.busy || !f.more || f.state !== "ready") return;
   const m = $("main");
-  if (m.scrollHeight - m.scrollTop - m.clientHeight < FP.NEAR_PX) fpLoad(route);
+  if (m.scrollHeight - m.scrollTop - m.clientHeight >= FP.NEAR_PX) return;
+  const f = fp[route];
+  if (route === "bili") {
+    if (f.tab === "history") { if (!hist.busy && hist.more && hist.state === "ready") loadHist(true); return; }
+    if (f.tab === "fav") { if (!favs.bili.busy && favs.bili.more && favs.bili.state === "ready") loadBiliFavs(true, false); return; }
+    if (f.tab === "liked") return;
+  } else {
+    if (f.tab === "history") { if (!histYtState.busy && histYtState.more && histYtState.state === "ready") loadYtHist(true, false); return; }
+    if (f.tab === "watchlater" || f.tab === "liked") {
+      const st = fp.ytLists[f.tab];
+      if (st && !st.busy && st.more && st.state === "ready") loadFpYtList(f.tab, true, false);
+      return;
+    }
+  }
+  if (f.busy || !f.more || f.state !== "ready") return;
+  fpLoad(route);
 }
-$("main").addEventListener("scroll", () => { if (route === "bili" || route === "yt") fpNear(); }, { passive: true });
-$("fpBili").addEventListener("click", (event) => { if (event.target.closest("[data-fp-more]")) fpLoad("bili"); });
-$("fpYt").addEventListener("click", (event) => { if (event.target.closest("[data-fp-more]")) fpLoad("yt"); });
-$("fpBiliFresh").onclick = () => fpLoad("bili", true, true);
-$("fpYtNext").onclick = () => { fp.yt.polls = 0; fpLoad("yt", true, true); };
+$("main").addEventListener("scroll", () => {
+  if (nearScrollRaf) return;
+  nearScrollRaf = requestAnimationFrame(() => {
+    nearScrollRaf = 0;
+    if (route === "bili" || route === "yt") fpNear();
+    else if (isCNSite(route)) cnNear();
+    else if (route === "lib" && libTab === "history") histNear();
+    else if (route === "lib" && libTab === "favs") favsNear();
+  });
+}, { passive: true });
+$("fpBili").addEventListener("click", (event) => {
+  if (event.target.closest("[data-fp-more]")) { fpLoad("bili"); return; }
+  if (event.target.closest("[data-fp-bhist-more]")) { loadHist(true); return; }
+  if (event.target.closest("[data-fp-bfav-more]")) { loadBiliFavs(true, false); return; }
+  const fld = event.target.closest("[data-fp-bfolder]");
+  if (fld) {
+    const fid = fld.dataset.fpBfolder;
+    if (fid && fid !== favs.bili.folder) {
+      favs.bili.folder = fid; favs.bili.items = []; favs.bili.page = 0; favs.bili.more = false;
+      loadBiliFavs(false, false);
+    }
+    return;
+  }
+  const wsw = event.target.closest("[data-fp-wsync]");
+  if (wsw) setFeedSetting("writeback", wsw);
+});
+$("fpYt").addEventListener("click", (event) => {
+  if (event.target.closest("[data-fp-more]")) { fpLoad("yt"); return; }
+  const ym = event.target.closest("[data-fp-ymore]");
+  if (ym) {
+    const k = ym.dataset.fpYmore;
+    if (k === "history") loadYtHist(true, false);
+    else loadFpYtList(k, true, false);
+  }
+});
+$("fpBiliFresh").onclick = () => {
+  if (fp.bili.tab === "history") loadHist(false, true);
+  else if (fp.bili.tab === "fav") loadBiliFavs(false, true);
+  else if (fp.bili.tab === "liked") loadBiliLiked(true);
+  else fpLoad("bili", true, "fresh");
+};
+if ($("fpYtFresh")) $("fpYtFresh").onclick = () => {
+  if (fp.yt.tab === "history") { histYtState.polls = 0; loadYtHist(false, true); }
+  else if (fp.yt.tab === "watchlater" || fp.yt.tab === "liked") { fp.ytLists[fp.yt.tab].polls = 0; loadFpYtList(fp.yt.tab, false, true); }
+  else { fp.yt.polls = 0; fpLoad("yt", true, "fresh"); }
+};
+$("fpYtNext").onclick = () => { fp.yt.polls = 0; fpLoad("yt", true, "next"); };
+if ($("fpBiliTabs")) $("fpBiliTabs").addEventListener("click", (event) => {
+  const b = event.target.closest("[data-fp-btab]");
+  if (!b || b.dataset.fpBtab === fp.bili.tab) return;
+  const next = b.dataset.fpBtab;
+  fp.bili.tab = next;
+  if (next === "history") {
+    fpRender("bili");
+    loadHist(false, false);
+  } else if (next === "fav") {
+    fpRender("bili");
+    loadFavs(false);
+    if (!favs.bili.items.length && !favs.bili.busy) loadBiliFavs(false, false);
+  } else if (next === "liked") {
+    fpRender("bili");
+    loadBiliLiked(false);
+  } else {
+    fp.bili.items = [];
+    fp.bili.page = 0;
+    fp.bili.more = true;
+    fp.bili.message = "";
+    fpLoad("bili", true);
+  }
+});
+if ($("fpYtTabs")) $("fpYtTabs").addEventListener("click", (event) => {
+  const b = event.target.closest("[data-fp-ytab]");
+  if (!b || b.dataset.fpYtab === fp.yt.tab) return;
+  const next = b.dataset.fpYtab;
+  fp.yt.tab = next;
+  if (next === "history") {
+    fpRender("yt");
+    loadYtHist(false, false);
+  } else if (next === "watchlater" || next === "liked") {
+    fpRender("yt");
+    loadFavs(false);
+    loadFpYtList(next, false, false);
+  } else {
+    fpRender("yt");
+    if (!fp.yt.items.length || Date.now() - fp.yt.at > FP.STALE_MS) fpLoad("yt", true);
+  }
+});
+for (const barId of ["fpBiliBar", "fpYtBar"]) {
+  if ($(barId)) $(barId).addEventListener("click", (event) => {
+    const d = event.target.closest("[data-fp-dur]");
+    if (d) { fp[d.dataset.fpSite].dur = d.dataset.fpDur; fpRender(d.dataset.fpSite); return; }
+    const bl = event.target.closest("[data-fp-blocked]");
+    if (bl) openBlockedAuthorsModal(bl.dataset.fpBlocked);
+  });
+}
+function openBlockedAuthorsModal(siteKey) {
+  const site = siteKey === "bili" ? "bilibili" : "youtube";
+  const rows = (fp.blocked || []).filter((x) => x.site === site);
+  const body = rows.length
+    ? `<div class="fp-blocklist">${rows.map((x) =>
+        `<div class="fp-blockrow"><b>${esc(x.name || x.key)}<small>${site === "youtube" ? "YouTube" : "B 站"}</small></b><button type="button" class="ghost sm" data-unblock-site="${esc(x.site)}" data-unblock-key="${esc(x.key)}">解除屏蔽</button></div>`
+      ).join("")}</div>`
+    : `<p class="hint">还没有屏蔽的作者。</p>`;
+  openModal(`<h2>已屏蔽的${site === "youtube" ? " YouTube 频道" : " B 站 UP 主"}</h2><p class="hint">解除后，推荐流会重新展示他们的内容。</p>${body}<div class="macts"><button type="button" class="btn sm" data-mclose="1">关闭</button></div>`);
+  $("modal").onclick = async (ev) => {
+    if (ev.target.closest("[data-mclose]")) { closeModal(); return; }
+    const ub = ev.target.closest("[data-unblock-key]");
+    if (!ub) return;
+    ub.disabled = true;
+    try {
+      const res = await call("POST", "api/feeds/dismiss", { site: ub.dataset.unblockSite, scope: "author", author_id: ub.dataset.unblockKey, undo: true });
+      if (res && res.ok) {
+        fp.blocked = res.blocked_authors || [];
+        toast("已解除屏蔽");
+        fpRenderBars(siteKey);
+        openBlockedAuthorsModal(siteKey);
+      }
+    } catch (_) { toast("操作失败", true); }
+  };
+}
 
 // 首页上自己账号的几排（在「直播 · 正在播」后面）。没登录：每个网站一张小卡片，点了去设置。
 function feedShelves() {
@@ -9702,24 +10956,30 @@ function feedShelves() {
     if (a.state === "hidden") continue;
     if (a.state === "login") { o += login(a.need || (r.id.startsWith("yt") ? "youtube" : "bili"), a.message); continue; }
     if (!a.items.length) {
+      const freshBtn = `<button type="button" class="more fresh" data-feed-fresh="${esc(r.id)}" data-k="fresh-${esc(r.id)}" aria-label="${esc(r.title)}：刷新">刷新</button>`;
       o += shelf(r.title, "", a.state === "blocked" || a.state === "error" ? noteCard("warn", "暂时取不到", a.message)
                  : noteCard("info", r.id.endsWith("history") ? "还没有观看记录" : "暂时没有内容",
-                            r.id === "updates" ? "关注的 UP 主发了新视频会出现在这里" : "过一会儿再来看看"));
+                            r.id === "updates" ? "关注的 UP 主发了新视频会出现在这里" : "过一会儿再来看看"), "", "", "", "", freshBtn);
       continue;
     }
+    const allItems = feedRowItems(r.id);
     const sub = a.loading ? "正在更新…" : a.message ? a.message : FEED_SUB[r.id] || "";
+    const freshBtn = `<button type="button" class="more fresh" data-feed-fresh="${esc(r.id)}" data-k="fresh-${esc(r.id)}" aria-label="${esc(r.title)}：刷新">刷新</button>`;
+    const swap = a.rotate ? `<button type="button" class="more swap" data-feed-next="${esc(r.id)}" data-k="next-${esc(r.id)}" aria-label="${esc(r.title)}：换一批">换一批</button>` : "";
+    const ex = feedShelfExtra[r.id];
+    const moreCard = ex && ex.done ? ""
+      : `<button type="button" class="card morecard" data-feed-more="${esc(r.id)}" data-k="more-${esc(r.id)}"${ex && ex.busy ? " disabled" : ""} aria-label="${esc(r.title)}：加载更多"><span class="art"><span>${ic(ex && ex.busy ? "refresh" : "plus", 22)}<b>${ex && ex.busy ? "正在加载…" : "加载更多"}</b></span></span><span class="t">&nbsp;</span><span class="s">&nbsp;</span></button>`;
     if (r.id === "updates") {
       // 关注的更新：上面一排头像，点一个只看他的（cfKey），再点一次或「全部」回来。
-      const who = cfPeople(a.items), on = who.find((c) => c.key === cfKey);
+      const who = cfPeople(allItems), on = who.find((c) => c.key === cfKey);
       if (!on) cfKey = "";
-      SHELF.updates = { title: r.title, items: () => (feedRows.updates || a).items, card: cardFeed, link: ["#/up", "我的关注"], filter: true };
-      o += shelf(r.title, on ? "只看「" + on.name + "」" : sub, cfItems(a.items).map(cardFeed).join(""), "", "", "updates", cfHTML(who));
+      SHELF.updates = { title: r.title, items: () => feedRowItems("updates"), card: cardFeed, link: ["#/up", "我的关注"], filter: true, paged: "updates", freshRow: "updates" };
+      o += shelf(r.title, on ? "只看「" + on.name + "」" : sub, cfItems(allItems).map(cardFeed).join("") + moreCard, "", "", "updates", cfHTML(who), freshBtn);
       continue;
     }
-    SHELF[r.id] = { title: r.title, items: () => (feedRows[r.id] || a).items, card: cardFeed, paged: r.id === "bili_history" ? "hist" : "" };
-    // 「YouTube 推荐」（accountfeeds.py 的 ROTATE_ROWS）：「换一批」放上没放过的，不额外叫 YouTube 节点。
-    const swap = a.rotate ? `<button class="more swap" data-feed-next="${esc(r.id)}" data-k="next-${esc(r.id)}" aria-label="${esc(r.title)}：换一批">换一批</button>` : "";
-    o += shelf(r.title, sub, a.items.map(cardFeed).join(""), "", "", r.id, "", swap);
+    const link = r.id === "bili_rec" ? ["#/bili", "B 站页"] : r.id === "yt_rec" ? ["#/yt", "YouTube 页"] : null;
+    SHELF[r.id] = { title: r.title, items: () => feedRowItems(r.id), card: cardFeed, paged: FEED_PAGED_KIND[r.id] || "", freshRow: r.id, ...(link ? { link } : {}) };
+    o += shelf(r.title, sub, allItems.map(cardFeed).join("") + moreCard, "", "", r.id, "", freshBtn + swap);
   }
   return o;
 }
@@ -9845,7 +11105,1567 @@ $("fwSync").onclick = () => busy($("fwSync"), async () => {
 // 「片库」那个标签是自己在我的片库里看过的（GET api/library/history，library.py 的 history；电脑上、小电视上看的都在，
 // 一集一行）：点了从看到的地方接着放，看完了的从头放（服务器按 home.finished 定）；每行的 × 删一条，「清空片库历史」
 // 两步确认后清掉（只是记录，片子不动）。「全部」里和 B 站的按时间穿插，封面上标「片库」。
-const LIB_TABS = [["local", "我的片库", "lib"], ["web", "网址片源", "link"], ["history", "历史", "hist"], ["douban", "豆瓣", "star"]];
+// ---- 视频收藏的几个纯函数（tests/console_favs_test.mjs 截出这一段单独测） ----
+function favCanonical(item) {
+  if (!item || typeof item !== "object") return null;
+  if (item.kind === "live") return null;
+  const play = item.play && typeof item.play === "object" ? item.play : null;
+  // watching 对象（正在播放的那一路）
+  if (!play && (item.mode === "direct" || item.mode === "follow")) {
+    if (item.item) {
+      const inner = favCanonical(item.item);
+      if (inner) return Object.assign({}, inner, {
+        title: inner.title || item.title || item.name || inner.vid,
+        art: inner.art || item.poster || "",
+        duration: inner.duration || Math.round(item.duration || 0),
+      });
+    }
+    if (item.kind === "live") return null;
+    if (item.video && item.video.site && item.video.id) {
+      const site = String(item.video.site).toLowerCase();
+      const vid = String(item.video.id).trim();
+      const title = String(item.title || item.name || vid).trim();
+      return {
+        key: `${site}:${vid}`, site, vid, title,
+        author: String(item.name && item.name !== title ? item.name : "").slice(0, 40),
+        author_id: "", face: "", art: String(item.poster || ""),
+        duration: Math.max(0, Math.round(item.duration || 0)),
+        play: { kind: "feed", site, id: vid, title },
+      };
+    }
+    if (item.again && item.again.library) {
+      const vid = String(item.again.library);
+      const title = String(item.title || item.name || vid).trim();
+      return {
+        key: `library:${vid}`, site: "library", vid, title,
+        author: "", author_id: "", face: "", art: String(item.poster || ""),
+        duration: Math.max(0, Math.round(item.duration || 0)),
+        play: { kind: "library", id: vid },
+      };
+    }
+    return null;
+  }
+  const creator = item.creator && typeof item.creator === "object" ? item.creator : {};
+  const art = typeof item.art === "string" ? item.art : (item.art && item.art.url ? String(item.art.url) : "");
+  const title = String(item.title || (play && play.title) || "").trim();
+  const duration = Math.max(0, Math.round(item.duration || (item.progress && item.progress.duration) || 0));
+  const author = String(creator.name || item.subtitle || item.author || "").slice(0, 40);
+  const authorId = String(creator.id || item.author_id || "");
+  const face = String(creator.face || item.face || "");
+  if (item.fav_key && String(item.fav_key).includes(":")) {
+    const k = String(item.fav_key);
+    const [site, ...rest] = k.split(":");
+    const vid = rest.join(":");
+    return {
+      key: k, site, vid, title: title || vid, author, author_id: authorId, face, art, duration,
+      play: play || { kind: site === "library" ? "library" : "feed", site, id: vid, title: title || vid },
+    };
+  }
+  if (play && play.kind === "feed" && play.site && play.id) {
+    const site = String(play.site).toLowerCase();
+    const vid = String(play.id).trim();
+    if (site !== "bilibili" && site !== "youtube") return null;
+    const p = { kind: "feed", site, id: vid, title: title || vid };
+    if (play.part > 1) p.part = Number(play.part);
+    if (play.ep > 0) p.ep = Number(play.ep);
+    return { key: `${site}:${vid}`, site, vid, title: title || vid, author, author_id: authorId, face, art, duration, play: p };
+  }
+  if (play && play.kind === "library" && play.id) {
+    const vid = String(play.id).trim();
+    return {
+      key: `library:${vid}`, site: "library", vid, title: title || vid, author, author_id: authorId, face, art, duration,
+      play: { kind: "library", id: vid },
+    };
+  }
+  if (play && (play.kind === "web" || play.kind === "direct" || play.kind === "cast" || play.kind === "cnplat")) {
+    const rawId = String(play.id || play.item || play.url || "").trim();
+    if (!rawId) return null;
+    const site = String(play.site || item.source || "web").toLowerCase();
+    const key = site === "bilibili" && /^BV[0-9A-Za-z]{10}$/.test(rawId) ? `bilibili:${rawId}`
+      : site === "youtube" && /^[A-Za-z0-9_-]{11}$/.test(rawId) ? `youtube:${rawId}`
+      : (site === "qq" || site === "youku" || site === "iqiyi" || site === "mgtv") ? `${site}:${rawId}`
+      : `web:${rawId}`;
+    return {
+      key, site: key.split(":")[0], vid: key.split(":").slice(1).join(":"),
+      title: title || rawId, author, author_id: authorId, face, art, duration, play: Object.assign({}, play),
+    };
+  }
+  const src = String(item.source || "").toLowerCase();
+  const idStr = String(item.id || "").trim();
+  if ((src === "bilibili" && /^(BV[0-9A-Za-z]{10}|ss\d+)$/.test(idStr)) || (src === "youtube" && /^[A-Za-z0-9_-]{11}$/.test(idStr))) {
+    return {
+      key: `${src}:${idStr}`, site: src, vid: idStr, title: title || idStr, author, author_id: authorId, face, art, duration,
+      play: { kind: "feed", site: src, id: idStr, title: title || idStr },
+    };
+  }
+  return null;
+}
+// ---- 视频收藏的纯函数到此 ----
+
+const favs = {
+  loaded: false, busy: false, items: [], keys: new Set(),
+  settings: { bili_sync: true, bili_folder: "" },
+  biliLogin: false, biliFolders: [], ytReady: false, ytHidden: true,
+  tab: "local",
+  bili: { state: "", message: "", folders: [], folder: "", items: [], page: 0, more: false, busy: false, at: 0 },
+  yt: { kind: "watchlater", state: "", message: "", items: [], page: 0, more: false, busy: false, at: 0, polls: 0 },
+};
+let favsYtTimer = 0;
+
+function syncPcFavBtn() {
+  const btn = $("pcFavBtn");
+  if (!btn) return;
+  const c = watching ? favCanonical(watching) : null;
+  btn.hidden = !c;
+  if (!c) return;
+  const on = favs.keys.has(c.key);
+  btn.setAttribute("aria-pressed", String(on));
+  btn.title = on ? "取消收藏" : "收藏视频";
+  btn.setAttribute("aria-label", on ? "取消收藏" : "收藏视频");
+}
+
+async function loadFavs(force) {
+  if (!me || isGuest() || !feedsOn()) return;
+  if (favs.busy || (favs.loaded && !force)) return;
+  favs.busy = true;
+  let answer;
+  try { answer = await call("GET", "api/favorites"); }
+  catch (error) {
+    favs.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    return;
+  }
+  favs.busy = false;
+  if (!answer || !answer.ok) return;
+  favs.loaded = true;
+  favs.items = Array.isArray(answer.items) ? answer.items : [];
+  favs.keys = new Set(Array.isArray(answer.keys) ? answer.keys : favs.items.map((x) => x.fav_key).filter(Boolean));
+  favs.settings = Object.assign({ bili_sync: true, bili_folder: "" }, answer.settings || {});
+  favs.biliLogin = !!answer.bili_login;
+  if (Array.isArray(answer.bili_folders) && answer.bili_folders.length) favs.biliFolders = answer.bili_folders;
+  favs.ytReady = !!answer.yt_ready;
+  favs.ytHidden = answer.yt_hidden !== false;
+  syncPcFavBtn();
+  if (route === "home") renderHome();
+  if (route === "lib" && libTab === "favs") renderFavs();
+}
+
+async function toggleFavorite(rawItem, action) {
+  if (!me || isGuest() || !feedsOn()) { toast("登录后可收藏视频", true); return; }
+  const c = favCanonical(rawItem);
+  if (!c) { toast("暂时不支持收藏这个条目", true); return; }
+  let answer;
+  try { answer = await call("POST", "api/favorites/toggle", { item: c, action: action || "toggle" }); }
+  catch (error) {
+    if (error instanceof SignedOut) signedOut(); else toast("网络不通", true);
+    return;
+  }
+  if (!answer || !answer.ok) { toast((answer && answer.error) || "操作失败", true); return; }
+  if (answer.saved) {
+    favs.keys.add(answer.key);
+    if (answer.item) {
+      favs.items = [answer.item].concat(favs.items.filter((x) => x.fav_key !== answer.key));
+    }
+  } else {
+    favs.keys.delete(answer.key);
+    favs.items = favs.items.filter((x) => x.fav_key !== answer.key);
+  }
+  if (answer.bili_synced === true) {
+    favs.bili.at = 0;
+    toast(answer.saved ? "已收藏并同步到 B 站收藏夹" : "已取消收藏并从 B 站移除");
+  } else if (answer.bili_error) {
+    toast((answer.saved ? "已本地收藏" : "已取消本地收藏") + "（B 站未同步：" + answer.bili_error + "）");
+  } else {
+    toast(answer.saved ? "已收藏" : "已取消收藏");
+  }
+  syncPcFavBtn();
+  if (route === "home") renderHome();
+  if (route === "lib" && libTab === "favs") renderFavs();
+}
+
+function openFavs() {
+  if (!favs.loaded) loadFavs(true);
+  else renderFavs();
+  if (favs.tab === "bilibili" && !favs.bili.items.length && !favs.bili.busy) loadBiliFavs(false, false);
+  if (favs.tab === "youtube" && !favs.yt.items.length && !favs.yt.busy) loadYtFavs(false, false);
+}
+
+async function loadBiliFavs(more, fresh) {
+  const b = favs.bili;
+  if (b.busy) return;
+  const page = more ? b.page + 1 : 1;
+  b.busy = true;
+  if (!more) renderFavs();
+  const params = new URLSearchParams({ page: String(page) });
+  if (b.folder) params.set("folder", b.folder);
+  if (fresh) params.set("fresh", "1");
+  let answer;
+  try { answer = await call("GET", "api/favorites/bilibili?" + params.toString()); }
+  catch (error) {
+    b.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    else { b.state = "error"; b.message = "网络不通"; renderFavs(); }
+    return;
+  }
+  b.busy = false;
+  b.at = Date.now();
+  b.state = answer.state || "error";
+  b.message = answer.message || "";
+  if (Array.isArray(answer.folders)) {
+    b.folders = answer.folders;
+    favs.biliFolders = answer.folders;
+  }
+  if (answer.folder) b.folder = answer.folder;
+  b.page = answer.page || page;
+  b.more = !!answer.more;
+  const rows = Array.isArray(answer.items) ? answer.items : [];
+  b.items = more ? b.items.concat(rows.filter((x) => !b.items.some((e) => e.id === x.id))) : rows;
+  if (fresh) {
+    if (answer.cooldown) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
+    else if (b.state === "ready") toast("已刷新 B 站收藏夹");
+  }
+  renderFavs();
+  if (route === "bili" && fp.bili.tab === "fav") fpRender("bili");
+}
+
+async function loadYtFavs(more, fresh) {
+  clearTimeout(favsYtTimer);
+  const y = favs.yt;
+  if (y.busy) return;
+  const page = more ? y.page + 1 : 1;
+  y.busy = true;
+  if (!more) renderFavs();
+  const params = new URLSearchParams({ kind: y.kind, page: String(page) });
+  if (fresh) params.set("fresh", "1");
+  let answer;
+  try { answer = await call("GET", "api/favorites/youtube?" + params.toString()); }
+  catch (error) {
+    y.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    else { y.state = "error"; y.message = "网络不通"; renderFavs(); }
+    return;
+  }
+  y.busy = false;
+  y.at = Date.now();
+  y.state = answer.state || "error";
+  y.message = answer.message || "";
+  y.page = answer.page || page;
+  y.more = !!answer.more;
+  const rows = Array.isArray(answer.items) ? answer.items : [];
+  if (!more) y.items = rows;
+  else y.items = y.items.concat(rows.filter((x) => !y.items.some((e) => e.id === x.id)));
+  if (fresh && answer.cooldown) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
+  else if (fresh && !answer.loading && y.state === "ready") toast("已刷新 YouTube 收藏");
+  renderFavs();
+  if ((answer.loading || y.state === "loading") && y.polls < 15 && route === "lib" && libTab === "favs" && favs.tab === "youtube") {
+    y.polls += 1;
+    favsYtTimer = setTimeout(() => loadYtFavs(false, false), 2000);
+  } else {
+    y.polls = 0;
+  }
+}
+
+function favsNear() {
+  const m = $("main");
+  if (!m || m.scrollHeight - m.scrollTop - m.clientHeight > 600) return;
+  if (favs.tab === "bilibili" && favs.bili.state === "ready" && favs.bili.more && !favs.bili.busy) {
+    loadBiliFavs(true, false);
+  } else if (favs.tab === "youtube" && favs.yt.state === "ready" && favs.yt.more && !favs.yt.busy) {
+    loadYtFavs(true, false);
+  }
+}
+
+function renderFavs() {
+  const box = $("favsBox");
+  if (!box) return;
+  if (!feedsOn()) {
+    box.innerHTML = `<div class="fav-empty"><b>当前模式不支持视频收藏</b>仅自建服务与电脑客户端可用。</div>`;
+    return;
+  }
+  const tabs = [["local", `本地收藏${favs.items.length ? " " + favs.items.length : ""}`], ["bilibili", "B 站收藏夹"]];
+  if (!favs.ytHidden) tabs.push(["youtube", "YouTube"]);
+  if (favs.tab === "youtube" && favs.ytHidden) favs.tab = "local";
+  let syncHTML = "";
+  if (favs.tab === "local" || favs.tab === "bilibili") {
+    const folderOpts = favs.biliFolders.length
+      ? `<select id="favBiliFolder" aria-label="同步目标收藏夹"><option value="">默认收藏夹</option>${favs.biliFolders.map((f) => `<option value="${esc(f.id)}"${favs.settings.bili_folder === f.id ? " selected" : ""}>${esc(f.title)}</option>`).join("")}</select>`
+      : "";
+    syncHTML = `<span class="fav-sync">同步 B 站<button class="sw" role="switch" aria-checked="${favs.settings.bili_sync}" id="favBiliSync" aria-label="收藏 B 站视频时同步写回 B 站收藏夹"></button>${favs.settings.bili_sync ? folderOpts : ""}</span>`;
+  }
+  let body = "";
+  if (favs.tab === "local") {
+    body = favs.items.length
+      ? `<div class="wgrid">${favs.items.map(cardFeed).join("")}</div>`
+      : `<div class="fav-empty"><b>还没有本地收藏</b>播放视频时点右上角星标，或在任意视频卡片上右键 / 点 ⋯ 即可收藏。</div>`;
+  } else if (favs.tab === "bilibili") {
+    const b = favs.bili;
+    const foldersHTML = b.folders.length
+      ? `<div class="fav-folders" role="group" aria-label="B 站收藏夹">${b.folders.map((f) => `<button type="button" data-fav-folder="${esc(f.id)}" aria-pressed="${b.folder === f.id}">${esc(f.title)}<small>${f.count || 0}</small></button>`).join("")}</div>`
+      : "";
+    if (b.state === "login") {
+      body = `<div class="fav-empty"><b>尚未登录 B 站</b>${esc(b.message || "先在「设置 → B 站账号」扫码登录 B 站")}<br><a class="btn sm" style="margin-top:12px" href="#/settings/bili">去扫码登录</a></div>`;
+    } else if (b.busy && !b.items.length) {
+      body = foldersHTML + `<div class="wgrid">${skelCards(8)}</div>`;
+    } else if (b.state === "blocked" || b.state === "error") {
+      body = foldersHTML + `<div class="fav-empty"><b>加载失败</b>${esc(b.message || "暂时取不到 B 站收藏夹")}</div>`;
+    } else if (!b.items.length) {
+      body = foldersHTML + `<div class="fav-empty"><b>这个收藏夹是空的</b>在 B 站或播放器里收藏视频后会显示在这里。</div>`;
+    } else {
+      body = foldersHTML + `<div class="wgrid">${b.items.map(cardFeed).join("")}</div>` +
+        (b.more ? `<div class="fav-more"><button type="button" class="ghost" data-fav-more="bilibili"${b.busy ? " disabled" : ""}>${b.busy ? "加载中…" : "加载更多"}</button></div>` : "");
+    }
+  } else {
+    const y = favs.yt;
+    const kindHTML = `<div class="fav-folders" role="group" aria-label="YouTube 收藏分类">
+      <button type="button" data-fav-ytkind="watchlater" aria-pressed="${y.kind === "watchlater"}">稍后再看</button>
+      <button type="button" data-fav-ytkind="liked" aria-pressed="${y.kind === "liked"}">赞过的视频</button>
+    </div>`;
+    if (y.state === "login") {
+      body = kindHTML + `<div class="fav-empty"><b>YouTube 需要登录</b>${esc(y.message || "在「设置 → YouTube」导入 cookies 后可查看稍后再看和赞过的视频。")}<br><a class="btn sm" style="margin-top:12px" href="#/settings/youtube">去设置</a></div>`;
+    } else if ((y.busy || y.state === "loading") && !y.items.length) {
+      body = kindHTML + `<div class="wgrid">${skelCards(8)}</div>`;
+    } else if (y.state === "error" || y.state === "blocked") {
+      body = kindHTML + `<div class="fav-empty"><b>加载失败</b>${esc(y.message || "暂时取不到 YouTube 收藏")}</div>`;
+    } else if (!y.items.length) {
+      body = kindHTML + `<div class="fav-empty"><b>这里还没有视频</b>去 YouTube 添加到「稍后再看」或点赞后再刷新看看。</div>`;
+    } else {
+      body = kindHTML + `<div class="wgrid">${y.items.map(cardFeed).join("")}</div>` +
+        (y.more ? `<div class="fav-more"><button type="button" class="ghost" data-fav-more="youtube"${y.busy ? " disabled" : ""}>${y.busy ? "加载中…" : "加载更多"}</button></div>` : "");
+    }
+  }
+  box.innerHTML = `<div class="fav-bar"><div class="chips" role="group" aria-label="收藏来源">${tabs.map(([id, label]) => `<button type="button" data-fav-tab="${id}" aria-pressed="${favs.tab === id}">${esc(label)}</button>`).join("")}</div>${syncHTML}<button type="button" class="btn sm" data-fav-fresh="1">刷新</button></div>${body}`;
+}
+
+if ($("favsBox")) {
+  $("favsBox").addEventListener("click", async (event) => {
+    const tabBtn = event.target.closest("[data-fav-tab]");
+    if (tabBtn) {
+      const next = tabBtn.dataset.favTab;
+      if (next !== favs.tab) {
+        favs.tab = next;
+        renderFavs();
+        if (next === "bilibili" && !favs.bili.items.length && !favs.bili.busy) loadBiliFavs(false, false);
+        if (next === "youtube" && !favs.yt.items.length && !favs.yt.busy) loadYtFavs(false, false);
+      }
+      return;
+    }
+    const folderBtn = event.target.closest("[data-fav-folder]");
+    if (folderBtn) {
+      const fid = folderBtn.dataset.favFolder;
+      if (fid && fid !== favs.bili.folder) {
+        favs.bili.folder = fid;
+        favs.bili.items = [];
+        favs.bili.page = 0;
+        favs.bili.more = false;
+        loadBiliFavs(false, false);
+      }
+      return;
+    }
+    const ytBtn = event.target.closest("[data-fav-ytkind]");
+    if (ytBtn) {
+      const kind = ytBtn.dataset.favYtkind;
+      if (kind && kind !== favs.yt.kind) {
+        favs.yt.kind = kind;
+        favs.yt.items = [];
+        favs.yt.page = 0;
+        favs.yt.more = false;
+        favs.yt.polls = 0;
+        loadYtFavs(false, false);
+      }
+      return;
+    }
+    if (event.target.closest("[data-fav-fresh]")) {
+      if (favs.tab === "bilibili") loadBiliFavs(false, true);
+      else if (favs.tab === "youtube") { favs.yt.polls = 0; loadYtFavs(false, true); }
+      else { await loadFavs(true); toast("已刷新收藏"); }
+      return;
+    }
+    const moreBtn = event.target.closest("[data-fav-more]");
+    if (moreBtn) {
+      if (moreBtn.dataset.favMore === "bilibili") loadBiliFavs(true, false);
+      else if (moreBtn.dataset.favMore === "youtube") loadYtFavs(true, false);
+      return;
+    }
+    if (event.target.closest("#favBiliSync")) {
+      const next = !favs.settings.bili_sync;
+      try {
+        const res = await call("POST", "api/favorites/settings", { bili_sync: next });
+        if (res && res.ok) {
+          favs.settings = Object.assign({}, favs.settings, res.settings);
+          toast(next ? "已开启：收藏 B 站视频将同步到 B 站收藏夹" : "已关闭 B 站收藏夹自动同步");
+          renderFavs();
+        }
+      } catch (_) { toast("设置保存失败", true); }
+    }
+  });
+  $("favsBox").addEventListener("change", async (event) => {
+    const sel = event.target.closest("#favBiliFolder");
+    if (!sel) return;
+    const folder = sel.value || "";
+    try {
+      const res = await call("POST", "api/favorites/settings", { bili_folder: folder });
+      if (res && res.ok) {
+        favs.settings = Object.assign({}, favs.settings, res.settings);
+        toast("已切换默认同步收藏夹");
+      }
+    } catch (_) { toast("设置保存失败", true); }
+  });
+}
+
+// ---- 优酷腾讯的几个纯函数（tests/console_cnplat_test.mjs 截出这一段单独测） ----
+function cnPlatLabel(site) {
+  return site === "qq" ? "腾讯视频" : site === "youku" ? "优酷" : site === "iqiyi" ? "爱奇艺" : site === "mgtv" ? "芒果 TV" : String(site || "");
+}
+function cnSafeUrl(site, url) {
+  const s = String(url || "").trim();
+  if (!s) return "";
+  try {
+    const u = new URL(s);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return "";
+    const h = u.hostname.toLowerCase();
+    if (site === "qq") return (h === "qq.com" || h.endsWith(".qq.com")) ? u.href : "";
+    if (site === "youku") return (h === "youku.com" || h.endsWith(".youku.com")) ? u.href : "";
+    if (site === "iqiyi") return (h === "iqiyi.com" || h.endsWith(".iqiyi.com")) ? u.href : "";
+    if (site === "mgtv") return (h === "mgtv.com" || h.endsWith(".mgtv.com")) ? u.href : "";
+    return "";
+  } catch (_) { return ""; }
+}
+function cnPlayPayload(item, epIndex) {
+  if (!item || !item.site) return null;
+  const eps = Array.isArray(item.episodes) ? item.episodes : [];
+  const ep = eps[epIndex || 0];
+  const rawUrl = (ep && ep.url) || item.url || "";
+  const url = cnSafeUrl(item.site, rawUrl);
+  if (!url) return null;
+  const title = item.title || cnPlatLabel(item.site);
+  const epTitle = ep && ep.title ? ep.title : "";
+  return {
+    site: item.site,
+    id: item.raw_id || item.id || url,
+    url,
+    title: epTitle && epTitle !== title ? `${title} · ${epTitle}` : title,
+    episode: epTitle,
+    art: item.art || "",
+    play: { kind: "cnplat", site: item.site, id: item.raw_id || item.id || url, url, title },
+  };
+}
+// ---- 优酷腾讯的纯函数到此 ----
+
+const CN_TABS = [["tv", "热播剧集"], ["movie", "热门电影"], ["anime", "热门动漫"], ["variety", "热门综艺"], ["history", "观看历史"], ["fav", "我的收藏"], ["liked", "我的点赞"]];
+const CN_CATALOG_TABS = new Set(["tv", "movie", "anime", "variety"]);
+const CN_HISTORY_URL = {
+  qq: "https://v.qq.com/biu/u/history/",
+  youku: "https://www.youku.com/profile/history",
+  iqiyi: "https://www.iqiyi.com/u/record",
+  mgtv: "https://www.mgtv.com/",
+};
+const CN_LOGIN_URL = {
+  qq: "https://v.qq.com/",
+  youku: "https://www.youku.com/",
+  iqiyi: "https://www.iqiyi.com/",
+  mgtv: "https://www.mgtv.com/",
+};
+const CN_BOX_ID = { qq: "cnQqBox", youku: "cnYoukuBox", iqiyi: "cnIqiyiBox", mgtv: "cnMgtvBox" };
+const cnItemCache = new Map();
+
+async function loadCNStatus(force) {
+  if (!feedsOn() || (cn.loaded && !force)) return false;
+  try {
+    const res = await call("GET", "api/cnplat/status");
+    if (res && res.ok) {
+      cn.loaded = true;
+      if (res.sessions) cn.sessions = res.sessions;
+      if (Array.isArray(res.recent)) cn.recent = res.recent;
+      if (Array.isArray(res.likes)) cn.likes = res.likes;
+      return true;
+    }
+  } catch (error) {
+    if (error instanceof SignedOut) signedOut();
+  }
+  return false;
+}
+
+async function loadCNHistory(site, fresh) {
+  if (!isCNSite(site)) return;
+  if (!feedsOn()) return;
+  const h = cn[site].hist;
+  if (h.busy || (!fresh && h.at && Date.now() - h.at < 30000)) return;
+  h.busy = true;
+  if (route === site && cn[site].tab === "history") renderCNPage(site);
+  let answer;
+  try { answer = await call("GET", `api/cnplat/history?site=${site}${fresh ? "&fresh=1" : ""}`); }
+  catch (error) {
+    h.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    else { h.state = "error"; h.message = "网络不通，请稍后重试"; if (route === site && cn[site].tab === "history") renderCNPage(site); }
+    return;
+  }
+  h.busy = false;
+  if (!answer || !answer.ok) {
+    h.state = "error"; h.message = (answer && answer.error) || "观看历史拉取失败";
+    if (route === site && cn[site].tab === "history") renderCNPage(site);
+    return;
+  }
+  h.at = Date.now();
+  h.state = answer.state || "ready";
+  h.remote = !!answer.remote;
+  h.message = answer.message || "";
+  h.items = Array.isArray(answer.items) ? answer.items : [];
+  if (fresh) {
+    if (answer.cooldown) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
+    else if (h.remote) toast(`已同步${cnPlatLabel(site)}真实观看历史`);
+    else if (h.state === "login") toast(h.message || "请先扫码登录");
+  }
+  if (route === site && cn[site].tab === "history") renderCNPage(site);
+}
+
+async function loadCNFavorites(site, fresh) {
+  if (!isCNSite(site) || !feedsOn()) return;
+  const f = cn[site].favs;
+  if (f.busy || (!fresh && f.at && Date.now() - f.at < 30000)) return;
+  f.busy = true;
+  if (route === site && cn[site].tab === "fav") renderCNPage(site);
+  let answer;
+  try { answer = await call("GET", `api/cnplat/favorites?site=${site}${fresh ? "&fresh=1" : ""}`); }
+  catch (error) {
+    f.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    else { f.state = "error"; f.message = "网络不通，请稍后重试"; if (route === site && cn[site].tab === "fav") renderCNPage(site); }
+    return;
+  }
+  f.busy = false;
+  if (!answer || !answer.ok) {
+    f.state = "error"; f.message = (answer && answer.error) || "收藏列表拉取失败";
+    if (route === site && cn[site].tab === "fav") renderCNPage(site);
+    return;
+  }
+  f.at = Date.now();
+  f.state = answer.state || "login";
+  f.remote = !!answer.remote;
+  f.message = answer.message || "";
+  f.items = Array.isArray(answer.items) ? answer.items : [];
+  if (fresh) {
+    if (answer.cooldown) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
+    else if (f.remote) toast(`已同步${cnPlatLabel(site)}账号追剧/收藏`);
+    else if (f.state === "unsupported") toast(f.message || `已刷新${cnPlatLabel(site)}本地收藏`);
+    else if (f.state === "login") toast(f.message || "请先扫码登录");
+  }
+  if (route === site && cn[site].tab === "fav") renderCNPage(site);
+}
+
+function openCNPlat(site) {
+  if (!isCNSite(site)) return;
+  if (!feedsOn()) { cn[site].waitingData = !data; renderCNPage(site); return; }
+  cn[site].waitingData = false;
+  loadCNStatus(false).then((changed) => { if (changed && route === site) renderCNPage(site); });
+  if (!favs.loaded) loadFavs(false).then(() => { if (route === site && cn[site].tab === "fav") renderCNPage(site); });
+  const st = cn[site];
+  if (st.tab === "history") loadCNHistory(site, false);
+  else if (st.tab === "fav") loadCNFavorites(site, false);
+  else if (CN_CATALOG_TABS.has(st.tab) && !st.searched && !st.items.length && !st.busy) loadCNCatalog(site, false, false);
+  else renderCNPage(site);
+}
+
+function cnNear() {
+  if (!isCNSite(route)) return;
+  const st = cn[route];
+  if (!st || st.busy || !st.more) return;
+  if (!st.searched && !CN_CATALOG_TABS.has(st.tab)) return;
+  const m = $("main");
+  if (m.scrollHeight - m.scrollTop - m.clientHeight >= FP.NEAR_PX) {
+    if (st.searched) searchCN(route, st.q, true, false);
+    else loadCNCatalog(route, true, false);
+  }
+}
+
+async function loadCNCatalog(site, more, fresh) {
+  const st = cn[site];
+  if (!st || st.busy) return;
+  const page = more ? st.page + 1 : 1;
+  st.busy = true; st.error = "";
+  if (!more) renderCNPage(site);
+  const params = new URLSearchParams({ site, tab: st.tab, page: String(page) });
+  if (fresh) params.set("fresh", "1");
+  let answer;
+  try { answer = await call("GET", "api/cnplat/catalog?" + params.toString()); }
+  catch (error) {
+    st.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    else { st.error = "网络不通，请稍后重试"; renderCNPage(site); }
+    return;
+  }
+  st.busy = false;
+  if (!answer || !answer.ok) { st.error = (answer && answer.error) || "加载失败"; renderCNPage(site); return; }
+  st.page = answer.page || page;
+  st.more = !!answer.more;
+  const rows = Array.isArray(answer.items) ? answer.items : [];
+  for (const it of rows) cnItemCache.set(it.id, it);
+  st.items = more ? st.items.concat(rows.filter((x) => !st.items.some((e) => e.id === x.id))) : rows;
+  if (fresh) {
+    if (answer.cooldown) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
+    else toast(`已刷新${cnPlatLabel(site)}（换了新一批）`);
+  }
+  renderCNPage(site);
+  if (fresh && !more) $("main").scrollTop = 0;
+  requestAnimationFrame(() => cnNear());
+}
+
+async function searchCN(site, q, more, fresh) {
+  const st = cn[site];
+  if (!st) return;
+  const kw = String(q || "").trim();
+  st.q = kw;
+  if (!kw) { st.searched = false; st.items = []; st.page = 0; st.more = false; loadCNCatalog(site, false, false); return; }
+  if (st.busy) return;
+  const page = more ? st.page + 1 : 1;
+  st.searched = true; st.busy = true; st.error = "";
+  if (!more) renderCNPage(site);
+  const params = new URLSearchParams({ site, q: kw, page: String(page) });
+  if (fresh) params.set("fresh", "1");
+  let answer;
+  try { answer = await call("GET", "api/cnplat/search?" + params.toString()); }
+  catch (error) {
+    st.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    else { st.error = "网络不通，请稍后重试"; renderCNPage(site); }
+    return;
+  }
+  st.busy = false;
+  if (!answer || !answer.ok) { st.error = (answer && answer.error) || "搜索失败"; renderCNPage(site); return; }
+  st.page = answer.page || page;
+  st.more = !!answer.more;
+  const rows = Array.isArray(answer.items) ? answer.items : [];
+  for (const it of rows) cnItemCache.set(it.id, it);
+  st.items = more ? st.items.concat(rows.filter((x) => !st.items.some((e) => e.id === x.id))) : rows;
+  if (fresh && answer.cooldown) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
+  renderCNPage(site);
+}
+
+async function cnSearchPage(site) {
+  const q = $("bsQuery").value.trim().replace(/\s+/g, " ");
+  const st = cn[site];
+  if (!q) { st.pageQ = ""; st.pageItems = []; bsSay(`输入片名搜索${cnPlatLabel(site)}正片资源`); renderSearch(); return; }
+  st.pageQ = q; st.pageBusy = true;
+  bsSay(`正在${cnPlatLabel(site)}搜索「${q}」…`, "busy");
+  let answer;
+  try { answer = await call("GET", "api/cnplat/search?" + new URLSearchParams({ site, q, page: "1" }).toString()); }
+  catch (error) {
+    st.pageBusy = false;
+    if (error instanceof SignedOut) signedOut(); else bsSay("网络不通，请稍后重试", "bad");
+    return;
+  }
+  st.pageBusy = false;
+  if (searchSrc !== site) return;
+  if (!answer || !answer.ok) { st.pageItems = []; bsSay((answer && answer.error) || "搜索失败", "bad"); renderSearch(); return; }
+  const rows = Array.isArray(answer.items) ? answer.items : [];
+  for (const it of rows) cnItemCache.set(it.id, it);
+  st.pageItems = rows;
+  bsSay(rows.length ? `${cnPlatLabel(site)}找到 ${rows.length} 条「${q}」结果` : `没有搜到「${q}」`);
+  renderSearch();
+}
+
+function cnCardHTML(it) {
+  const badge = it.badge ? `<span class="cn-badge">${esc(it.badge)}</span>` : "";
+  const score = it.score ? `<span class="cn-score">★ ${esc(it.score)}</span>` : "";
+  const media = it.art ? `<img src="${esc(it.art)}" alt="" loading="lazy" decoding="async">` : `<span class="ph-art">${esc(it.title)}</span>`;
+  const sub = [it.year, it.area, it.subtitle].filter(Boolean).join(" · ") || (it.ep_count ? `共 ${it.ep_count} 集` : cnPlatLabel(it.site));
+  return `<button type="button" class="cn-card" data-cn-open="${esc(it.id)}"><span class="art">${media}${badge}${score}</span><span class="t">${esc(it.title)}</span><span class="s">${esc(sub)}</span></button>`;
+}
+
+function renderCNSearchHits(site, box) {
+  const st = cn[site];
+  const tip = `<div class="ps-search-tip"><span>电脑上点击默认走 RooTV 内嵌官方播放器（支持扫码登录 VIP 1080P/4K）</span><a class="linkbtn" href="#/${site}">打开${cnPlatLabel(site)}频道 ›</a></div>`;
+  if (!st.pageQ && !st.pageBusy) { box.innerHTML = tip; return; }
+  box.innerHTML = tip + (st.pageItems.length
+    ? `<div class="cn-grid">${st.pageItems.map(cnCardHTML).join("")}</div>`
+    : (st.pageBusy ? `<p class="hint">正在检索…</p>` : `<p class="hint">暂无结果，换个关键词试试。</p>`));
+}
+
+function renderCNPage(site) {
+  const box = $(CN_BOX_ID[site] || "cnQqBox");
+  if (!box) return;
+  const label = cnPlatLabel(site);
+  if (!feedsOn()) {
+    setKeepImgs(box, !data
+      ? `<p class="hint">正在连接电视服务…</p>`
+      : `<div class="fav-empty"><b>当前模式不支持${label}</b>仅自建服务与电脑客户端可用。</div>`);
+    return;
+  }
+  const st = cn[site];
+  const sess = cn.sessions[site] || { logged_in: false };
+  const isMac = hasMacWindowBridge();
+  const loginPill = `<span class="cn-login-pill${sess.logged_in ? " on" : ""}"><i></i>${sess.logged_in ? "已登录 · VIP 播放就绪" : "未登录"}</span>`;
+  const loginBtn = isMac
+    ? `<button type="button" class="btn sm${sess.logged_in ? "" : " pri"}" data-cn-login="${site}">${sess.logged_in ? "重新扫码 / 切换账号" : "扫码登录" + label}</button>${sess.logged_in ? `<button type="button" class="ghost sm" data-cn-logout="${site}">退出登录</button>` : ""}`
+    : `<a class="btn sm" href="${esc(CN_LOGIN_URL[site] || "https://v.qq.com/")}" target="_blank" rel="noopener noreferrer">打开官网登录</a>`;
+  const headHTML = `<header class="cn-head"><h1 class="lt">${label}</h1><p class="hint">${isMac ? "内置官方播放内核，支持 VIP 1080P/4K 完整播放" : "浏览器模式下将在新标签打开官方播放页"}</p><span class="sp"></span><div class="cn-head-acts">${loginPill}${loginBtn}<button type="button" class="btn sm" data-cn-fresh="${site}"${st.busy ? " disabled" : ""}>${st.busy ? "刷新中…" : "刷新"}</button></div></header>`;
+  const barHTML = `<div class="cn-bar"><form class="cn-search" data-cn-form="${site}" autocomplete="off">${ic("search", 17)}<input type="search" value="${esc(st.q)}" placeholder="搜索${label}剧集、电影、动漫、综艺" maxlength="80"><button type="submit" class="btn sm pri">搜索</button></form>${st.searched ? `<button type="button" class="ghost sm" data-cn-back="${site}">返回榜单</button>` : ""}</div>`;
+  const tabsHTML = !st.searched
+    ? `<div class="chips cn-tabs" role="group" aria-label="${label}分类">${CN_TABS.map(([id, t]) => `${id === "history" ? `<span class="tab-sep" aria-hidden="true"></span>` : ""}<button type="button" data-cn-tab="${id}" data-cn-site="${site}" aria-pressed="${st.tab === id}">${t}</button>`).join("")}</div>`
+    : "";
+  let body = "";
+  if (!st.searched && st.tab === "history") {
+    const h = st.hist || { items: [], state: "", remote: false, message: "", busy: false };
+    const localRecent = (cn.recent || []).filter((r) => r.site === site);
+    const list = (h.items && h.items.length) ? h.items : (h.remote ? [] : localRecent);
+    const officialUrl = CN_HISTORY_URL[site] || "";
+    const officialBtn = officialUrl
+      ? (isMac
+          ? `<button type="button" class="btn sm" data-cn-official="${site}" data-cn-url="${esc(officialUrl)}" data-cn-title="${label} · 官网观看历史">打开官网观看历史</button>`
+          : `<a class="btn sm" href="${esc(officialUrl)}" target="_blank" rel="noopener noreferrer">打开官网观看历史</a>`)
+      : "";
+    const loginGuide = (h.state === "login" && isMac)
+      ? `<button type="button" class="btn sm pri" data-cn-login="${site}">扫码登录同步真实观看历史</button>` : "";
+    const clearBtn = localRecent.length ? `<button type="button" class="ghost sm" data-cn-hclear="${site}">清空本地记录</button>` : "";
+    const subHint = h.busy && !list.length
+      ? `正在拉取${label}账号观看历史…`
+      : h.remote
+      ? `已同步账号真实观看历史 · 共 ${list.length} 条`
+      : h.state === "login"
+      ? (h.message || `请先扫码登录${label}以同步真实观看历史`)
+      : h.message || `在 RooTV 观看过的${label}记录${list.length ? ` · 共 ${list.length} 条` : ""}`;
+    body = `<div class="cn-subbar"><p class="hint">${esc(subHint)}</p><div class="cn-subbar-acts">${loginGuide}${officialBtn}${clearBtn}</div></div>`;
+    if (h.busy && !list.length) {
+      body += `<p class="hint">正在同步账号观看记录…</p>`;
+    } else if (!list.length) {
+      body += `<div class="fav-empty"><b>${h.state === "login" ? `未同步${label}账号历史` : `还没有${label}观看历史`}</b>${h.state === "login" ? `点击上方「扫码登录同步真实观看历史」即可拉取你账号里的真实播放记录。` : `在${label}观看任意剧集或电影后会自动出现在这里。`}</div>`;
+    } else {
+      body += `<div class="cn-grid">${list.map((r) => {
+        const fakeId = "rc:" + r.id + ":" + (r.at || 0);
+        const pct = r.duration > 0 ? (r.done ? 100 : Math.min(100, Math.round((r.position || 0) * 100 / r.duration))) : (r.done ? 100 : 0);
+        const progText = r.done ? "已看完" : (r.position > 0 ? "看到 " + clock(r.position) : "");
+        const subParts = [r.episode, progText, r.device, r.at ? ago(r.at) : ""].filter(Boolean).join(" · ");
+        cnItemCache.set(fakeId, { id: fakeId, raw_id: r.id, site: r.site, title: r.title, subtitle: subParts || "继续观看", art: r.art, url: r.url, episodes: [] });
+        const pbarHTML = pct > 0 ? `<span class="cn-pbar"><i style="width:${pct}%"></i></span>` : "";
+        const media = r.art ? `<img src="${esc(r.art)}" alt="" loading="lazy" decoding="async">` : `<span class="ph-art">${esc(r.title)}</span>`;
+        const card = `<button type="button" class="cn-card" data-cn-open="${esc(fakeId)}"><span class="art">${media}${pbarHTML}</span><span class="t">${esc(r.title)}</span><span class="s">${esc(subParts || "继续观看")}</span></button>`;
+        const delBtn = !r.remote ? `<button type="button" class="cn-card-del" data-cn-hdel="${site}" data-cn-url="${esc(r.url)}" aria-label="删除「${esc(r.title)}」观看记录" title="删除记录">${ic("x", 13)}</button>` : "";
+        return `<div class="cn-card-wrap">${card}${delBtn}</div>`;
+      }).join("")}</div>`;
+    }
+  } else if (!st.searched && st.tab === "fav") {
+    const f = st.favs || { items: [], state: "", remote: false, message: "", busy: false };
+    const remoteItems = (f.state === "ready" && f.remote && Array.isArray(f.items)) ? f.items : [];
+    const remoteUrls = new Set(remoteItems.map((r) => r.url).filter(Boolean));
+    const localFavs = (favs.items || []).filter((x) => {
+      if (x.source !== site) return false;
+      const u = (x.play && x.play.url) || "";
+      return !u || !remoteUrls.has(u);
+    });
+    const combined = [
+      ...remoteItems.map((r) => {
+        const fakeId = "rfv:" + r.id;
+        const it = {
+          id: fakeId, raw_id: r.raw_id || r.id, site: r.site || site,
+          title: r.title, subtitle: r.subtitle || label, badge: r.badge || "",
+          art: r.art || "", url: r.url || "", episodes: [],
+        };
+        cnItemCache.set(fakeId, it);
+        return it;
+      }),
+      ...localFavs.map((x) => {
+        const fakeId = "fv:" + (x.fav_key || x.id);
+        const it = {
+          id: fakeId, raw_id: (x.play && x.play.id) || x.id, site,
+          title: x.title, subtitle: x.subtitle || label,
+          art: (x.art && x.art.url) || "", url: (x.play && x.play.url) || "", episodes: [],
+        };
+        cnItemCache.set(fakeId, it);
+        return it;
+      }),
+    ];
+    const subHint = f.busy && !combined.length
+      ? `正在拉取${label}账号追剧/收藏…`
+      : f.state === "ready" && f.remote
+      ? `已同步账号追剧/收藏 · 共 ${combined.length} 条${localFavs.length ? `（含 RooTV 本地收藏 ${localFavs.length} 条）` : ""}`
+      : f.state === "unsupported"
+      ? `已登录 · ${f.message || `${label}暂不支持自动同步云端追剧列表，以下为 RooTV 本地收藏`}`
+      : f.state === "login"
+      ? (f.message || `请先扫码登录${label}`)
+      : f.message || `RooTV 本地收藏${combined.length ? ` · 共 ${combined.length} 条` : ""}`;
+    const loginGuide = (f.state === "login" && isMac)
+      ? `<button type="button" class="btn sm pri" data-cn-login="${site}">扫码登录同步追剧</button>` : "";
+    body = `<div class="cn-subbar"><p class="hint">${esc(subHint)}</p><div class="cn-subbar-acts">${loginGuide}</div></div>`;
+    if (f.busy && !combined.length) {
+      body += `<p class="hint">正在同步账号收藏…</p>`;
+    } else if (!combined.length) {
+      body += `<div class="fav-empty"><b>还没有收藏${label}视频</b>${f.state === "login" ? `点击上方「扫码登录同步追剧」或` : ""}在剧集/电影详情页点「收藏视频」，即可收藏到这里。</div>`;
+    } else {
+      body += `<div class="cn-grid">${combined.map(cnCardHTML).join("")}</div>`;
+    }
+  } else if (!st.searched && st.tab === "liked") {
+    const siteLikes = (cn.likes || []).filter((r) => r.site === site);
+    if (!siteLikes.length) {
+      body = `<div class="fav-empty"><b>还没有点赞${label}视频</b>打开任意剧集或电影详情页，点击「点赞」即可收藏到这里。</div>`;
+    } else {
+      body = `<div class="cn-grid">${siteLikes.map((r) => {
+        const fakeId = "lk:" + r.id + ":" + (r.at || 0);
+        cnItemCache.set(fakeId, { id: fakeId, raw_id: r.id, site: r.site, title: r.title, subtitle: r.episode || (r.at ? ago(r.at) : label), art: r.art, url: r.url, episodes: [] });
+        return cnCardHTML(cnItemCache.get(fakeId));
+      }).join("")}</div>`;
+    }
+  } else if (st.busy && !st.items.length) body = `<p class="hint">正在加载${label}…</p>`;
+  else if (st.error && !st.items.length) body = `<div class="fav-empty"><b>加载失败</b>${esc(st.error)}</div>`;
+  else if (!st.items.length) body = `<div class="fav-empty"><b>暂无内容</b>换个关键词或点「刷新」试试。</div>`;
+  else body = `<div class="cn-grid">${st.items.map(cnCardHTML).join("")}</div>` + (st.more ? `<div class="ps-more"><button type="button" class="ghost" data-cn-more="${site}"${st.busy ? " disabled" : ""}>${st.busy ? "加载中…" : "加载更多"}</button></div>` : "");
+  setKeepImgs(box, headHTML + barHTML + tabsHTML + body);
+}
+
+function openCNSheet(item) {
+  if (!item) return;
+  const sheet = $("cnSheet"), titleEl = $("cnSheetTitle"), subEl = $("cnSheetSub"), bodyEl = $("cnSheetBody");
+  if (!sheet) return;
+  if (!anyOverlay()) lastFocus = document.activeElement;
+  for (const id of SHEETS) if (id !== "cnSheet") $(id).hidden = true;
+  titleEl.textContent = item.title || cnPlatLabel(item.site);
+  subEl.textContent = [cnPlatLabel(item.site), item.year, item.area, item.type_name, item.score ? "★ " + item.score : ""].filter(Boolean).join(" · ");
+  const media = item.art ? `<img src="${esc(item.art)}" alt="">` : "";
+  const eps = Array.isArray(item.episodes) ? item.episodes : [];
+  const fPayload = cnPlayPayload(item, 0);
+  const faved = fPayload ? favs.keys.has(`${fPayload.site}:${fPayload.id}`) : false;
+  const liked = fPayload ? (cn.likes || []).some((r) => r.site === fPayload.site && r.url === fPayload.url) : false;
+  const epHTML = eps.length
+    ? `<h4 style="margin:12px 0 6px;font-size:13.5px;color:var(--label-2)">选集（共 ${eps.length} 集）</h4><div class="cn-epgrid">${eps.map((ep, idx) => `<button type="button" class="cn-epbtn${ep.vip ? " vip" : ""}" data-cn-play="${esc(item.id)}" data-cn-ep="${idx}" data-cn-mode="official" title="${esc(ep.title)}">${esc(ep.title)}</button>`).join("")}</div>`
+    : "";
+  const onTv = currentTarget() !== PC;
+  const nativeBtn = onTv
+    ? `<button type="button" class="btn sm" data-cn-play="${esc(item.id)}" data-cn-ep="0" data-cn-mode="native">尝试投到小电视（仅无加密视频）</button>`
+    : "";
+  bodyEl.innerHTML = `<div class="cn-detail">
+      ${media ? `<div class="cn-detail-art">${media}</div>` : ""}
+      <div class="cn-detail-info">
+        <p>${esc(item.subtitle || "点击下方按钮开始播放，登录账号后可完整观看 VIP 1080P/4K 正片。")}</p>
+        <div class="cn-acts">
+          <button type="button" class="btn sm pri" data-cn-play="${esc(item.id)}" data-cn-ep="0" data-cn-mode="official">${ic("play", 15)}${hasMacWindowBridge() ? "立即播放（支持 VIP / 4K）" : "打开官方播放页"}</button>
+          ${nativeBtn}
+          <button type="button" class="btn sm" data-cn-fav="${esc(item.id)}">${ic("star", 15)}${faved ? "取消收藏" : "收藏视频"}</button>
+          <button type="button" class="btn sm${liked ? " liked" : ""}" data-cn-like="${esc(item.id)}">${liked ? "已点赞" : "点赞"}</button>
+        </div>
+      </div>
+    </div>${epHTML}`;
+  $("scrim").hidden = sheet.hidden = false;
+}
+
+async function playCNItem(item, epIndex, mode) {
+  const payload = cnPlayPayload(item, epIndex);
+  if (!payload) { toast("播放链接无效", true); return; }
+  if (mode === "native") {
+    if (currentTarget() === PC) {
+      toast(`${cnPlatLabel(payload.site)}正片含官方版权加密，请点「立即播放（支持 VIP / 4K）」`, true);
+      return;
+    }
+    closeSheets(true);
+    return play({ kind: "cast", url: payload.url, title: payload.title }, null, payload.title, payload.art);
+  }
+  closeSheets(true);
+  if (feedsOn()) {
+    call("POST", "api/cnplat/watch", {
+      site: payload.site, id: payload.id, url: payload.url,
+      title: item.title || payload.title, episode: payload.episode || "", poster: payload.art || "",
+    }).then((res) => { if (res && res.ok && Array.isArray(res.recent)) { cn.recent = res.recent; if (route === payload.site) renderCNPage(payload.site); } }).catch(() => {});
+  }
+  if (hasMacWindowBridge()) {
+    try {
+      cn.player = { active: true, site: payload.site, title: payload.title, url: payload.url, pip: false, pinned: false, art: payload.art || "" };
+      renderMini();
+      window.webkit.messageHandlers.rootvWindow.postMessage({
+        action: "openCNPlayer", site: payload.site, url: payload.url, title: payload.title,
+      });
+      toast(`已在内置播放器打开${cnPlatLabel(payload.site)}：「${shortText(payload.title, 20)}」`);
+      return;
+    } catch (_) {}
+  }
+  window.open(payload.url, "_blank", "noopener,noreferrer");
+}
+
+window.addEventListener("rootv-cnplat-session", async (event) => {
+  const d = event.detail || {};
+  if (!isCNSite(d.site)) return;
+  try {
+    const res = await call("POST", "api/cnplat/session", {
+      site: d.site, logged_in: !!d.logged_in, cookies_netscape: String(d.cookies_netscape || ""),
+    });
+    if (res && res.ok) {
+      cn.sessions[d.site] = { logged_in: !!res.logged_in, updated_at: res.updated_at || 0, cookie_count: res.cookie_count || 0 };
+      cn[d.site].hist.at = 0;
+      cn[d.site].favs.at = 0;
+      if (res.logged_in) {
+        toast(`${cnPlatLabel(d.site)}登录态已同步`);
+        if (route === d.site && cn[d.site].tab === "history") loadCNHistory(d.site, true);
+        if (route === d.site && cn[d.site].tab === "fav") loadCNFavorites(d.site, true);
+      }
+      if (route === d.site) renderCNPage(d.site);
+    }
+  } catch (_) {}
+});
+
+window.addEventListener("rootv-cnplat-fav", (event) => {
+  const d = event.detail || {};
+  if (!isCNSite(d.site) || !d.url) return;
+  const url = cnSafeUrl(d.site, d.url);
+  if (!url) return;
+  toggleFavorite({
+    source: d.site, id: url, title: d.title || cnPlatLabel(d.site),
+    subtitle: cnPlatLabel(d.site),
+    play: { kind: "cnplat", site: d.site, id: url, url, title: d.title || cnPlatLabel(d.site) },
+  });
+});
+
+window.addEventListener("rootv-cnplat-state", (event) => {
+  const d = event.detail || {};
+  const keep = d.active && d.site === cn.player.site ? cn.player : {};
+  cn.player = {
+    active: !!d.active,
+    site: d.site || "",
+    title: d.title || "",
+    url: d.url || "",
+    pip: !!d.pip,
+    pinned: !!d.pinned,
+    art: keep.art || "",
+    paused: !!keep.paused,
+    position: Number(keep.position || 0),
+    duration: Number(keep.duration || 0),
+    volume: keep.volume != null ? Number(keep.volume) : 100,
+    muted: !!keep.muted,
+    rate: Number(keep.rate || 1),
+    fullscreen: !!keep.fullscreen,
+  };
+  renderMini();
+  pcRemotePush(true);
+});
+
+window.addEventListener("rootv-cnplat-telemetry", (event) => {
+  const d = event.detail || {};
+  if (!cn.player.active) return;
+  cn.player = Object.assign({}, cn.player, {
+    site: d.site || cn.player.site,
+    title: d.title || cn.player.title,
+    url: d.url || cn.player.url,
+    paused: !!d.paused,
+    position: Number(d.position || 0),
+    duration: Number(d.duration || 0),
+    volume: d.volume != null ? Number(d.volume) : cn.player.volume,
+    muted: !!d.muted,
+    rate: Number(d.rate || 1),
+    fullscreen: !!d.fullscreen,
+    pip: !!d.pip,
+  });
+  pcRemotePush(false);
+});
+
+window.addEventListener("rootv-cnplat-closed", (event) => {
+  const d = event.detail || {};
+  cn.player.active = false;
+  cn.player.pip = false;
+  cn.player.paused = false;
+  cn.player.fullscreen = false;
+  renderMini();
+  pcRemotePush(true);
+  if (!isCNSite(d.site)) return;
+  cn[d.site].hist.at = 0;
+  if (route === d.site && cn[d.site].tab === "history") {
+    setTimeout(() => { if (route === d.site && cn[d.site].tab === "history") loadCNHistory(d.site, true); }, 600);
+  }
+});
+
+document.addEventListener("submit", (event) => {
+  const f = event.target.closest("[data-cn-form]");
+  if (!f) return;
+  event.preventDefault();
+  const site = f.dataset.cnForm;
+  const input = f.querySelector("input");
+  searchCN(site, input ? input.value : "", false, false);
+});
+document.addEventListener("click", (event) => {
+  const openCard = event.target.closest("[data-cn-open]");
+  if (openCard) {
+    const it = cnItemCache.get(openCard.dataset.cnOpen);
+    if (it) openCNSheet(it);
+    return;
+  }
+  const playBtn = event.target.closest("[data-cn-play]");
+  if (playBtn) {
+    const it = cnItemCache.get(playBtn.dataset.cnPlay);
+    if (it) playCNItem(it, Number(playBtn.dataset.cnEp || 0), playBtn.dataset.cnMode || "official");
+    return;
+  }
+  const favBtn = event.target.closest("[data-cn-fav]");
+  if (favBtn) {
+    const it = cnItemCache.get(favBtn.dataset.cnFav);
+    const p = it && cnPlayPayload(it, 0);
+    if (p) {
+      toggleFavorite({
+        source: p.site, id: p.id, title: it.title || p.title, subtitle: cnPlatLabel(p.site),
+        art: p.art ? { url: p.art } : undefined, play: p.play,
+      }).then(() => {
+        if (!$("cnSheet").hidden) openCNSheet(it);
+        if (isCNSite(route) && cn[route].tab === "fav") renderCNPage(route);
+      });
+    }
+    return;
+  }
+  const likeBtn = event.target.closest("[data-cn-like]");
+  if (likeBtn) {
+    const it = cnItemCache.get(likeBtn.dataset.cnLike);
+    const p = it && cnPlayPayload(it, 0);
+    if (p) {
+      call("POST", "api/cnplat/like", {
+        site: p.site, id: p.id, url: p.url, title: it.title || p.title,
+        episode: p.episode || "", poster: p.art || "", action: "toggle",
+      }).then((res) => {
+        if (res && res.ok && Array.isArray(res.likes)) {
+          cn.likes = res.likes;
+          toast(res.liked ? "已点赞" : "已取消点赞");
+          if (!$("cnSheet").hidden) openCNSheet(it);
+          if (isCNSite(route) && cn[route].tab === "liked") renderCNPage(route);
+        } else toast((res && res.error) || "操作失败", true);
+      }).catch(() => toast("网络不通", true));
+    }
+    return;
+  }
+  const hdelBtn = event.target.closest("[data-cn-hdel]");
+  if (hdelBtn) {
+    const site = hdelBtn.dataset.cnHdel, url = hdelBtn.dataset.cnUrl;
+    if (site && url) {
+      call("POST", "api/cnplat/watch", { site, url, action: "remove" }).then((res) => {
+        if (res && res.ok && Array.isArray(res.recent)) {
+          cn.recent = res.recent;
+          cn[site].hist.items = (cn[site].hist.items || []).filter((x) => x.remote || x.url !== url);
+          toast("已删除观看记录");
+          if (route === site) renderCNPage(site);
+        }
+      }).catch(() => toast("操作失败", true));
+    }
+    return;
+  }
+  const hclearBtn = event.target.closest("[data-cn-hclear]");
+  if (hclearBtn) {
+    if (hclearBtn.dataset.sure !== "1") {
+      hclearBtn.dataset.sure = "1";
+      hclearBtn.textContent = "确定清空？再点一下";
+      setTimeout(() => { if (hclearBtn.isConnected) { hclearBtn.dataset.sure = ""; hclearBtn.textContent = "清空本地记录"; } }, 4000);
+      return;
+    }
+    const site = hclearBtn.dataset.cnHclear;
+    call("POST", "api/cnplat/watch", { site, action: "clear" }).then((res) => {
+      if (res && res.ok && Array.isArray(res.recent)) {
+        cn.recent = res.recent;
+        cn[site].hist.items = (cn[site].hist.items || []).filter((x) => x.remote);
+        toast(`已清空${cnPlatLabel(site)}观看历史`);
+        if (route === site) renderCNPage(site);
+      }
+    }).catch(() => toast("操作失败", true));
+    return;
+  }
+  const offBtn = event.target.closest("[data-cn-official]");
+  if (offBtn && hasMacWindowBridge()) {
+    try {
+      window.webkit.messageHandlers.rootvWindow.postMessage({
+        action: "openCNPlayer", site: offBtn.dataset.cnOfficial, url: offBtn.dataset.cnUrl, title: offBtn.dataset.cnTitle || "观看历史",
+      });
+    } catch (_) {}
+    return;
+  }
+  const tabBtn = event.target.closest("[data-cn-tab]");
+  if (tabBtn) {
+    const site = tabBtn.dataset.cnSite, next = tabBtn.dataset.cnTab;
+    if (site && cn[site] && next !== cn[site].tab) {
+      cn[site].tab = next;
+      if (CN_CATALOG_TABS.has(next)) {
+        cn[site].items = []; cn[site].page = 0; cn[site].more = false;
+        loadCNCatalog(site, false, false);
+      } else {
+        renderCNPage(site);
+        if (next === "fav") {
+          loadFavs(false).then(() => { if (route === site && cn[site].tab === "fav") renderCNPage(site); });
+          loadCNFavorites(site, false);
+        }
+        else if (next === "history") loadCNHistory(site, false);
+        else loadCNStatus(true).then(() => { if (route === site) renderCNPage(site); });
+      }
+    }
+    return;
+  }
+  const backBtn = event.target.closest("[data-cn-back]");
+  if (backBtn) {
+    const site = backBtn.dataset.cnBack;
+    if (site && cn[site]) {
+      cn[site].searched = false;
+      if (CN_CATALOG_TABS.has(cn[site].tab)) { cn[site].items = []; cn[site].page = 0; loadCNCatalog(site, false, false); }
+      else renderCNPage(site);
+    }
+    return;
+  }
+  const moreBtn = event.target.closest("[data-cn-more]");
+  if (moreBtn) {
+    const site = moreBtn.dataset.cnMore;
+    if (site && cn[site]) {
+      if (cn[site].searched) searchCN(site, cn[site].q, true, false);
+      else loadCNCatalog(site, true, false);
+    }
+    return;
+  }
+  const freshBtn = event.target.closest("[data-cn-fresh]");
+  if (freshBtn) {
+    const site = freshBtn.dataset.cnFresh;
+    if (site && cn[site]) {
+      if (cn[site].searched) searchCN(site, cn[site].q, false, true);
+      else if (CN_CATALOG_TABS.has(cn[site].tab)) loadCNCatalog(site, false, true);
+      else if (cn[site].tab === "fav") Promise.all([loadFavs(true), loadCNFavorites(site, true)]).then(() => { if (route === site) renderCNPage(site); });
+      else if (cn[site].tab === "history") loadCNHistory(site, true);
+      else loadCNStatus(true).then(() => { toast(`已刷新${cnPlatLabel(site)}点赞`); if (route === site) renderCNPage(site); });
+    }
+    return;
+  }
+  const loginBtn = event.target.closest("[data-cn-login]");
+  if (loginBtn && hasMacWindowBridge()) {
+    try { window.webkit.messageHandlers.rootvWindow.postMessage({ action: "openCNLogin", site: loginBtn.dataset.cnLogin }); } catch (_) {}
+    return;
+  }
+  const logoutBtn = event.target.closest("[data-cn-logout]");
+  if (logoutBtn && hasMacWindowBridge()) {
+    try { window.webkit.messageHandlers.rootvWindow.postMessage({ action: "clearCNCookies", site: logoutBtn.dataset.cnLogout }); } catch (_) {}
+    toast(`已退出${cnPlatLabel(logoutBtn.dataset.cnLogout)}`);
+  }
+});
+
+// ---- 盘搜的几个纯函数（tests/console_pansou_test.mjs 截出这一段单独测） ----
+const PS_PLAT_MAP = {
+  quark: "夸克网盘", baidu: "百度网盘", uc: "UC 网盘", aliyun: "阿里云盘",
+  xunlei: "迅雷云盘", 115: "115 网盘", tianyi: "天翼云盘", 123: "123 云盘",
+  pikpak: "PikPak", magnet: "磁力链接", ed2k: "电驴",
+};
+function psPlatformLabel(p) {
+  const k = String(p || "").trim().toLowerCase();
+  const norm = ({ ali: "aliyun", alipan: "aliyun", aliyundrive: "aliyun", baidupan: "baidu", baiduyun: "baidu", "115pan": "115", "123pan": "123", thunder: "xunlei" })[k] || k;
+  return PS_PLAT_MAP[norm] || (norm ? norm.toUpperCase() : "网盘");
+}
+function psCopyText(url, passcode) {
+  const u = String(url || "").trim();
+  const p = String(passcode || "").trim();
+  if (!u) return p;
+  return p ? `${u} 提取码：${p}` : u;
+}
+function psMatchesPlatform(item, plat) {
+  const want = String(plat || "").trim().toLowerCase();
+  if (!want) return true;
+  if (!item || typeof item !== "object") return false;
+  if (String(item.platform || "").toLowerCase() === want) return true;
+  if (Array.isArray(item.links)) return item.links.some((l) => l && String(l.platform || "").toLowerCase() === want);
+  return false;
+}
+// ---- 盘搜的纯函数到此 ----
+
+const PS_PLAT_TABS = [["", "全部"], ["quark", "夸克"], ["baidu", "百度"], ["uc", "UC"], ["aliyun", "阿里"], ["xunlei", "迅雷"], ["115", "115"]];
+const psCacheItems = new Map();
+const psPlatCls = (p) => (p === "115" ? "p115" : ["quark", "baidu", "uc", "aliyun", "xunlei"].includes(p) ? p : "");
+
+async function psCopy(text, label) {
+  if (!text) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      throw new Error("no clipboard");
+    }
+    toast("已复制" + (label || ""));
+  } catch (_) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.cssText = "position:fixed;left:-9999px;top:-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      toast("已复制" + (label || ""));
+    } catch (__) {
+      toast("复制失败，请手动选中复制", true);
+    }
+  }
+}
+
+async function loadPsConfig(force) {
+  if (!feedsOn() || (ps.cfgLoaded && !force)) return;
+  try {
+    const res = await call("GET", "api/pansou/config");
+    if (res && res.ok) { ps.cfg = res; ps.cfgLoaded = true; }
+  } catch (error) {
+    if (error instanceof SignedOut) signedOut();
+  }
+}
+
+function openPanSou() {
+  if (!feedsOn()) { renderPanSou(); return; }
+  loadPsConfig(false).then(() => { if (route === "lib" && libTab === "pansou") renderPanSou(); });
+  if (ps.searched && ps.q) renderPanSou();
+  else if (!ps.squareItems.length && !ps.busy && ps.squareSupported) loadPsSquare(false, false);
+  else renderPanSou();
+}
+
+async function loadPsSquare(more, fresh) {
+  if (ps.busy) return;
+  const page = more ? ps.squarePage + 1 : 1;
+  ps.busy = true; ps.error = "";
+  if (!more) renderPanSou();
+  const params = new URLSearchParams({ category: String(ps.cat || 0), page: String(page) });
+  if (fresh) params.set("fresh", "1");
+  let answer;
+  try { answer = await call("GET", "api/pansou/square?" + params.toString()); }
+  catch (error) {
+    ps.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    else { ps.error = "网络不通，请稍后重试"; renderPanSou(); }
+    return;
+  }
+  ps.busy = false;
+  if (!answer || !answer.ok) {
+    ps.error = (answer && answer.error) || "加载失败";
+    if (answer && Array.isArray(answer.categories) && answer.categories.length) ps.categories = answer.categories;
+    renderPanSou();
+    return;
+  }
+  ps.squareSupported = answer.supported !== false;
+  ps.squareMsg = answer.message || "";
+  if (Array.isArray(answer.categories)) ps.categories = answer.categories;
+  if (Array.isArray(answer.hot)) ps.hot = answer.hot;
+  ps.squarePage = answer.page || page;
+  ps.squareMore = !!answer.more;
+  const rows = Array.isArray(answer.items) ? answer.items : [];
+  for (const it of rows) psCacheItems.set(it.id, it);
+  ps.squareItems = more ? ps.squareItems.concat(rows.filter((x) => !ps.squareItems.some((e) => e.id === x.id))) : rows;
+  if (fresh) {
+    if (answer.cooldown) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
+    else if (ps.squareSupported) toast("已刷新盘搜广场");
+  }
+  renderPanSou();
+}
+
+async function runPsSearch(q, platform, fresh) {
+  const kw = String(q || "").trim();
+  ps.q = kw;
+  if (platform !== undefined) ps.platform = platform;
+  if (!kw) { ps.searched = false; ps.searchItems = []; ps.error = ""; renderPanSou(); return; }
+  ps.searched = true; ps.busy = true; ps.error = "";
+  renderPanSou();
+  const params = new URLSearchParams({ q: kw });
+  if (ps.platform) params.set("platform", ps.platform);
+  if (fresh) params.set("fresh", "1");
+  let answer;
+  try { answer = await call("GET", "api/pansou/search?" + params.toString()); }
+  catch (error) {
+    ps.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    else { ps.error = "网络不通，请稍后重试"; renderPanSou(); }
+    return;
+  }
+  ps.busy = false;
+  if (!answer || !answer.ok) { ps.error = (answer && answer.error) || "搜索失败"; ps.searchItems = []; renderPanSou(); return; }
+  const rows = Array.isArray(answer.items) ? answer.items : [];
+  for (const it of rows) psCacheItems.set(it.id, it);
+  ps.searchItems = rows;
+  if (fresh) {
+    if (answer.cooldown) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
+    else toast(`找到 ${rows.length} 条网盘资源`);
+  }
+  renderPanSou();
+}
+
+async function panSearchPage() {
+  const q = $("bsQuery").value.trim().replace(/\s+/g, " ");
+  if (!q) { ps.pageQ = ""; ps.pageItems = []; bsSay("输入片名搜索夸克 / 百度 / UC / 阿里等网盘资源"); renderSearch(); return; }
+  ps.pageQ = q; ps.pageBusy = true;
+  bsSay(`正在网盘中搜索「${q}」…`, "busy");
+  const params = new URLSearchParams({ q });
+  if (ps.pagePlat) params.set("platform", ps.pagePlat);
+  let answer;
+  try { answer = await call("GET", "api/pansou/search?" + params.toString()); }
+  catch (error) {
+    ps.pageBusy = false;
+    if (error instanceof SignedOut) signedOut(); else bsSay("网络不通，请稍后重试", "bad");
+    return;
+  }
+  ps.pageBusy = false;
+  if (searchSrc !== "pan") return;
+  if (!answer || !answer.ok) { ps.pageItems = []; bsSay((answer && answer.error) || "搜索失败", "bad"); renderSearch(); return; }
+  const rows = Array.isArray(answer.items) ? answer.items : [];
+  for (const it of rows) psCacheItems.set(it.id, it);
+  ps.pageItems = rows;
+  bsSay(rows.length ? `网盘找到 ${rows.length} 条「${q}」相关资源` : `没有搜到「${q}」的网盘资源，可试试切换盘搜源`);
+  renderSearch();
+}
+
+function psItemRowHTML(it) {
+  const hasLinks = Array.isArray(it.links) && it.links.length > 0;
+  const plat = it.platform || (hasLinks ? it.links[0].platform : "");
+  const label = it.platform_label || psPlatformLabel(plat);
+  const meta = [it.source, it.datetime ? String(it.datetime).slice(0, 10) : ""].filter(Boolean).join(" · ");
+  const actBtn = hasLinks
+    ? it.links.slice(0, 2).map((lk, idx) => `<button type="button" class="btn sm${idx === 0 ? " pri" : ""}" data-ps-open="${esc(it.id)}" data-ps-link="${idx}">${esc(lk.platform_label || psPlatformLabel(lk.platform))} · 获取</button>`).join("")
+    : `<button type="button" class="btn sm pri" data-ps-open="${esc(it.id)}" data-ps-link="0">获取链接 / 扫码</button>`;
+  return `<div class="ps-row"><div class="ps-row-body"><div class="ps-row-title">${esc(it.title)}</div><div class="ps-row-meta"><span class="ps-plat ${psPlatCls(plat)}">${esc(label)}</span>${meta ? `<span>${esc(meta)}</span>` : ""}</div>${it.description ? `<div class="ps-row-desc">${esc(it.description)}</div>` : ""}</div><div class="ps-row-acts">${actBtn}</div></div>`;
+}
+
+function renderPanSearchHits(box) {
+  const tip = `<div class="ps-search-tip"><span>转存到你的网盘收录目录后，回到私人片库刷新即可自动刮削播放</span><a class="linkbtn" href="#/lib/pansou">盘搜广场 / 换源 ›</a></div>`;
+  const rows = ps.pageItems.filter((it) => psMatchesPlatform(it, ps.pagePlat));
+  if (!ps.pageQ && !ps.pageBusy) {
+    box.innerHTML = tip;
+    return;
+  }
+  box.innerHTML = tip + (rows.length ? `<div class="ps-list">${rows.map(psItemRowHTML).join("")}</div>` : (ps.pageBusy ? `<p class="hint">正在检索…</p>` : `<p class="hint">暂无结果，可以换个关键词或到「盘搜广场 / 换源」切换盘搜源。</p>`));
+}
+
+function psItemCardHTML(it) {
+  const hasLinks = Array.isArray(it.links) && it.links.length > 0;
+  const plat = it.platform || (hasLinks ? it.links[0].platform : "");
+  const label = it.platform_label || psPlatformLabel(plat);
+  const dateStr = it.datetime ? String(it.datetime).slice(0, 10) : "";
+  return `<article class="ps-card"><div class="ps-card-top"><span class="ps-plat ${psPlatCls(plat)}">${esc(label)}</span><span class="ps-card-meta">${esc(dateStr || it.source || "")}</span></div><div class="ps-card-title">${esc(it.title)}</div>${it.description ? `<div class="ps-card-desc">${esc(it.description)}</div>` : ""}<div class="ps-card-foot"><span class="ps-card-meta">${hasLinks ? `${it.links.length} 个链接` : "需换取链接"}</span><button type="button" class="btn sm pri" data-ps-open="${esc(it.id)}" data-ps-link="0">${hasLinks ? "获取 / 扫码" : "换取链接"}</button></div></article>`;
+}
+
+function renderPanSou() {
+  const box = $("pansouBox");
+  if (!box) return;
+  if (!feedsOn()) {
+    box.innerHTML = `<div class="fav-empty"><b>当前模式不支持网盘找片</b>仅自建服务与电脑客户端可用。</div>`;
+    return;
+  }
+  const srcHost = (() => { try { return new URL(ps.cfg.base_url).host; } catch (_) { return ps.cfg.base_url; } })();
+  const cfgHTML = ps.cfgOpen ? `<div class="ps-cfg"><h4>盘搜源设置（方案 C · 支持切换自建 fish2018/pansou）</h4>
+    <div class="ps-cfg-row"><input id="psBaseUrl" type="url" value="${esc(ps.cfg.base_url)}" placeholder="https://www.pansou1.com 或你的 PanSou 地址"${ps.cfg.can_edit ? "" : " disabled"}>
+    <select id="psMode" aria-label="接口格式"${ps.cfg.can_edit ? "" : " disabled"}>
+      <option value="auto"${ps.cfg.mode === "auto" ? " selected" : ""}>自动识别</option>
+      <option value="panhub"${ps.cfg.mode === "panhub" ? " selected" : ""}>PanHub（含广场）</option>
+      <option value="pansou"${ps.cfg.mode === "pansou" ? " selected" : ""}>fish2018/pansou API</option>
+    </select></div>
+    <div class="ps-acts">${ps.cfg.can_edit ? `<button type="button" class="btn sm pri" id="psCfgSave">保存并切换</button><button type="button" class="btn sm" id="psCfgReset">恢复默认源</button>` : `<span class="hint">只有管理员可以修改盘搜源</span>`}</div>
+    <p class="hint">默认使用盘搜 PanHub（pansou1.com）。如果公站限流或失效，填入你自建 Docker 版 <code>fish2018/pansou</code> 地址即可无缝切换（自定义 PanSou 源仅支持关键词搜索）。</p></div>` : "";
+  const barHTML = `<div class="ps-bar">
+    <form class="ps-search" id="psForm" autocomplete="off">${ic("search", 17)}<input id="psQuery" type="search" value="${esc(ps.q)}" placeholder="输入电影、剧集、动漫名称搜网盘资源" maxlength="80"><button type="submit" class="btn sm pri">搜索</button></form>
+    <div class="ps-bar-acts"><span class="ps-src-pill" title="${esc(ps.cfg.base_url)}">${esc(srcHost)}</span><button type="button" class="btn sm" id="psCfgToggle">${ps.cfgOpen ? "收起源设置" : "换源设置"}</button><button type="button" class="btn sm" id="psFresh">刷新</button></div>
+  </div>${cfgHTML}`;
+  const hotHTML = ps.hot.length && !ps.searched
+    ? `<div class="ps-hot"><span>热搜</span>${ps.hot.slice(0, 10).map((w) => `<button type="button" data-ps-hot="${esc(w)}">${esc(w)}</button>`).join("")}</div>`
+    : "";
+  let body = "";
+  if (ps.searched) {
+    const platHTML = `<div class="chips" role="group" aria-label="网盘平台" style="margin:0 0 12px">${PS_PLAT_TABS.map(([k, t]) => `<button type="button" data-ps-plat="${k}" aria-pressed="${ps.platform === k}">${t}</button>`).join("")}<button type="button" class="ghost sm" id="psBackSquare" style="margin-left:auto">返回广场</button></div>`;
+    const rows = ps.searchItems.filter((it) => psMatchesPlatform(it, ps.platform));
+    if (ps.busy) body = platHTML + `<div class="ps-list"><p class="hint">正在搜索「${esc(ps.q)}」…</p></div>`;
+    else if (ps.error) body = platHTML + `<div class="fav-empty"><b>搜索失败</b>${esc(ps.error)}</div>`;
+    else if (!rows.length) body = platHTML + `<div class="fav-empty"><b>没有找到「${esc(ps.q)}」的网盘资源</b>可以换个关键词、切换平台，或点右上角「换源设置」切换 PanSou 服务。</div>`;
+    else body = platHTML + `<div class="ps-head"><p class="hint">共 ${rows.length} 条结果 · 转存到网盘片库目录后点「刷新网盘片库」即可入库</p>${isAdmin() && ps.cfg.drive_ready ? `<button type="button" class="btn sm" data-ps-rescan="1">刷新网盘片库</button>` : ""}</div><div class="ps-list">${rows.map(psItemRowHTML).join("")}</div>`;
+  } else if (!ps.squareSupported) {
+    body = `<div class="fav-empty"><b>当前盘搜源为搜索模式</b>${esc(ps.squareMsg || "请在上方输入片名直接搜索网盘资源")}</div>`;
+  } else {
+    const cats = [{ id: 0, name: "全部", icon: "" }].concat(ps.categories);
+    const catHTML = cats.length > 1
+      ? `<div class="chips" role="group" aria-label="影视分类" style="margin:0 0 14px">${cats.map((c) => `<button type="button" data-ps-cat="${c.id}" aria-pressed="${ps.cat === c.id}">${c.icon ? esc(c.icon) + " " : ""}${esc(c.name)}</button>`).join("")}</div>`
+      : "";
+    const filtered = ps.squareItems.filter((it) => psMatchesPlatform(it, ps.platform));
+    if (ps.busy && !ps.squareItems.length) body = catHTML + `<div class="ps-grid"><p class="hint">正在加载盘搜广场…</p></div>`;
+    else if (ps.error && !ps.squareItems.length) body = catHTML + `<div class="fav-empty"><b>加载失败</b>${esc(ps.error)}</div>`;
+    else if (!filtered.length) body = catHTML + `<div class="fav-empty"><b>暂无资源</b>换个分类或点「刷新」试试。</div>`;
+    else body = catHTML + `<div class="ps-grid">${filtered.map(psItemCardHTML).join("")}</div>` +
+      (ps.squareMore ? `<div class="ps-more"><button type="button" class="ghost" id="psMore"${ps.busy ? " disabled" : ""}>${ps.busy ? "加载中…" : "加载更多"}</button></div>` : "");
+  }
+  box.innerHTML = barHTML + hotHTML + body;
+}
+
+async function openPsResolve(item, linkIndex) {
+  const sheet = $("psSheet"), titleEl = $("psSheetTitle"), subEl = $("psSheetSub"), bodyEl = $("psSheetBody");
+  if (!sheet || !item) return;
+  if (!anyOverlay()) lastFocus = document.activeElement;
+  for (const id of SHEETS) if (id !== "psSheet") $(id).hidden = true;
+  titleEl.textContent = item.title || "获取网盘资源";
+  const hasLinks = Array.isArray(item.links) && item.links.length > 0;
+  const lk = hasLinks ? (item.links[linkIndex] || item.links[0]) : null;
+  subEl.textContent = (lk ? (lk.platform_label || psPlatformLabel(lk.platform)) : (item.platform_label || psPlatformLabel(item.platform))) + " · 扫码或复制链接转存到你的网盘";
+  bodyEl.innerHTML = `<p class="hint">正在准备分享链接与二维码…</p>`;
+  $("scrim").hidden = sheet.hidden = false;
+  const payload = lk ? { url: lk.url, passcode: lk.passcode || "", platform: lk.platform || "" } : { token: item.token || "" };
+  let answer;
+  try { answer = await call("POST", "api/pansou/resolve", payload); }
+  catch (error) {
+    if (error instanceof SignedOut) { closeSheets(); signedOut(); return; }
+    bodyEl.innerHTML = `<div class="fav-empty"><b>获取失败</b>网络不通，请稍后重试。</div>`;
+    return;
+  }
+  if (!answer || !answer.ok) {
+    bodyEl.innerHTML = `<div class="fav-empty"><b>获取失败</b>${esc((answer && answer.error) || "无法取得分享链接")}</div>`;
+    return;
+  }
+  const url = answer.url || "";
+  const pwd = answer.passcode || "";
+  const qrHTML = answer.qr_svg ? `<div class="ps-qr"><div class="ps-qr-box">${answer.qr_svg}</div></div>` : "";
+  const pwdHTML = pwd ? `<div class="ps-pwd"><span>提取码</span><code>${esc(pwd)}</code><button type="button" class="btn sm" data-ps-copy="${esc(pwd)}" data-ps-label="提取码">复制提取码</button></div>` : "";
+  const rescanBtn = isAdmin() && ps.cfg.drive_ready ? `<button type="button" class="btn sm" data-ps-rescan="1">我已转存，刷新网盘片库</button>` : "";
+  bodyEl.innerHTML = `${qrHTML}
+    <div class="ps-linkbox"><code>${esc(url)}</code></div>
+    ${pwdHTML}
+    <div class="ps-acts">
+      <button type="button" class="btn sm pri" data-ps-copy="${esc(psCopyText(url, pwd))}" data-ps-label="链接">复制${pwd ? "链接+提取码" : "链接"}</button>
+      <a class="btn sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">打开网页转存</a>
+      ${rescanBtn}
+      <a class="btn sm ghost" href="#/lib/local" data-close>去私人片库</a>
+    </div>
+    <p class="ps-tip">建议转存到你网盘里的专属收录目录（例如 <b>/RooTV片库</b>），再点击「刷新网盘片库」，即可自动刮削海报并投到电脑或小电视播放，不会把整个网盘混进片库。</p>`;
+}
+
+function pollLibScanAfterRescan(prevTotal, tries = 0) {
+  clearTimeout(libScanPollTimer);
+  libScanPollTimer = setTimeout(async () => {
+    let answer;
+    try { answer = await call("GET", "api/library"); }
+    catch (error) { if (error instanceof SignedOut) signedOut(); return; }
+    if (!answer || !answer.ok) return;
+    lib.data = answer;
+    lib.at = Date.now();
+    if (route === "lib" && libTab === "local") renderLib();
+    if (route === "movies") renderMovies();
+    if (route === "series" && !detailRoute()) renderSeriesGrid();
+    if (route === "anime") renderAnime();
+    if (answer.scan && (answer.scan.running || answer.scan.queued)) {
+      if (tries < 30) pollLibScanAfterRescan(prevTotal, tries + 1);
+      return;
+    }
+    loadHome(true);
+    const total = answer.total || 0;
+    const added = Math.max(0, total - (prevTotal || 0));
+    toast(added > 0 ? `网盘片库刷新完成，新增 ${added} 个视频（共 ${total} 个）` : `网盘片库刷新完成（共 ${total} 个视频）`);
+  }, 2500);
+}
+
+let libRescanRefreshTimer = null;
+function libRescanToast(answer) {
+  if (answer && answer.queued) return "网盘正在扫描中，已排入重新扫描队列…";
+  const added = Number(answer && answer.added) || 0;
+  if (added > 0) return `已扫描网盘，新增 ${added} 部影片，正在优先匹配海报…`;
+  return answer && answer.note ? `已扫描网盘，暂无新增影片（${answer.note}）` : "已扫描网盘，暂无新增影片";
+}
+function libRescanAfter(prevTotal, answer) {
+  lib.at = 0;
+  toast(libRescanToast(answer));
+  loadLib(true);
+  clearTimeout(libRescanRefreshTimer);
+  if (answer && answer.queued) {
+    pollLibScanAfterRescan(prevTotal, 0);
+  } else {
+    libRescanRefreshTimer = setTimeout(() => {
+      if (route === "lib") loadLib(true);
+    }, 3500);
+  }
+}
+
+async function psRescanDrive(btn) {
+  if (!isAdmin()) { toast("只有管理员可以触发片库扫描", true); return; }
+  if (btn) btn.disabled = true;
+  const prevTotal = (lib.data && lib.data.total) || 0;
+  try {
+    const answer = await call("POST", "api/admin/clouddrive/rescan", {});
+    if (answer && answer.ok) {
+      libRescanAfter(prevTotal, answer);
+    } else toast((answer && answer.error) || "扫描没启动，请检查网盘组件", true);
+  } catch (error) {
+    if (error instanceof SignedOut) signedOut(); else toast("触发扫描失败", true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+if ($("psSheet")) {
+  $("psSheet").addEventListener("click", (event) => {
+    const cp = event.target.closest("[data-ps-copy]");
+    if (cp) { psCopy(cp.dataset.psCopy, cp.dataset.psLabel || ""); return; }
+    const rs = event.target.closest("[data-ps-rescan]");
+    if (rs) { psRescanDrive(rs); return; }
+    if (event.target.closest("[data-close]")) closeSheets();
+  });
+}
+if ($("panKinds")) {
+  $("panKinds").addEventListener("click", (event) => {
+    const b = event.target.closest("[data-pplat]");
+    if (!b || b.dataset.pplat === ps.pagePlat) return;
+    ps.pagePlat = b.dataset.pplat;
+    renderSearchSource();
+    if (ps.pageQ) panSearchPage();
+    else renderSearch();
+  });
+}
+document.addEventListener("click", (event) => {
+  const op = event.target.closest("[data-ps-open]");
+  if (!op) return;
+  const it = psCacheItems.get(op.dataset.psOpen);
+  if (it) openPsResolve(it, Number(op.dataset.psLink || 0));
+});
+if ($("pansouBox")) {
+  $("pansouBox").addEventListener("submit", (event) => {
+    if (event.target.id === "psForm") {
+      event.preventDefault();
+      const input = $("psQuery");
+      runPsSearch(input ? input.value : "", ps.platform, false);
+    }
+  });
+  $("pansouBox").addEventListener("click", async (event) => {
+    const hot = event.target.closest("[data-ps-hot]");
+    if (hot) { runPsSearch(hot.dataset.psHot, ps.platform, false); return; }
+    const cat = event.target.closest("[data-ps-cat]");
+    if (cat) {
+      const next = Number(cat.dataset.psCat || 0);
+      if (next !== ps.cat) { ps.cat = next; ps.squareItems = []; ps.squarePage = 0; ps.squareMore = false; loadPsSquare(false, false); }
+      return;
+    }
+    const plat = event.target.closest("[data-ps-plat]");
+    if (plat) {
+      const next = plat.dataset.psPlat || "";
+      if (next !== ps.platform) { ps.platform = next; if (ps.searched && ps.q) runPsSearch(ps.q, next, false); else renderPanSou(); }
+      return;
+    }
+    if (event.target.closest("#psBackSquare")) {
+      ps.searched = false; ps.error = "";
+      if (!ps.squareItems.length && ps.squareSupported) loadPsSquare(false, false);
+      else renderPanSou();
+      return;
+    }
+    if (event.target.closest("#psMore")) { loadPsSquare(true, false); return; }
+    if (event.target.closest("#psFresh")) {
+      if (ps.searched && ps.q) runPsSearch(ps.q, ps.platform, true);
+      else loadPsSquare(false, true);
+      return;
+    }
+    if (event.target.closest("#psCfgToggle")) { ps.cfgOpen = !ps.cfgOpen; renderPanSou(); return; }
+    if (event.target.closest("#psCfgReset")) {
+      try {
+        const res = await call("POST", "api/pansou/config", { base_url: "", mode: "auto" });
+        if (res && res.ok) {
+          ps.cfg = res; ps.squareItems = []; ps.squareSupported = true; ps.searched = false; ps.cfgOpen = false;
+          toast("已恢复默认盘搜源");
+          loadPsSquare(false, true);
+        } else toast((res && res.error) || "恢复失败", true);
+      } catch (_) { toast("网络不通", true); }
+      return;
+    }
+    if (event.target.closest("#psCfgSave")) {
+      const urlEl = $("psBaseUrl"), modeEl = $("psMode");
+      const base_url = urlEl ? urlEl.value.trim() : "";
+      const mode = modeEl ? modeEl.value : "auto";
+      try {
+        const res = await call("POST", "api/pansou/config", { base_url, mode });
+        if (res && res.ok) {
+          ps.cfg = res; ps.squareItems = []; ps.squareSupported = true; ps.searched = false; ps.cfgOpen = false;
+          toast("已切换盘搜源");
+          loadPsSquare(false, true);
+        } else toast((res && res.error) || "保存失败", true);
+      } catch (_) { toast("保存失败，请检查地址格式", true); }
+      return;
+    }
+    const rs = event.target.closest("[data-ps-rescan]");
+    if (rs) { psRescanDrive(rs); }
+  });
+}
+
+const LIB_TABS = [["local", "我的片库", "lib"], ["pansou", "网盘找片", "search"], ["web", "网址片源", "link"], ["history", "历史", "hist"], ["favs", "收藏", "star"], ["douban", "豆瓣", "star"]];
 const HIST_KINDS = [["all", "全部"], ["video", "视频"], ["pgc", "剧集·番剧"], ["yt", "YouTube"], ["lib", "片库"]];
 // ---- 片库播放历史的几个纯函数（tests/console_libhist_test.mjs 截出这一段单独测）----
 // 片库的一行 → 「历史」那样的一条（histRow 画）：标题「X医生 · 第 2 季 第 5 集」（片库里这部剧不止一季才写第几季），
@@ -9873,6 +12693,7 @@ function histMerge(bili, libs, more) {
 }
 // ---- 片库播放历史的纯函数到此 ----
 const hist = { items: [], more: null, state: "", message: "", busy: false, at: 0, writeback: null, kind: "all", ytAsked: false };
+const histYtState = { items: [], page: 0, more: true, busy: false, state: "", message: "", at: 0, polls: 0 };
 // 片库的播放历史：ok 是问到过（没有片库的——云端、访客——是 404，标签不出来）；failed 是这次没取到（只在「片库」里说一句）。
 const libHist = { rows: [], ok: false, off: false, failed: false, busy: false, at: 0 };
 let libTab = "", libNavHTML = "", histTimer = 0;
@@ -9889,6 +12710,8 @@ function libNav() {
   for (const pane of qsa("#app .lpane")) pane.hidden = pane.dataset.pane !== cur;
   libTab = cur;
   if (cur === "history") { renderHist(); loadHist(false); loadLibHist(false); }
+  if (cur === "pansou") { openPanSou(); }
+  if (cur === "favs") { openFavs(); }
   if (cur === "web") { webOpen(); loadWebLib(false); }
   if (cur === "local") {
     renderLib(); loadLib(false); loadDrive();
@@ -9916,6 +12739,7 @@ async function loadHist(more, again) {
   }
   hist.busy = false;
   if (!answer.ok) { toast(answer.error, true); renderHist(); return; }
+  if (answer.cooldown && !more && again) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
   if (!more) hist.at = Date.now();
   hist.state = answer.state;
   hist.message = answer.message || "";
@@ -9927,11 +12751,19 @@ async function loadHist(more, again) {
   hist.more = answer.more;
   // 首页那一排正好在取（后台线程）：等一下再问。
   clearTimeout(histTimer);
-  if (answer.state === "loading") histTimer = setTimeout(() => { if (route === "lib" && libTab === "history") loadHist(false, true); }, 1500);
+  if (answer.state === "loading") histTimer = setTimeout(() => {
+    if ((route === "lib" && libTab === "history") || (route === "bili" && fp.bili.tab === "history")) loadHist(false, true);
+  }, 1500);
   renderHist();
+  if (route === "bili" && fp.bili.tab === "history") fpRender("bili");
 }
 // 在这台电脑上看完、关掉窗口以后：中转已经报给 B 站（开着同步时），过一会儿重新取一次；片库的看到哪里马上就有。
 function histAfterPlay() {
+  if (route === "bili" && fp.bili.tab === "history") {
+    clearTimeout(histTimer);
+    histTimer = setTimeout(() => loadHist(false, true), 3000);
+    return;
+  }
   if (route !== "lib" || libTab !== "history") return;
   loadLibHist(true);
   clearTimeout(histTimer);
@@ -10005,9 +12837,81 @@ function libHistHTML() {
   }
   return `<div class="lhbar"><button class="ghost" data-lhclear>清空片库历史</button></div>` + histList(libHist.rows.map(libHistItem), "");
 }
+async function loadYtHist(more, fresh, silent = false) {
+  if (!data || !feedsOn()) return;
+  if (!silent && (histYtState.busy || (!more && !fresh && histYtState.items.length && Date.now() - histYtState.at < 5000))) return;
+  if (more && !histYtState.more) return;
+  if (!silent) {
+    histYtState.busy = true;
+    renderHistMore();
+    if (route === "yt" && fp.yt.tab === "history") fpRender("yt");
+  }
+  const page = more ? (histYtState.page || 1) + 1 : 1;
+  let answer;
+  try { answer = await fetchFeedPage("yt_hist", { page, fresh: !!fresh }); }
+  catch (error) {
+    if (!silent) histYtState.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    else if (!silent) {
+      histYtState.message = "网络不通，请重试";
+      renderHist();
+      if (route === "yt" && fp.yt.tab === "history") fpRender("yt");
+    }
+    return;
+  }
+  if (!silent) histYtState.busy = false;
+  if (!answer || !answer.ok) {
+    if (!silent) {
+      toast((answer && answer.error) || "取不到 YouTube 观看记录", true);
+      renderHist();
+      if (route === "yt" && fp.yt.tab === "history") fpRender("yt");
+    }
+    return;
+  }
+  if (answer.cooldown && fresh) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
+  histYtState.state = answer.state || "";
+  histYtState.message = answer.message || "";
+  if (more) {
+    const have = new Set(histYtState.items.map((x) => x.id));
+    histYtState.items = histYtState.items.concat((answer.items || []).filter((x) => !have.has(x.id)));
+    histYtState.page = answer.page || page;
+    histYtState.more = !!answer.more;
+  } else {
+    histYtState.at = Date.now();
+    if ((answer.items && answer.items.length) || answer.state !== "loading") {
+      histYtState.items = answer.items || [];
+      histYtState.page = 1;
+    }
+    histYtState.more = !!answer.more;
+    clearTimeout(histTimer);
+    if (answer.loading && histYtState.polls++ < 30) {
+      histTimer = setTimeout(() => {
+        if ((route === "lib" && libTab === "history" && hist.kind === "yt") || (route === "yt" && fp.yt.tab === "history")) loadYtHist(false, false, true);
+      }, 3000);
+    } else if (!answer.loading) histYtState.polls = 0;
+  }
+  renderHist();
+  if (route === "yt" && fp.yt.tab === "history") fpRender("yt");
+}
+function histNear() {
+  if (route !== "lib" || libTab !== "history") return;
+  const m = $("main");
+  if (m.scrollHeight - m.scrollTop - m.clientHeight > 600) return;
+  if (hist.kind === "yt") {
+    if (!histYtState.busy && histYtState.more && histYtState.state === "ready") loadYtHist(true, false);
+  } else if (hist.kind !== "lib") {
+    if (!hist.busy && hist.more && hist.state === "ready") loadHist(true);
+  }
+}
 function renderHistMore() {
   const btn = $("histMore");
-  btn.hidden = hist.kind === "yt" || hist.kind === "lib" || !hist.more || hist.state === "login" || hist.state === "off";
+  if (hist.kind === "yt") {
+    btn.hidden = !histYtState.items.length || !histYtState.more || histYtState.state === "login" || histYtState.state === "hidden";
+    btn.disabled = histYtState.busy;
+    btn.textContent = histYtState.busy ? "正在加载…" : "加载更多";
+    return;
+  }
+  btn.hidden = hist.kind === "lib" || !hist.more || hist.state === "login" || hist.state === "off";
   btn.disabled = hist.busy;
   btn.textContent = hist.busy && hist.items.length ? "正在加载…" : "加载更多";
 }
@@ -10041,20 +12945,16 @@ function renderHist() {
   }
   let items = hist.items, note = hist.message;
   if (hist.kind === "yt") {
-    const row = feedRows.yt_history;
-    items = row ? row.items : [];
-    note = row ? row.message : "";
-    // 还没问过就问一次；还在取（yt-dlp 要十几秒）每 3 秒再问。
-    if ((!row && !hist.ytAsked) || (row && feedWaiting("yt_history"))) {
-      hist.ytAsked = true;
-      clearTimeout(histTimer);
-      histTimer = setTimeout(async () => { if (route === "lib" && hist.kind === "yt") { await loadFeedRow("yt_history"); renderHist(); } }, row ? 3000 : 0);
+    items = histYtState.items;
+    note = histYtState.message;
+    if (!histYtState.at && !histYtState.busy) {
+      loadYtHist(false, false);
     }
   } else if (hist.kind !== "all") items = items.filter((x) => (x.hist && x.hist.type) === hist.kind);
   else items = histMerge(items, libs, !!hist.more);
   const k = focusKey();
   if (!items.length) {
-    const waiting = hist.kind === "yt" ? !feedRows.yt_history || feedWaiting("yt_history")
+    const waiting = hist.kind === "yt" ? histYtState.busy || histYtState.state === "loading" || !histYtState.at
       : hist.busy || hist.state === "loading" || !hist.at;
     box.innerHTML = `<p class="hint">${esc(waiting ? "正在加载…" : note || (hist.more ? "这一页里没有，点「加载更多」" : "还没有观看记录"))}</p>`;
     restoreFocus(k);
@@ -10068,7 +12968,8 @@ $("histChips").addEventListener("click", (event) => {
   if (!b || b.dataset.hk === hist.kind) return;
   hist.kind = b.dataset.hk;
   renderHist();
-  if (hist.kind === "lib" || hist.kind === "all") loadLibHist(false);
+  if (hist.kind === "yt") loadYtHist(false, false);
+  else if (hist.kind === "lib" || hist.kind === "all") loadLibHist(false);
 });
 $("histBox").addEventListener("click", (event) => {
   const t = event.target.closest("[data-lhdel], [data-lhclear], [data-lhretry]");
@@ -10084,7 +12985,12 @@ $("histBox").addEventListener("click", (event) => {
   }
   libHistRemove({ all: true }, t);
 });
-$("histMore").onclick = () => loadHist(true);
+$("histMore").onclick = () => { if (hist.kind === "yt") loadYtHist(true, false); else loadHist(true); };
+if ($("histFresh")) $("histFresh").onclick = () => {
+  if (hist.kind === "yt") { histYtState.polls = 0; loadYtHist(false, true); }
+  else if (hist.kind === "lib") loadLibHist(true);
+  else loadHist(false, true);
+};
 $("histSync").onclick = (event) => setFeedSetting("writeback", event.currentTarget);
 
 // ---- 片库 → 我的片库（GET api/library，library.py）：网盘（OpenList 的 WebDAV）和电脑上的文件夹 ----
@@ -10205,17 +13111,26 @@ async function loadLib(force, poll) {
   lib.at = Date.now();
   lib.failed = false;
   lib.going = false;
+  const wasScanning = !!(lib.data && lib.data.scan && (lib.data.scan.running || lib.data.scan.queued));
   if (answer.ok) lib.data = answer;
-  // 正在填「添加来源」时不重画（扫描时每 3 秒问一次，重画会打断输入）。
-  const form = qs("#libAdd"), panel = qs("#libBox .ldrive"), box = qs("#libMatch"), key = qs("#libTmdb"), dp = qs("#libBox .ldirpick");
-  if (!(poll && [form, panel, box, key, dp].some((f) => f && f.contains(document.activeElement)))) renderLib();
+  const nowScanning = !!(answer.ok && answer.scan && (answer.scan.running || answer.scan.queued));
+  if (wasScanning && !nowScanning) loadHome(true);
+  // 正在填「添加来源」或正在输入搜索词时不重画整个容器（保留输入法候选状态）。
+  const form = qs("#libAdd"), panel = qs("#libBox .ldrive"), box = qs("#libMatch"), key = qs("#libTmdb"), dp = qs("#libBox .ldirpick"), qEl = qs("#libQ");
+  const typingQ = !!(qEl && document.activeElement === qEl);
+  if (typingQ && $("libResults")) {
+    const c = $("libCount");
+    if (c && lib.data) c.textContent = lib.data.total + " 个视频";
+    renderLibResults();
+  } else if (!(poll && [form, panel, box, key, dp].some((f) => f && f.contains(document.activeElement)))) renderLib();
   if (route === "movies") renderMovies();
   if (route === "series" && !detailRoute()) renderSeriesGrid();
   if (route === "anime") renderAnime();
   if (route === "home" && homeData) renderHome();
   // 正在扫描：过几秒再问一次，扫完了墙上就有了。
   clearTimeout(lib.timer);
-  if (answer.ok && (answer.scan.running || answer.scan.queued)) lib.timer = setTimeout(() => { if (route === "lib" && libTab === "local") loadLib(true, true); }, 3000);
+  const keepPoll = (route === "lib" && (libTab === "local" || libTab === "pansou")) || route === "movies" || route === "series" || route === "anime";
+  if (nowScanning) lib.timer = setTimeout(() => { if (keepPoll) loadLib(true, true); }, 3000);
   // 后台还在查豆瓣（pending）：隔一会儿再问，查到的海报和片名就换上了。
   else if (answer.ok && answer.pending) lib.timer = setTimeout(() => { if (route === "lib" && libTab === "local") loadLib(true, true); }, 20000);
 }
@@ -10260,6 +13175,17 @@ function libSort(list, how) {
   const plain = (a, b) => ((a.title || "") < (b.title || "") ? -1 : (a.title || "") > (b.title || "") ? 1 : 0);
   const title = (a, b) => (LIB_TITLE_ORDER ? LIB_TITLE_ORDER.compare(a.title || "", b.title || "") : plain(a, b));
   return list.slice().sort(how === "rating" ? (a, b) => rate(b) - rate(a) || at.get(a) - at.get(b) : (a, b) => title(a, b) || at.get(a) - at.get(b));
+}
+function libNormSearch(s) {
+  return String(s || "").toLowerCase().replace(/[\s\-_·—–.,:;'"`~!@#$%^&*()+=[\]{}|\\/<>?，。、；：！？（）【】《》「」『』]+/g, "");
+}
+function libQueryHit(text, q) {
+  const raw = String(q || "").trim().toLowerCase();
+  if (!raw) return true;
+  const src = String(text || "").toLowerCase();
+  if (src.includes(raw)) return true;
+  const nq = libNormSearch(raw);
+  return !!nq && libNormSearch(src).includes(nq);
 }
 // ---- 片库筛选的纯函数到此 ----
 // ---- 片库归集的几个纯函数（tests/console_libassign_test.mjs 截出这一段单独测）----
@@ -10363,7 +13289,10 @@ function libVerRows(v) {
 // ---- 剧集版本的纯函数到此 ----
 // 电影、其他视频的卡片：点开是资料页（libInfoHTML），在那里放；豆瓣的评分跟在年份后面。
 function libCard(c, wide) {
-  const no = c.playable ? "" : '<span class="badge">放不了</span>';
+  const no = !c.playable ? '<span class="badge">放不了</span>'
+    : (isAdmin() && !c.art && c.meta && c.meta.state === "miss" && c.key
+      ? `<span class="badge warn badge-act" role="button" tabindex="0" data-libmatch="${esc(c.key)}" aria-label="手动匹配海报" title="点击手动匹配海报">未匹配</span>`
+      : "");
   const m = c.meta && c.meta.state === "matched" ? c.meta : null;
   const sub = [c.year, m && m.rating ? "★ " + m.rating : "", wide ? c.source : "", libCached(c)].filter(Boolean).join(" · ") || (c.ext || "").toUpperCase();
   return `<button class="card${wide ? "" : " p"}${c.playable ? "" : " dead"}" data-libitem="${esc(c.id)}" data-k="lc-${esc(c.id)}" aria-label="${esc(c.title)}${c.playable ? "" : "（放不了）"}，详情" title="${esc(c.plot || c.title)}"><span class="art">${art(c.title, wide ? "w" : "p", wide ? {} : { title: c.title, kick: "片库" })}${imgTag(c.art)}${no}</span>
@@ -10372,7 +13301,10 @@ function libCard(c, wide) {
 function libShowCard(s) {
   const m = s.meta && s.meta.state === "matched" ? s.meta : null;
   const sub = [s.year, m && m.rating ? "★ " + m.rating : "", (s.seasons > 1 ? s.seasons + " 季 · " : "") + libHave(s.count)].filter(Boolean).join(" · ");
-  const wait = s.pending ? '<span class="badge">待识别</span>' : "";
+  const wait = s.pending ? '<span class="badge">待识别</span>'
+    : (isAdmin() && !s.art && s.meta && s.meta.state === "miss" && s.key
+      ? `<span class="badge warn badge-act" role="button" tabindex="0" data-libmatch="${esc(s.key)}" aria-label="手动匹配海报" title="点击手动匹配海报">未匹配</span>`
+      : "");
   return `<button class="card p${s.playable ? "" : " dead"}" data-libshow="${esc(s.id)}" data-k="ls-${esc(s.id)}" aria-label="${esc(s.title)}，${libHave(s.count)}${s.pending ? "，待识别" : ""}，选集"><span class="art">${art(s.title, "p", { title: s.title, kick: "剧集" })}${imgTag(s.art)}${wait}</span>
     <span class="t">${esc(s.title)}</span><span class="s">${esc(sub)}</span></button>`;
 }
@@ -10392,6 +13324,14 @@ function libSeason(show) {
 function libSeasonGuess(show, n) { return (show.guess || show.title) + " 第" + n + "季"; }
 // 打开片库的详情页：先让中转把「播放」会放的那一段下到本机（librarypre.py），点下去少等。不等回答。
 function libPreread(body) { call("POST", "api/library/preread", body).catch(() => {}); }
+function maybePrereadNext(pos, dur) {
+  if (!watching || watching.mode !== "direct" || !watching.parts || watching.parts.kind !== "library") return;
+  const next = nextPart();
+  const nextId = next && next.body && next.body.library ? next.body.library : "";
+  if (!shouldPrereadNext(pos, dur, watching.prereadNext || "", nextId)) return;
+  watching.prereadNext = nextId;
+  libPreread({ id: nextId });
+}
 // 片库的一集出画面了：报给中转记一行日志（等了多久、网盘多快、片子码率、按没按「先放」），起播慢时查得出是哪一步。
 // ---- 播放诊断：偶尔「跳一下」查得出是哪种（rootv：画面跳帧）----
 // 片库的片子放着时记三种：播放器自己跳过缓冲里的空档（gap：空档多大、缓冲到哪儿）、位置突然比走过的时间多出去
@@ -10493,9 +13433,11 @@ function libInfoHTML(o, playHTML) {
     + (admin ? "点「指定作品」写上剧名、核对集号，归到正确的剧下。" : "请管理员指定是哪部剧。");
   const acts = o.pending ? "" : admin && online ? (m
     ? `<button class="ghost sm" data-libmatch="${esc(o.key)}">改匹配</button><button class="ghost sm" data-librefresh="${esc(o.key)}">重新取资料</button><button class="ghost sm red" data-libunmatch="${esc(o.key)}">不匹配</button>`
-    : `<button class="ghost sm" data-libmatch="${esc(o.key)}">${libTmdb() ? "手动匹配" : "匹配豆瓣"}</button><button class="ghost sm" data-librefresh="${esc(o.key)}">自动找一次</button>`) : "";
+    : `<button class="btn sm" data-libmatch="${esc(o.key)}">${libTmdb() ? "手动匹配" : "匹配豆瓣"}</button><button class="ghost sm" data-librefresh="${esc(o.key)}">自动找一次</button>${!libTmdb() ? `<button class="ghost sm" type="button" data-libtmdb="${lib.tmdbForm ? "0" : "1"}">配置 TMDB</button>` : ""}`) : "";
   const plot = m && m.plot ? m.plot : o.plot || "";
-  const box = lib.match && lib.match.key === o.key ? libMatchHTML() : "";
+  const matchBox = lib.match && lib.match.key === o.key ? libMatchHTML() : "";
+  const tmdbBox = admin && online && lib.tmdbForm ? `<div class="lformbox">${libTmdbHTML()}</div>` : "";
+  const box = matchBox + tmdbBox;
   return infoHTML({ title: o.title, art: o.art, orig: m && m.original && m.original !== o.title ? m.original : "",
                     facts: facts.map((f) => /^<(b|span) /.test(String(f)) ? f : esc(f)),
                     people: m ? people("导演", m.directors) + people("主演", (m.actors || []).slice(0, 5)) : "",
@@ -10524,7 +13466,7 @@ function libMatchHTML() {
   }).join("");
   const notes = (M.notes || []).map((n) => `<p class="hint">${esc(n)}</p>`).join("");
   return `<form class="lmatch" id="libMatch" autocomplete="off"><div class="inline"><input type="search" name="q" value="${esc(M.q)}" placeholder="${both ? "片名（豆瓣和 TMDB 一起搜）" : "豆瓣上的片名"}" aria-label="${both ? "在豆瓣和 TMDB 上搜片名" : "在豆瓣上搜片名"}"><button class="btn pri sm" type="submit"${M.busy ? " disabled" : ""}>${M.busy ? "正在查…" : "搜索"}</button><button class="ghost sm" type="button" data-libmatchx="1">取消</button></div>
-    ${M.error ? `<p class="hint bad">${esc(M.error)}</p>` : M.list && !M.list.length ? `<p class="hint">${both ? "豆瓣和 TMDB 上都" : "豆瓣上"}没搜到，换个写法试试（中文名、英文名、去掉季数）</p>` : ""}${notes}
+    ${M.error ? `<p class="hint bad">${esc(M.error)}</p>` : M.list && !M.list.length ? `<p class="hint">${both ? "豆瓣和 TMDB 上都" : "豆瓣上"}没搜到，换个写法试试（中文名、英文名、去掉季数）${!both ? ` <button class="ghost sm" type="button" data-libtmdb="1">配置 TMDB 备用资料</button>` : ""}</p>` : ""}${notes}
     ${rows ? `<div class="lcands">${rows}</div>` : ""}</form>`;
 }
 // 备用资料 TMDB 的密钥（管理员；POST api/admin/library/settings {tmdb_key}）：存在中转的 secrets/ 里，页面从不拿回来，
@@ -10984,9 +13926,13 @@ function renderLib() {
       const regularShows = d.shows.filter((s) => !s.pending);
       const pendingShows = d.shows.filter((s) => s.pending);
       const pendingCount = d.videos.length + pendingShows.length;
+      const unmatchedShows = admin && d.online ? regularShows.filter((s) => s.meta && s.meta.state === "miss") : [];
+      const unmatchedMovies = admin && d.online ? d.movies.filter((c) => c.meta && c.meta.state === "miss") : [];
+      const unmatchedCount = unmatchedShows.length + unmatchedMovies.length;
+      const pendingTotal = pendingCount + unmatchedCount;
       const views = [["all", "全部"], ["movies", "电影", d.movies.length], ["shows", "剧集", regularShows.length],
                      ["folders", "文件夹"], ["recent", "最近加入"]];
-      if (pendingCount || lib.view === "pending") views.push(["pending", "待整理", pendingCount]);
+      if (pendingTotal || lib.view === "pending") views.push(["pending", "待整理", pendingTotal]);
       const manageOpen = admin && (lib.manage || lib.form || drive.open || lib.tmdbForm || (lib.dirPick && lib.dirPick.sid));
       const scanBadge = d.scan.running ? `<span class="lscanpill">正在扫描 · ${d.scan.walked || 0}</span>`
         : d.scan.queued ? '<span class="lscanpill">排队扫描中…</span>' : "";
@@ -11019,6 +13965,17 @@ function renderLib() {
         o += libRecentHTML();
         if (libAsgOpen("videos") || (lib.asg && lib.asg.from.startsWith("item:"))) o += libAsgPanel(lib.asg.from);
       } else if (lib.view === "pending") {
+        if (unmatchedCount) {
+          const tmdbHintBtn = !libTmdb() ? `<button type="button" class="ghost sm" data-libtmdb="${lib.tmdbForm ? "0" : "1"}">配置 TMDB 备用资料</button>` : "";
+          const missRows = unmatchedShows.map((s) => {
+            const sub = ["剧集", s.year, libHave(s.count), s.source].filter(Boolean).join(" · ");
+            return `<div class="lfile"><span class="lfthumb">${art(s.title, "p", { title: s.title, kick: "剧集" })}</span><span class="lftx"><b title="${esc(s.guess || s.title)}">${esc(s.title)}</b><small>${esc(sub)}</small></span><span class="lfacts"><button type="button" class="btn pri sm" data-libquickmatch="${esc(s.key)}" data-libqm-kind="show" data-libqm-id="${esc(s.id)}">手动匹配</button><button type="button" class="ghost sm" data-libshow="${esc(s.id)}">详情</button></span></div>`;
+          }).concat(unmatchedMovies.map((c) => {
+            const sub = ["电影", c.year, (c.ext || "").toUpperCase(), c.source].filter(Boolean).join(" · ");
+            return `<div class="lfile"><span class="lfthumb">${art(c.title, "p", { title: c.title, kick: "电影" })}</span><span class="lftx"><b title="${esc(c.guess || c.title)}">${esc(c.title)}</b><small>${esc(sub)}</small></span><span class="lfacts"><button type="button" class="btn pri sm" data-libquickmatch="${esc(c.key)}" data-libqm-kind="item" data-libqm-id="${esc(c.id)}">手动匹配</button><button type="button" class="ghost sm" data-libitem="${esc(c.id)}">详情</button></span></div>`;
+          })).join("");
+          o += `<section aria-label="未匹配海报或资料"><div class="h2"><h2>未匹配海报 / 资料</h2><small>${unmatchedCount}</small>${tmdbHintBtn}</div><div class="lfiles">${missRows}</div></section>`;
+        }
         if (pendingShows.length) {
           o += `<section aria-label="待识别剧集"><div class="h2"><h2>待识别剧集</h2><small>${pendingShows.length}</small></div><div class="pgrid">${pendingShows.map(libShowCard).join("")}</div></section>`;
         }
@@ -11026,10 +13983,8 @@ function renderLib() {
         if (d.videos.length || libAsgOpen("videos")) {
           o += `<section aria-label="未归集视频"><div class="h2"><h2>未归集视频</h2><small>${d.videos.length}</small>${asgBtn}</div>${libAsgPanel("videos")}<div class="wgrid">${d.videos.map((c) => libCard(c, true)).join("")}</div></section>`;
         }
-        if (!pendingShows.length && !d.videos.length) o += '<p class="hint">片库整理得很干净，暂时没有待处理的视频。</p>';
+        if (!pendingShows.length && !d.videos.length && !unmatchedCount) o += '<p class="hint">片库整理得很干净，暂时没有待处理的视频。</p>';
       } else {
-        const q = lib.q.trim().toLowerCase();
-        const hit = (t) => !q || String(t || "").toLowerCase().includes(q);
         const facets = libFacets([d.movies, regularShows]);
         if (lib.genre && !facets.genres.some(([g]) => g === lib.genre)) lib.genre = "";
         if (lib.country && !facets.countries.some(([c]) => c === lib.country)) lib.country = "";
@@ -11037,42 +13992,67 @@ function renderLib() {
         const sel = `<select class="field lsel" id="libSort" data-k="lsort" aria-label="排序">${LIB_SORTS.map(([v, t]) => opt(v, t, lib.sort)).join("")}</select>`
           + (facets.genres.length ? `<select class="field lsel" id="libGenre" data-k="lgenre" aria-label="按类型筛">${opt("", "全部类型", lib.genre)}${facets.genres.map(([g, n]) => opt(g, g + "（" + n + "）", lib.genre)).join("")}</select>` : "")
           + (facets.countries.length ? `<select class="field lsel" id="libCountry" data-k="lcountry" aria-label="按地区筛">${opt("", "全部地区", lib.country)}${facets.countries.map(([c, n]) => opt(c, c + "（" + n + "）", lib.country)).join("")}</select>` : "");
-        o += `<div class="lbar"><input type="search" id="libQ" placeholder="搜片名" aria-label="搜片名" value="${esc(lib.q)}">${sel}<small>${d.total} 个视频</small></div>`;
+        o += `<div class="lbar"><input type="search" id="libQ" placeholder="搜片名" aria-label="搜片名" value="${esc(lib.q)}">${sel}<small id="libCount">${d.total} 个视频</small></div>`;
         if (lib.view === "shows") {
           const cats = [["", "全部"], ["tv", "剧集"], ["anime", "动漫"], ["variety", "综艺"]];
           o += `<div class="chips" style="margin:12px 0 0" role="group" aria-label="剧集分类">${cats.map(([cid, cname]) => `<button type="button" data-libcat="${cid}" aria-pressed="${lib.cat === cid}">${cname}</button>`).join("")}</div>`;
         }
-        const f = { genre: lib.genre, country: lib.country }, filtered = !!(f.genre || f.country);
-        const movies = lib.view === "shows" ? [] : libSort(libFilter(d.movies.filter((c) => hit(c.title) || hit(c.guess)), f), lib.sort);
-        let shows = lib.view === "movies" ? [] : libSort(libFilter(regularShows.filter((s) => hit(s.title) || hit(s.guess) || s.episodes.some((e) => hit(e.title))), f), lib.sort);
-        if (lib.view === "shows" && lib.cat) shows = shows.filter((s) => (s.category || "tv") === lib.cat);
-        const showLoose = lib.view === "all" && (!!q || (!d.movies.length && !regularShows.length));
-        const videos = showLoose ? libSort(libFilter(d.videos.filter((c) => hit(c.title) || hit(c.folder) || hit(c.file)), f), lib.sort) : [];
-        if (movies.length) o += `<section aria-label="电影"><div class="h2"><h2>电影</h2><small>${movies.length}</small></div><div class="pgrid">${movies.map((c) => libCard(c)).join("")}</div></section>`;
-        if (shows.length) o += `<section aria-label="剧集"><div class="h2"><h2>剧集</h2><small>${shows.length}</small></div><div class="pgrid">${shows.map(libShowCard).join("")}</div></section>`;
-        if (videos.length) {
-          const asgBtn = admin ? `<button class="ghost sm" data-asgopen="videos" data-k="asg-videos" aria-expanded="${!!(lib.asg && lib.asg.from === "videos")}">归到一部剧</button>` : "";
-          o += `<section aria-label="其他视频"><div class="h2"><h2>其他视频</h2><small>${videos.length}</small>${asgBtn}</div>${libAsgPanel("videos")}<div class="wgrid">${videos.map((c) => libCard(c, true)).join("")}</div></section>`;
-        }
-        if (lib.view === "all" && !q && pendingCount) {
-          o += `<div class="lpendnote"><span>另有 ${pendingCount} 个未归集或待识别视频（已从主海报墙收起，方便找片）。</span><button type="button" class="ghost sm" data-libview="pending">前往「待整理」</button></div>`;
-        }
-        if (!movies.length && !shows.length && !videos.length) {
-          o += `<p class="hint">${q ? "没有找到「" + esc(lib.q) + "」" + (filtered ? "（还按类型、地区筛着）" : "") : filtered ? "没有这一类的片子" : d.scan.running || d.scan.queued ? "正在扫描，稍等…" : "这个分类里还没有视频"}</p>`;
-        }
-        if (d.more) o += `<p class="hint">视频太多，只列出了最近的一部分</p>`;
+        o += `<div id="libResults">${libResultsHTML(d, regularShows, pendingCount, unmatchedCount, pendingTotal, admin)}</div>`;
       }
       o += "</div>";
     }
   }
   const focusQ = document.activeElement && document.activeElement.id === "libQ";
-  const caret = focusQ ? document.activeElement.selectionStart : 0;
+  if (focusQ && $("libResults") && lib.data) {
+    const c = $("libCount");
+    if (c) c.textContent = lib.data.total + " 个视频";
+    renderLibResults();
+    return;
+  }
   setKeepImgs(box, o);
   const plotP = qs("#libBox .lplot"), plotB = qs("#libBox [data-libmore]");
   if (plotP && plotB && !lib.more && plotP.scrollHeight <= plotP.clientHeight + 1) plotB.hidden = true;
   if (keep && qs("#libAdd")) for (const [name, value] of Object.entries(keep)) { const f = qs(`#libAdd [name="${name}"]`); if (f) f.value = value; }
-  if (focusQ && $("libQ")) { $("libQ").focus(); $("libQ").setSelectionRange(caret, caret); }
-  else restoreFocus(k);
+  restoreFocus(k);
+}
+function libResultsHTML(d, regularShows, pendingCount, unmatchedCount, pendingTotal, admin) {
+  const q = lib.q.trim();
+  const hit = (t) => libQueryHit(t, lib.q);
+  const f = { genre: lib.genre, country: lib.country }, filtered = !!(f.genre || f.country);
+  const movies = lib.view === "shows" ? [] : libSort(libFilter(d.movies.filter((c) => hit(c.title) || hit(c.guess) || hit(c.file)), f), lib.sort);
+  let shows = lib.view === "movies" ? [] : libSort(libFilter(regularShows.filter((s) => hit(s.title) || hit(s.guess) || s.episodes.some((e) => hit(e.title))), f), lib.sort);
+  if (lib.view === "shows" && lib.cat) shows = shows.filter((s) => (s.category || "tv") === lib.cat);
+  const showLoose = lib.view === "all" && (!!q || (!d.movies.length && !regularShows.length));
+  const videos = showLoose ? libSort(libFilter(d.videos.filter((c) => hit(c.title) || hit(c.folder) || hit(c.file)), f), lib.sort) : [];
+  let r = "";
+  if (movies.length) r += `<section aria-label="电影"><div class="h2"><h2>电影</h2><small>${movies.length}</small></div><div class="pgrid">${movies.map((c) => libCard(c)).join("")}</div></section>`;
+  if (shows.length) r += `<section aria-label="剧集"><div class="h2"><h2>剧集</h2><small>${shows.length}</small></div><div class="pgrid">${shows.map(libShowCard).join("")}</div></section>`;
+  if (videos.length) {
+    const asgBtn = admin ? `<button class="ghost sm" data-asgopen="videos" data-k="asg-videos" aria-expanded="${!!(lib.asg && lib.asg.from === "videos")}">归到一部剧</button>` : "";
+    r += `<section aria-label="其他视频"><div class="h2"><h2>其他视频</h2><small>${videos.length}</small>${asgBtn}</div>${libAsgPanel("videos")}<div class="wgrid">${videos.map((c) => libCard(c, true)).join("")}</div></section>`;
+  }
+  if (lib.view === "all" && !q && pendingTotal) {
+    const note = unmatchedCount ? `另有 ${pendingTotal} 个待整理条目（含 ${unmatchedCount} 部未匹配海报）。` : `另有 ${pendingCount} 个未归集或待识别视频（已从主海报墙收起，方便找片）。`;
+    r += `<div class="lpendnote"><span>${note}</span><button type="button" class="ghost sm" data-libview="pending">前往「待整理」</button></div>`;
+  }
+  if (!movies.length && !shows.length && !videos.length) {
+    r += `<p class="hint">${q ? "没有找到「" + esc(lib.q) + "」" + (filtered ? "（还按类型、地区筛着）" : "") : filtered ? "没有这一类的片子" : d.scan.running || d.scan.queued ? "正在扫描，稍等…" : "这个分类里还没有视频"}</p>`;
+  }
+  if (d.more) r += `<p class="hint">视频太多，只列出了最近的一部分</p>`;
+  return r;
+}
+function renderLibResults() {
+  const el = $("libResults"), d = lib.data;
+  if (!el || !d) return;
+  const admin = isAdmin();
+  const regularShows = d.shows.filter((s) => !s.pending);
+  const pendingShows = d.shows.filter((s) => s.pending);
+  const unmatchedMovies = d.movies.filter((m) => !m.meta || m.meta.state === "miss").length;
+  const unmatchedShows = regularShows.filter((s) => !libMetaOf(s)).length;
+  const unmatchedCount = unmatchedMovies + unmatchedShows;
+  const pendingCount = pendingShows.length + d.videos.length;
+  const pendingTotal = pendingCount + unmatchedCount;
+  setKeepImgs(el, libResultsHTML(d, regularShows, pendingCount, unmatchedCount, pendingTotal, admin));
 }
 // ---- 片库 → 归到一部剧（管理员；POST api/admin/library/assign，library.py 的 assign）----
 // 只转存了视频、没带外层写着剧名的文件夹时，文件名常只有缩写（「MTJBYDD-01」）：扫描认不出是哪部剧，进「其他视频」，
@@ -11194,7 +14174,47 @@ async function libAdmin(path, body, btn) {
   if (!answer.ok) toast(answer.error || "没成功", true);
   return answer;
 }
+function openLibMatch(matchKey) {
+  const d = lib.data;
+  if (!d || !matchKey) return;
+  const show = (d.shows || []).find((s) => s.key === matchKey);
+  const seasonOwner = !show ? (d.shows || []).find((s) => (s.season_rows || []).some((r) => r.key === matchKey)) : null;
+  const seasonRow = seasonOwner ? (seasonOwner.season_rows || []).find((r) => r.key === matchKey) : null;
+  const item = !show && !seasonRow ? (d.movies || []).concat(d.videos || []).find((c) => c.key === matchKey) : null;
+  let q = "";
+  if (show) {
+    lib.show = show.id; lib.item = ""; lib.season = 0; lib.more = false; lib.asg = null; lib.ver = ""; lib.vadj = null;
+    q = show.guess || show.title || "";
+  } else if (seasonOwner && seasonRow) {
+    lib.show = seasonOwner.id; lib.item = ""; lib.season = seasonRow.n; lib.more = false; lib.asg = null; lib.ver = ""; lib.vadj = null;
+    q = libSeasonGuess(seasonOwner, seasonRow.n);
+  } else if (item) {
+    lib.item = item.id; lib.show = ""; lib.season = 0; lib.more = false; lib.asg = null; lib.ver = ""; lib.vadj = null;
+    q = item.guess || item.title || "";
+  }
+  lib.match = { key: matchKey, q, list: null, busy: false, error: "" };
+  if (route !== "lib" || libTab !== "local") location.hash = "#/lib/local";
+  renderLib();
+  if ($("libBox") && (show || item || seasonRow)) $("libBox").scrollIntoView({ block: "start" });
+  const f = qs("#libMatch input"); if (f) f.focus();
+  if (lib.match.q) libSearch(lib.match.q);
+}
+$("libBox").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const badge = event.target.closest("[data-libmatch]");
+  if (!badge || badge.tagName === "BUTTON") return;
+  event.preventDefault();
+  event.stopPropagation();
+  openLibMatch(badge.dataset.libmatch);
+});
 $("libBox").addEventListener("click", async (event) => {
+  const matchBadge = event.target.closest("[data-libmatch]");
+  if (matchBadge && matchBadge.tagName !== "BUTTON") {
+    event.preventDefault();
+    event.stopPropagation();
+    openLibMatch(matchBadge.dataset.libmatch);
+    return;
+  }
   const t = event.target.closest("button");
   if (!t) return;
   const ds = t.dataset;
@@ -11238,13 +14258,21 @@ $("libBox").addEventListener("click", async (event) => {
     return;
   }
   if (ds.libseason) { lib.season = Number(ds.libseason); lib.match = null; lib.more = false; renderLib(); return; }
-  if (ds.libmatch) {
-    const d = lib.data, seasons = d.shows.flatMap((s) => (s.season_rows || []).map((r) => ({ key: r.key, guess: libSeasonGuess(s, r.n) })));
-    const o = d.shows.find((s) => s.key === ds.libmatch) || seasons.find((r) => r.key === ds.libmatch) || d.movies.concat(d.videos).find((c) => c.key === ds.libmatch);
-    lib.match = { key: ds.libmatch, q: o ? (o.guess || o.title) : "", list: null, busy: false, error: "" };
+  if (ds.libquickmatch) {
+    const d = lib.data;
+    const isShow = ds.libqmKind === "show";
+    const o = isShow ? d.shows.find((s) => s.id === ds.libqmId) : d.movies.concat(d.videos).find((c) => c.id === ds.libqmId);
+    lib.show = isShow ? (ds.libqmId || "") : "";
+    lib.item = isShow ? "" : (ds.libqmId || "");
+    lib.season = 0; lib.more = false; lib.asg = null; lib.ver = ""; lib.vadj = null;
+    lib.match = { key: ds.libquickmatch, q: o ? (o.guess || o.title) : "", list: null, busy: false, error: "" };
     renderLib();
     const f = qs("#libMatch input"); if (f) f.focus();
     if (lib.match.q) libSearch(lib.match.q);
+    return;
+  }
+  if (ds.libmatch) {
+    openLibMatch(ds.libmatch);
     return;
   }
   if (ds.libmatchx) { lib.match = null; renderLib(); return; }
@@ -11350,8 +14378,9 @@ $("libBox").addEventListener("click", async (event) => {
     return;
   }
   if (ds.drvscan) {
+    const prevTotal = (lib.data && lib.data.total) || 0;
     const answer = await libAdmin("api/admin/clouddrive/rescan", {}, t);
-    if (answer && answer.ok) { toast("开始扫描"); loadLib(true); }
+    if (answer && answer.ok) libRescanAfter(prevTotal, answer);
     return;
   }
   if (ds.drvconn) {
@@ -11470,7 +14499,17 @@ $("libBox").addEventListener("input", (event) => {
   }
   if (event.target.id !== "libQ") return;
   lib.q = event.target.value;
-  renderLib();
+  if (event.isComposing || libComposing) return;
+  if ($("libResults")) renderLibResults(); else renderLib();
+});
+$("libBox").addEventListener("compositionstart", (event) => {
+  if (event.target.id === "libQ") libComposing = true;
+});
+$("libBox").addEventListener("compositionend", (event) => {
+  if (event.target.id !== "libQ") return;
+  libComposing = false;
+  lib.q = event.target.value;
+  if ($("libResults")) renderLibResults(); else renderLib();
 });
 $("libBox").addEventListener("change", (event) => {
   const id = event.target.id, v = event.target.value;
@@ -11667,8 +14706,9 @@ function dbRenderDetail() {
     const facts = [d.year ? esc(d.year) : "", d.rating ? `<b class="lrate">豆瓣 ${esc(d.rating)}</b>` + (d.votes ? `<span class="lvotes">${esc(dbVotes(d.votes))}</span>` : "") : "",
       esc((d.genres || []).join(" / ")), esc((d.countries || []).slice(0, 3).join(" / ")), esc(kind), esc(len)].filter(Boolean);
     const people = (label, list) => list && list.length ? `<p class="lppl"><span>${label}</span>${esc(list.join(" / "))}</p>` : "";
-    const acts = d.have ? `<button class="btn pri sm" data-dbgo="${esc(dbGo(d.have))}" data-k="dg-${esc(did)}">${ic("play", 16)}去片库看</button>`
-      : dbWishBtn(d, "btn sm" + (d.wished ? "" : " pri"));
+    const acts = (d.have ? `<button class="btn pri sm" data-dbgo="${esc(dbGo(d.have))}" data-k="dg-${esc(did)}">${ic("play", 16)}去片库看</button>`
+      : dbWishBtn(d, "btn sm" + (d.wished ? "" : " pri")))
+      + (feedsOn() ? `<button class="btn sm" data-dbpan="${esc(d.title)}" data-k="dp-${esc(did)}">${ic("search", 16)}搜网盘资源</button>` : "");
     const state = a.state === "loading" ? "正在从豆瓣取详细资料…" : a.state === "none" && !d.plot ? "豆瓣的详细资料没取到，过一会儿再来" : "";
     o += infoHTML({ title: d.title, art: d.art, orig: d.original && d.original !== d.title ? d.original : "", facts,
                     people: people("导演", d.directors) + people("主演", (d.actors || []).slice(0, 6))
@@ -11781,10 +14821,22 @@ function left(p) {
   const m = Math.max(1, Math.round((p.duration - p.position) / 60));
   return "还剩 " + m + " 分钟";
 }
+const CONT_SRC_BADGE = {
+  youku: ["youku", "优酷"],
+  qq: ["qq", "腾讯"],
+  iqiyi: ["iqiyi", "爱奇艺"],
+  mgtv: ["mgtv", "芒果 TV"],
+  bilibili: ["bili", "B 站"],
+  youtube: ["yt", "YouTube"],
+  library: ["lib", "片库"],
+  web: ["web", "网址"],
+};
 function cardContinue(x) {
   const id = reg(x);
   const p = x.progress || {};
-  return `<button class="card" data-play="${esc(id)}" data-k="c-${esc(id)}" aria-label="继续播放 ${esc(x.title)}"><span class="art">${itemArt(x, "w")}${pbar(p.duration ? p.position / p.duration : 0)}</span>
+  const sb = CONT_SRC_BADGE[x.source];
+  const badge = sb ? `<span class="srcbadge ${sb[0]}">${sb[1]}</span>` : "";
+  return `<button class="card" data-play="${esc(id)}" data-k="c-${esc(id)}" aria-label="继续播放 ${esc(x.title)}"><span class="art">${itemArt(x, "w")}${badge}${pbar(p.duration ? p.position / p.duration : 0)}</span>
     <span class="t">${esc(x.title)}</span><span class="s">${esc([x.subtitle, left(p), p.device].filter(Boolean).join(" · "))}</span></button>`;
 }
 function cardLive(x) {
@@ -11850,7 +14902,7 @@ function heroFill(rec) {
   return heroFits(rec.w, rec.h, (qs("#homeBody .hero") || {}).clientWidth || innerWidth, devicePixelRatio);
 }
 // onWall：大图后面垫着壁纸时，节目自己的图一律作为海报放在右边（不铺满、不模糊当底），露出壁纸。
-function heroLook(url, onWall) {
+function heroLook(url, onWall, preferFull) {
   const none = { cls: "", bg: "", poster: "" };
   if (!url) return none;
   const rec = heroProbe(url);
@@ -11859,13 +14911,38 @@ function heroLook(url, onWall) {
   const fresh = !rec.shown ? " in" : "";
   rec.shown = true;
   const src = esc(rec.src);
-  if (!onWall && heroFill(rec)) return { cls: fresh, bg: `<img class="fill" src="${src}" alt="" decoding="async">`, poster: "" };
+  if (!onWall && (heroFill(rec) || (preferFull && rec.w >= 480 && rec.h > 0 && rec.w / rec.h >= 1.25))) {
+    return { cls: fresh, bg: `<img class="fill" src="${src}" alt="" decoding="async">`, poster: "" };
+  }
   const tall = rec.h > rec.w;
   // 海报最多放大到原图的 1.6 倍（再大就糊了），也不超过右边那块地方。
   const hmax = Math.round((tall ? rec.h : rec.w * 9 / 16) * 1.6);
   return { cls: " soft" + fresh, bg: onWall ? "" : `<img class="blur" src="${src}" alt="" decoding="async">`,
            poster: `<div class="hposter" aria-hidden="true"><img class="${tall ? "p" : "w"}" src="${src}" alt="" decoding="async" style="height:min(100%, ${hmax}px);aspect-ratio:${tall ? rec.w + " / " + rec.h : "16 / 9"}"></div>` };
 }
+
+function activeHeroList() {
+  return pickHeroRecs(
+    feedRows.bili_rec && feedRows.bili_rec.items,
+    feedRows.yt_rec && feedRows.yt_rec.items,
+    (homeData && homeData.hero) || []
+  );
+}
+let heroAutoTimer = 0, heroHovering = false;
+function scheduleHeroAuto(len) {
+  clearInterval(heroAutoTimer);
+  if (len <= 1) return;
+  heroAutoTimer = setInterval(() => {
+    if (route !== "home" || document.hidden || heroHovering) return;
+    if ($("pcwin") && !$("pcwin").hidden && ($("pcwin").classList.contains("big") || pcIsFull())) return;
+    const list = activeHeroList();
+    if (list.length <= 1) return;
+    heroIndex = (heroIndex + 1) % list.length;
+    renderHome();
+  }, 9000);
+}
+$("homeBody").addEventListener("mouseenter", (e) => { if (e.target.closest && e.target.closest(".hero")) heroHovering = true; }, true);
+$("homeBody").addEventListener("mouseleave", (e) => { if (e.target.closest && e.target.closest(".hero")) heroHovering = false; }, true);
 
 function heroHTML(list) {
   if (!list.length) return "";
@@ -11884,15 +14961,22 @@ function heroHTML(list) {
     meta.push(siteTag(h.source), h.subtitle || "");
   } else {
     meta.push((h.creator && h.creator.name) || h.subtitle || "", siteTag(h.source));
+    if (h.views) meta.push(fmtViews(h.views, h.source));
     if (h.duration) meta.push(clock(h.duration));
+    if (h.heroRec && h.reason) meta.push(h.reason);
   }
   const syn = live ? (h.live && h.live.next_title ? "接下来 " + hm(h.live.next_start) + " 《" + h.live.next_title + "》" : "")
     : h.kind === "series" ? "每部剧是一个台，按顺序播，换台回来接着上次的地方。" : "";
   const L = [...title].length;
-  const second = h.kind === "series" ? `<button class="btn" data-series="${esc(h.series.id)}">选集</button>`
+  const second = h.heroRec ? `<a class="btn" href="#/${h.source === "youtube" ? "yt" : "bili"}">更多${h.source === "youtube" ? " YouTube" : " B 站"}推荐</a>`
+    : h.kind === "series" ? `<button class="btn" data-series="${esc(h.series.id)}">选集</button>`
     : live ? `<a class="btn" href="#/live">全部直播</a>` : `<a class="btn" href="#/up">UP 主</a>`;
-  const W = wallOn() ? wall : null;
-  const look = heroLook(h.art && h.art.url, !!W);
+  const W = (h.heroRec && h.art && h.art.url) ? null : (wallOn() ? wall : null);
+  const look = heroLook(h.art && h.art.url, !!W, !!h.heroRec);
+  if (list.length > 1) {
+    const nxt = list[(heroIndex + 1) % list.length];
+    if (nxt && nxt.art && nxt.art.url) heroProbe(nxt.art.url);
+  }
   const wbg = W ? `<img class="wimg${W.fresh ? " in" : ""}" src="${esc(W.url)}" alt="" decoding="async">` : "";
   // 仓库没写许可证：一直写明出处（主题和文件名），旁边是「换一张」。
   const wbar = W ? `<div class="wbar"><span class="wcr" title="${esc(W.credit + " · " + W.theme + "/" + W.name)}">${esc(W.credit)}<span aria-hidden="true"> · </span>${esc(W.theme)} / ${esc(W.name)}</span><button class="wnext" data-wall-next data-k="wall-next" aria-label="换一张壁纸">${ic("r30", 14)}换一张</button></div>` : "";
@@ -11911,8 +14995,9 @@ function renderHome() {
   if (!wallAsked && wallOn()) loadWall();
   const fk = focusKey();
   const scrolls = qsa("#homeBody .shelf").map((e) => e.scrollLeft);
-  const H = homeData.hero || [];
+  const H = activeHeroList();
   let o = heroHTML(H);
+  scheduleHeroAuto(H.length);
   o += H.length ? '<div class="after">' : `<header class="ph"><h1 class="lt">首页</h1></header><div>`;
   if (data && !hasTv() && !isGuest()) {
     o += data.watch ? banner("info", "没有小电视也能用" + BRAND_ZH, "点任何节目都会在这台电脑上播放。以后买了小电视，输入屏幕上的绑定码就能「播放到」它。", "绑定小电视", "#/devices")
@@ -11936,6 +15021,10 @@ function renderHome() {
     o += shelf("私人片库 · 影视精选", "网盘与本地收录，海报墙点播", homeData.library_recent.map(cardLib).join(""), "#/lib/local", "全部片库", "", "", libTools);
   }
   if (homeData.live_now.length) o += shelf("直播 · 正在播", homeData.epg ? "节目信息来自节目单（EPG）" : "", homeData.live_now.map(cardLive).join(""), "", "", "live");
+  if (!homeData.guest && favs.items.length) {
+    SHELF.favs = { title: "我的收藏", items: () => favs.items, card: cardFeed, link: ["#/lib/favs", "全部收藏"] };
+    o += shelf("我的收藏", favs.items.length + " 个本地收藏", favs.items.slice(0, 16).map(cardFeed).join(""), "#/lib/favs", "全部收藏", "favs");
+  }
   if (!homeData.guest && homeData.series_updates.length) o += shelf("剧集追更", "B 站与 YouTube 更新", homeData.series_updates.map(cardSeries).join(""), "#/series", "全部剧集", "series");
   o += feedShelves();
   if (!homeData.guest) {
@@ -12039,6 +15128,10 @@ function shelfEdges(sh) {
   box.classList.toggle("can-r", shelfCan(sh.scrollLeft, sh.scrollWidth, sh.clientWidth, 1));
   const art = sh.querySelector(".card .art");
   if (art) box.style.setProperty("--ay", Math.round(art.getBoundingClientRect().top - box.getBoundingClientRect().top + art.offsetHeight / 2) + "px");
+  if (sh.scrollWidth - sh.scrollLeft - sh.clientWidth < 360) {
+    const moreBtn = sh.querySelector("[data-feed-more]");
+    if (moreBtn && !moreBtn.disabled && moreBtn.dataset.feedMore) loadFeedShelfMore(moreBtn.dataset.feedMore);
+  }
 }
 // 一步走几张卡片：正好落在卡片的开头（货架有 scroll-snap，走半张会被弹回去）。
 function shelfStep(sh) {
@@ -12088,6 +15181,10 @@ $("homeBody").addEventListener("click", (event) => {
   if (a) { const sh = a.parentElement.querySelector(".shelf"); if (sh) shelfPage(sh, Number(a.dataset.sarr)); return; }
   const all = event.target.closest("[data-all]");
   if (all) { openAll(all.dataset.all); return; }
+  const ff = event.target.closest("[data-feed-fresh]");
+  if (ff) { freshFeedRow(ff.dataset.feedFresh, ff); return; }
+  const fm = event.target.closest("[data-feed-more]");
+  if (fm) { loadFeedShelfMore(fm.dataset.feedMore); return; }
   const cf = event.target.closest("[data-cf]");
   if (cf) cfPick(cf.dataset.cf);
 });
@@ -12104,7 +15201,7 @@ $("alFil").addEventListener("click", (event) => {
 // 后面的滚轮还给页面。
 const WHEEL_GAP_MS = 300;
 let wheelAt = 0, wheelOwner = null;
-$("view").addEventListener("wheel", (e) => {
+$("homeBody").addEventListener("wheel", (e) => {
   const now = performance.now(), going = now - wheelAt < WHEEL_GAP_MS;
   wheelAt = now;
   const dir = Math.sign(e.deltaY);
@@ -12119,24 +15216,74 @@ $("view").addEventListener("wheel", (e) => {
   shelfGo(wheelOwner, dir * wheelNotches(e) * shelfStep(wheelOwner));
 }, { passive: false });
 
-// ---- 「全部 ›」：一个大弹窗，这一排的全部节目排成网格；观看记录、UP 主的投稿滚到底自动接着取 ----
-// SHELF[键] = {title, items(), card, link: [地址, 字], poster, filter, paged}；renderHome 每次重画时登记。
+// ---- 「全部 ›」：一个大弹窗，这一排的全部节目排成网格；所有 B 站 / YouTube 排及 UP 主投稿支持「刷新」和滚到底自动加载更多 ----
+// SHELF[键] = {title, items(), card, link: [地址, 字], poster, filter, paged, freshRow}；renderHome 每次重画时登记。
 const SHELF = {};
-let al = null;   // 开着的弹窗：{key, run, items, more, page, busy, done, error, paged, sig, space}
-function allSay(text) { $("alMore").textContent = text || ""; }
+let al = null;   // 开着的弹窗：{key, run, items, more, page, busy, done, error, paged, freshRow, polls, sig, space}
+function allSay() {
+  const box = $("alMore");
+  if (!box || !al) return;
+  const list = allList();
+  if (al.busy) {
+    box.innerHTML = `<span class="hint">正在加载更多…</span>`;
+  } else if (al.error) {
+    box.innerHTML = `<span class="hint bad">${esc(al.error)}</span> <button type="button" class="btn sm" id="alRetryBtn">重试</button>`;
+  } else if (!al.done) {
+    box.innerHTML = `<button type="button" class="btn sm" id="alMoreBtn">加载更多</button>`;
+  } else if (list.length && al.paged) {
+    box.innerHTML = `<span class="hint">已经到底了，点右上角「刷新」获取最新</span>`;
+  } else if (!list.length) {
+    box.innerHTML = `<span class="hint">这里还没有内容</span>`;
+  } else {
+    box.innerHTML = "";
+  }
+}
 function openAll(key) {
   const sh = SHELF[key];
   if (!sh) return;
-  // 能往下翻的（观看记录）：先摆出首页这一排已有的，再从第一页起按游标接着取。
-  al = { key, run: (al ? al.run : 0) + 1, paged: sh.paged || "", items: sh.paged ? (sh.items() || []).slice() : [], more: null, busy: false, done: !sh.paged, sig: "" };
+  const ex = sh.freshRow && feedShelfExtra[sh.freshRow];
+  const initItems = sh.paged ? (sh.items() || []).slice() : [];
+  al = {
+    key,
+    run: (al ? al.run : 0) + 1,
+    paged: sh.paged || "",
+    freshRow: sh.freshRow || "",
+    items: initItems,
+    page: ex ? ex.page : (initItems.length ? 1 : 0),
+    more: ex ? ex.cursor : null,
+    busy: false,
+    done: !sh.paged || !!(ex && ex.done),
+    error: "",
+    polls: 0,
+    sig: "",
+  };
   $("alName").textContent = sh.title;
   $("alFace").hidden = true;
   $("alActs").replaceChildren();
+  if (sh.freshRow) {
+    const fb = el("button", "btn sm", "刷新");
+    fb.type = "button";
+    fb.id = "alFresh";
+    fb.onclick = () => allRefresh();
+    $("alActs").append(fb);
+  }
   if (sh.link) { const a = el("a", "btn sm", sh.link[1] + " ›"); a.href = sh.link[0]; a.dataset.close = ""; $("alActs").append(a); }
   $("alBody").scrollTop = 0;
   renderAll(true);
   openSheet($("allsheet"));
-  if (al.paged) allMore();
+}
+function allRefresh() {
+  if (!al || !al.freshRow) return Promise.resolve();
+  delete feedShelfExtra[al.freshRow];
+  al.run += 1;
+  al.page = 0;
+  al.more = null;
+  al.done = false;
+  al.error = "";
+  al.busy = false;
+  al.polls = 0;
+  $("alBody").scrollTop = 0;
+  return allMore(true);
 }
 function allList() {
   if (!al) return [];
@@ -12156,7 +15303,7 @@ function renderAll(force) {
     list = cfItems(list);
   }
   $("alFil").hidden = !filter || !$("alFil").innerHTML;
-  const sig = list.map((x) => x.id).join("|") + "#" + cfKey + "#" + al.busy + al.done;
+  const sig = list.map((x) => x.id).join("|") + "#" + cfKey + "#" + al.busy + al.done + "#" + (al.error || "");
   if (!force && sig === al.sig) return;
   al.sig = sig;
   if (!al.space) {
@@ -12164,44 +15311,69 @@ function renderAll(force) {
     $("alSum").textContent = (on ? "只看「" + on.name + "」 · " : "") + (list.length ? list.length + " 个" : "");
   }
   $("alGrid").className = sh.poster && !al.space ? "pgrid" : "wgrid";
-  $("alGrid").innerHTML = list.length ? list.map(card).join("") : !al.done ? skelCards(6) : "";
-  allSay(al.busy && list.length ? "正在加载…" : al.error || (!list.length && al.done ? "这里还没有内容" : ""));
+  setKeepImgs($("alGrid"), list.length ? list.map(card).join("") : !al.done ? skelCards(6) : "");
+  const fb = $("alFresh");
+  if (fb) fb.disabled = al.busy;
+  allSay();
   allFill();
 }
 // 内容还撑不满一屏、或滚到离底不到 600px：接着取下一页。
 function allFill() {
   const b = $("alBody");
-  if (al && !al.done && !al.busy && !al.error && b.scrollHeight - b.scrollTop - b.clientHeight < 600) allMore();
+  if (al && !al.done && !al.busy && !al.error && b.scrollHeight - b.scrollTop - b.clientHeight < 600) allMore(false);
 }
 $("alBody").addEventListener("scroll", allFill, { passive: true });
-async function allMore() {
-  if (!al || al.busy || al.done) return;
+$("alMore").addEventListener("click", (event) => {
+  if (event.target.closest("#alMoreBtn")) allMore(false);
+  else if (event.target.closest("#alRetryBtn") && al) { al.error = ""; renderAll(true); allMore(false); }
+});
+async function allMore(fresh) {
+  if (!al || al.busy || (!fresh && al.done)) return;
   const run = al.run;
   al.busy = true;
-  allSay("正在加载…");
+  al.error = "";
+  const fb = $("alFresh");
+  if (fb) fb.disabled = true;
+  allSay();
   let answer;
   try {
-    if (al.space) answer = await call("GET", "api/bili/space?" + new URLSearchParams({ mid: al.space.mid, page: String((al.page || 0) + 1) }));
-    else {
-      const c = al.more;
-      answer = await call("GET", "api/feeds/history" + (c ? "?" + new URLSearchParams({ max: c.max, view_at: c.view_at, ...(c.business ? { business: c.business } : {}) }) : ""));
+    if (al.space) {
+      answer = await call("GET", "api/bili/space?" + new URLSearchParams({ mid: al.space.mid, page: String((al.page || 0) + 1) }));
+    } else if (al.paged === "bili_hist") {
+      if (!fresh && !al.more) {
+        const p1 = await fetchFeedPage("bili_hist", { fresh: false });
+        if (!al || al.run !== run) return;
+        if (!p1 || !p1.ok) answer = p1;
+        else {
+          const have0 = new Set(al.items.map((x) => x.id));
+          const add0 = (p1.items || []).filter((x) => !have0.has(x.id));
+          al.more = p1.more || null;
+          if (!al.more || add0.length) answer = p1;
+          else answer = await fetchFeedPage("bili_hist", { cursor: al.more });
+        }
+      } else {
+        answer = await fetchFeedPage("bili_hist", { cursor: fresh ? null : al.more, fresh: !!fresh });
+      }
+    } else {
+      const nextPage = fresh ? 1 : (al.page || 1) + 1;
+      answer = await fetchFeedPage(al.paged, { page: nextPage, fresh: !!fresh });
     }
   } catch (error) {
     if (error instanceof SignedOut) { signedOut(); return; }
-    if (al && al.run === run) { al.busy = false; allSay("网络不通"); }
+    if (al && al.run === run) { al.busy = false; al.error = "网络不通，请重试"; renderAll(true); }
     return;
   }
   if (!al || al.run !== run) return;
   al.busy = false;
-  if (!answer.ok) {
-    al.error = answer.error || "取不到";
-    if (answer.retry) setTimeout(() => { if (al && al.run === run) { al.error = ""; allMore(); } }, answer.retry * 1000);
-    else al.done = true;
+  if (!answer || !answer.ok) {
+    al.error = (answer && answer.error) || "取不到";
+    if (answer && answer.retry) setTimeout(() => { if (al && al.run === run) { al.error = ""; allMore(false); } }, answer.retry * 1000);
     renderAll(true);
     return;
   }
-  const have = new Set(al.items.map((x) => x.id));
+  if (answer.cooldown && fresh) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
   if (al.space) {
+    const have = new Set(al.items.map((x) => x.id));
     const u = al.space;
     al.page = answer.page;
     const items = answer.items.map((v) => ({ id: "sp:" + u.mid + ":" + v.id, kind: "video", title: v.title, subtitle: u.name, source: "bilibili",
@@ -12209,12 +15381,55 @@ async function allMore() {
       play: { kind: "cast", url: "https://www.bilibili.com/video/" + v.id, title: v.title } }));
     al.items = al.items.concat(items.filter((x) => !have.has(x.id)));
     al.done = answer.page >= answer.pages || !answer.items.length;
-    if ((answer.face && !u.face) || (answer.total && answer.total !== u.total)) { u.face = u.face || answer.face; u.total = answer.total || u.total; spaceHead(); }
+    if ((answer.face && !u.face) || (answer.total && answer.total !== u.total)) { u.face = u.face || answer.face; u.total = u.total || answer.total; spaceHead(); }
   } else {
-    if (answer.state === "loading" && !answer.items.length) { setTimeout(() => { if (al && al.run === run) allMore(); }, 1500); return; }
-    al.items = al.items.concat(answer.items.filter((x) => !have.has(x.id)));
-    al.more = answer.more;
-    al.done = !answer.more;
+    if (answer.state === "loading" && !(answer.items && answer.items.length)) {
+      if (al.polls++ < 30) {
+        if (fresh) toast("正在刷新…");
+        setTimeout(() => { if (al && al.run === run) allMore(false); }, 2500);
+      } else {
+        al.error = "加载超时，请重试";
+      }
+      renderAll(true);
+      return;
+    }
+    al.polls = 0;
+    const incoming = answer.items || [];
+    if (fresh) {
+      al.items = incoming.slice();
+      if (al.freshRow && feedRows[al.freshRow] && incoming.length) {
+        feedRows[al.freshRow] = Object.assign({}, feedRows[al.freshRow], { items: incoming.slice(), loading: !!answer.loading });
+        if (route === "home") renderHome();
+      }
+      if (answer.loading) {
+        if (al.polls++ < 30) {
+          toast("正在刷新…");
+          setTimeout(() => { if (al && al.run === run) allMore(true); }, 2500);
+        }
+      } else if (!answer.cooldown) {
+        toast("已刷新");
+      }
+    } else {
+      const have = new Set(al.items.map((x) => x.id));
+      al.items = al.items.concat(incoming.filter((x) => !have.has(x.id)));
+    }
+    if (al.paged === "bili_hist") {
+      al.more = answer.more || null;
+      al.done = !al.more;
+    } else {
+      al.page = answer.page || (fresh ? 1 : (al.page || 1) + 1);
+      al.done = !answer.more;
+    }
+    if (al.freshRow) {
+      const baseIds = new Set(((feedRows[al.freshRow] && feedRows[al.freshRow].items) || []).map((x) => x.id));
+      feedShelfExtra[al.freshRow] = {
+        items: al.items.filter((x) => !baseIds.has(x.id)),
+        page: al.page,
+        cursor: al.more,
+        busy: false,
+        done: al.done,
+      };
+    }
     if (answer.state !== "ready" && answer.message && !al.items.length) al.error = answer.message;
   }
   renderAll(true);
@@ -12328,6 +15543,7 @@ function bvOfCard(x) {
   const m = String(p.url || "").match(/bilibili\.com\/video\/(BV[0-9A-Za-z]{10})/);
   if (m) return m[1];
   if (p.video && p.video.site === "bilibili" && BV_RE.test(p.video.id || "")) return p.video.id;
+  if (p.kind === "feed" && p.site === "bilibili" && BV_RE.test(p.id || "")) return p.id;
   if (p.kind === "history" && p.site === "bilibili" && BV_RE.test(p.id || "")) return p.id;
   if (x.source === "bilibili") { const last = String(x.id || "").split(":").pop(); if (BV_RE.test(last)) return last; }
   return "";
@@ -12352,7 +15568,205 @@ document.addEventListener("focusin", biliPrefetchSoon);
 
 // ======================================================================= 点击（委托）
 
+// ---- 全局毛玻璃右键菜单 ----
+function ctxMenuClose() {
+  const m = $("ctxMenu");
+  if (m) m.hidden = true;
+}
+function ctxMenuOpen(x, y, title, items) {
+  const m = $("ctxMenu");
+  if (!m || !items.length) { ctxMenuClose(); return; }
+  let html = title ? `<div class="ctxhead" title="${esc(title)}">${esc(title)}</div>` : "";
+  for (const it of items) {
+    if (it.sep) { html += '<div class="ctxsep"></div>'; continue; }
+    html += `<button type="button" role="menuitem"${it.danger ? ' class="danger"' : ""} data-ctx-i="${it._idx}">${it.icon ? ic(it.icon, 16) : ""}<span>${esc(it.label)}</span></button>`;
+  }
+  m.innerHTML = html;
+  m.hidden = false;
+  const r = m.getBoundingClientRect();
+  const pos = ctxMenuPos(x, y, r.width || 210, r.height || 140, innerWidth, innerHeight);
+  m.style.left = pos.left + "px";
+  m.style.top = pos.top + "px";
+  m._actions = items;
+}
+function ctxBuildActions(target) {
+  const playCard = target.closest("[data-play]");
+  if (playCard) {
+    const x = ITEMS[playCard.dataset.play];
+    if (!x) return null;
+    const acts = [];
+    const isCont = x.id && ["pc:", "tv:", "cn:", "bili_history:", "yt_history:"].some((p) => String(x.id).startsWith(p));
+    const isFeed = x.play && x.play.kind === "feed";
+    const fc = favCanonical(x);
+    const faved = fc ? favs.keys.has(fc.key) : false;
+    if (isCont) {
+      acts.push({ icon: "play", label: "继续播放", run: () => pressed(playCard, play(x.play, null, x.title, x.art && x.art.url)) });
+      if (x.play && x.play.kind === "library" && x.play.id) {
+        acts.push({ icon: "lib", label: "查看详情", run: () => { lib.item = x.play.id; lib.show = ""; location.hash = "#/lib/local"; } });
+      }
+      if (fc) acts.push({ icon: "star", label: faved ? "取消收藏" : "收藏视频", run: () => toggleFavorite(x) });
+      acts.push({ sep: true });
+      acts.push({ icon: "x", label: "删除这条观看记录", danger: true, run: () => removeContinueItem(x.id) });
+    } else if (isFeed) {
+      acts.push({ icon: "play", label: "播放", run: () => pressed(playCard, play(x.play, null, x.title, x.art && x.art.url)) });
+      if (fc) acts.push({ icon: "star", label: faved ? "取消收藏" : "收藏视频", run: () => toggleFavorite(x) });
+      if (x.creator && (x.creator.id || x.creator.name)) {
+        acts.push({ icon: "up", label: `打开「${x.creator.name || "作者"}」`, run: () => openCreatorFromItem(x) });
+      }
+      if (!String(x.id || "").startsWith("fav:")) {
+        acts.push({ sep: true });
+        acts.push({ icon: "x", label: "不感兴趣（隐藏这条）", run: () => dismissFeedItem(x, "video") });
+        if (x.creator && (x.creator.id || x.creator.name)) {
+          acts.push({ icon: "warn", label: `屏蔽「${x.creator.name || "该作者"}」`, danger: true, run: () => dismissFeedItem(x, "author") });
+        }
+      }
+    } else if (x.kind === "live") {
+      acts.push({ icon: "play", label: "播放直播", run: () => pressed(playCard, play(x.play, null, x.title, x.art && x.art.url)) });
+      acts.push({ icon: "live", label: "打开直播页", run: () => { location.hash = "#/live"; } });
+    } else {
+      acts.push({ icon: "play", label: "播放", run: () => pressed(playCard, play(x.play, null, x.title, x.art && x.art.url)) });
+      if (fc) acts.push({ icon: "star", label: faved ? "取消收藏" : "收藏视频", run: () => toggleFavorite(x) });
+    }
+    return { title: x.title || "", items: acts };
+  }
+  const libShowCard = target.closest("[data-libshow]");
+  if (libShowCard) {
+    const sid = libShowCard.dataset.libshow;
+    const s = lib.data && (lib.data.shows || []).find((i) => i.id === sid);
+    const acts = [{ icon: "lib", label: "查看详情", run: () => libShowCard.click() }];
+    if (s && s.key && isAdmin()) {
+      const matched = s.meta && s.meta.state === "matched";
+      acts.push({ icon: "search", label: matched ? "修改匹配" : "手动匹配海报", run: () => openLibMatch(s.key) });
+    }
+    return { title: s ? s.title : "", items: acts };
+  }
+  const libItemCard = target.closest("[data-libitem]");
+  if (libItemCard) {
+    const iid = libItemCard.dataset.libitem;
+    const c = lib.data && ((lib.data.movies || []).concat(lib.data.videos || [])).find((i) => i.id === iid);
+    const acts = [{ icon: "lib", label: "查看详情", run: () => libItemCard.click() }];
+    if (c && c.key && isAdmin()) {
+      const matched = c.meta && c.meta.state === "matched";
+      acts.push({ icon: "search", label: matched ? "修改匹配" : "手动匹配海报", run: () => openLibMatch(c.key) });
+    }
+    return { title: c ? c.title : "", items: acts };
+  }
+  const serCard = target.closest("[data-series]");
+  if (serCard) {
+    return { title: "", items: [{ icon: "series", label: "查看选集", run: () => { location.hash = "#/series/" + serCard.dataset.series; } }] };
+  }
+  return null;
+}
+function openCreatorFromItem(x) {
+  const cr = x.creator || {};
+  if (x.source === "bilibili" && cr.id) {
+    openSpace({ mid: cr.id, name: cr.name || x.subtitle || "UP 主", face: cr.face || "" });
+    return;
+  }
+  if (x.source === "youtube" && (cr.name || x.subtitle)) {
+    const q = cr.name || x.subtitle;
+    location.hash = "#/search";
+    setTimeout(() => {
+      if (searchSrc !== "yt") setSource("yt");
+      if ($("bsQuery")) {
+        $("bsQuery").value = q;
+        renderSearchSource();
+        bsSearch(true);
+      }
+    }, 60);
+  }
+}
+async function removeContinueItem(id) {
+  try {
+    const res = await call("POST", "api/home/continue/remove", { id });
+    if (!res || !res.ok) { toast((res && res.error) || "删除失败", true); return; }
+    if (homeData && Array.isArray(homeData.continue)) {
+      homeData.continue = homeData.continue.filter((x) => x.id !== id);
+    }
+    toast("已删除观看记录");
+    if (route === "home") renderHome();
+  } catch (error) {
+    if (error instanceof SignedOut) signedOut();
+    else toast("网络不通", true);
+  }
+}
+async function dismissFeedItem(x, scope) {
+  const site = x.source;
+  const cr = x.creator || {};
+  const payload = scope === "author"
+    ? { site, scope: "author", author_id: cr.id || "", author: cr.name || x.subtitle || "" }
+    : { site, id: x.play && x.play.id };
+  try {
+    const res = await call("POST", "api/feeds/dismiss", payload);
+    if (!res || !res.ok) { toast((res && res.error) || "操作失败", true); return; }
+    fp.blocked = res.blocked_authors || fp.blocked;
+    const drop = (list) => (list || []).filter((item) => {
+      if (item.source !== site) return true;
+      if (scope === "author") {
+        const icr = item.creator || {};
+        return !((cr.id && icr.id === cr.id) || (cr.name && icr.name === cr.name));
+      }
+      return !(item.play && x.play && item.play.id === x.play.id);
+    });
+    for (const k of ["bili", "yt"]) fp[k].items = drop(fp[k].items);
+    for (const rid of Object.keys(feedRows)) {
+      if (feedRows[rid] && Array.isArray(feedRows[rid].items)) feedRows[rid].items = drop(feedRows[rid].items);
+    }
+    for (const rid of Object.keys(feedShelfExtra)) {
+      if (feedShelfExtra[rid] && Array.isArray(feedShelfExtra[rid].items)) feedShelfExtra[rid].items = drop(feedShelfExtra[rid].items);
+    }
+    if (al && Array.isArray(al.items)) { al.items = drop(al.items); renderAll(true); }
+    toast(scope === "author" ? `已屏蔽「${cr.name || "该作者"}」` : "已隐藏，不再推荐");
+    if (route === "bili" || route === "yt") fpRender(route);
+    if (route === "home") renderHome();
+  } catch (error) {
+    if (error instanceof SignedOut) signedOut();
+    else toast("网络不通", true);
+  }
+}
+document.addEventListener("contextmenu", (event) => {
+  const t = event.target;
+  if (t.closest("input, textarea, [contenteditable='true']")) return;
+  const sel = String(window.getSelection && window.getSelection() || "").trim();
+  if (sel) return;
+  const built = ctxBuildActions(t);
+  event.preventDefault();
+  if (!built) { ctxMenuClose(); return; }
+  built.items.forEach((it, idx) => { it._idx = idx; });
+  ctxMenuOpen(event.clientX, event.clientY, built.title, built.items);
+});
 document.addEventListener("click", (event) => {
+  const m = $("ctxMenu");
+  if (m && !m.hidden) {
+    const btn = event.target.closest("#ctxMenu button[data-ctx-i]");
+    if (btn && m._actions) {
+      const act = m._actions[Number(btn.dataset.ctxI)];
+      ctxMenuClose();
+      if (act && act.run) act.run();
+      return;
+    }
+    if (!event.target.closest("#ctxMenu")) ctxMenuClose();
+  }
+  const cm = event.target.closest("[data-card-menu]");
+  if (cm) {
+    event.preventDefault();
+    event.stopPropagation();
+    const built = ctxBuildActions(cm);
+    if (built) {
+      const r = cm.getBoundingClientRect();
+      built.items.forEach((it, idx) => { it._idx = idx; });
+      ctxMenuOpen(r.left, r.bottom + 6, built.title, built.items);
+    }
+    return;
+  }
+  const oc = event.target.closest("[data-open-creator]");
+  if (oc) {
+    event.preventDefault();
+    event.stopPropagation();
+    const x = ITEMS[oc.dataset.openCreator];
+    if (x) openCreatorFromItem(x);
+    return;
+  }
   if (!event.target.closest("#topMoreBtn, #topMoreMenu")) closeTopMore();
   const t = event.target.closest("button, a");
   if (!t) return;
@@ -12380,6 +15794,12 @@ document.addEventListener("click", (event) => {
   if (ds.dbgo) { libGo(ds.dbgo, ds.dbseen); return; }
   if (ds.dbopen) { location.hash = "#/lib/douban/" + ds.dbopen; return; }
   if (ds.dbwish) { dbWish(ds.dbwish, ds.on === "1", t); return; }
+  if (ds.dbpan) {
+    ps.q = ds.dbpan; ps.searched = true;
+    location.hash = "#/lib/pansou";
+    setTimeout(() => runPsSearch(ps.q, ps.platform, false), 0);
+    return;
+  }
   if (ds.sheet === "target") { openTarget(null); return; }
   if (ds.tg) {
     if (t.getAttribute("aria-disabled") === "true") { toast(targetName(ds.tg) + "离线了，看看电源和 Wi-Fi"); return; }
@@ -12402,11 +15822,16 @@ document.addEventListener("click", (event) => {
     }
     return;
   }
-  if (ds.hero) { const n = (homeData && homeData.hero.length) || 1; heroIndex = (heroIndex + Number(ds.hero) + n) % n; renderHome(); return; }
+  if (ds.hero) { const n = activeHeroList().length || 1; heroIndex = (heroIndex + Number(ds.hero) + n) % n; renderHome(); return; }
   if (ds.wallNext !== undefined) { nextWall(t); return; }
   if (ds.feedNext) { nextFeedBatch(ds.feedNext, t); return; }
+  if (ds.feedFresh) { freshFeedRow(ds.feedFresh, t); return; }
   if (ds.heroI !== undefined) { heroIndex = Number(ds.heroI); renderHome(); return; }
 });
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") ctxMenuClose();
+});
+$("main").addEventListener("scroll", () => { if ($("ctxMenu") && !$("ctxMenu").hidden) ctxMenuClose(); }, { passive: true });
 
 // ======================================================================= 键盘：方向键移动焦点、回车、Esc 返回、/ 搜索
 
@@ -12542,7 +15967,7 @@ function tilt() {
 }
 // 只认真的移动：页面重画后浏览器会对停着不动的指针补发 pointerover，那不能把键盘焦点抢走。
 document.addEventListener("pointermove", (e) => {
-  if (e.pointerType !== "mouse") return;
+  if (e.pointerType !== "mouse" || performance.now() < scrollingUntil) return;
   const xy = e.clientX + "," + e.clientY;
   if (xy === lastXY) return;
   lastXY = xy;
@@ -12553,8 +15978,281 @@ document.addEventListener("pointermove", (e) => {
 }, { passive: true });
 document.addEventListener("pointerleave", () => { if (tiltEl) { resetTilt(tiltEl); tiltEl = null; } });
 
+// ---- 窗口模式（原生 App 与浏览器软件模式切换，仅 macOS 原生壳内显示） ----
+function hasMacWindowBridge() {
+  return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rootvWindow);
+}
+function syncLaunchModeUI(mode) {
+  const row = $("launchModeRow");
+  if (!row) return;
+  const isMac = hasMacWindowBridge();
+  row.hidden = !isMac;
+  if (!isMac) return;
+  const active = mode === "browser_app" ? "browser_app" : "native";
+  for (const b of qsa("[data-launch-mode]")) b.setAttribute("aria-pressed", String(b.dataset.launchMode === active));
+}
+window.addEventListener("rootv-launch-mode", (e) => syncLaunchModeUI(e.detail && e.detail.mode));
+for (const b of qsa("[data-launch-mode]")) {
+  b.addEventListener("click", () => {
+    const mode = b.dataset.launchMode === "browser_app" ? "browser_app" : "native";
+    if (!hasMacWindowBridge()) return;
+    syncLaunchModeUI(mode);
+    try { window.webkit.messageHandlers.rootvWindow.postMessage({ action: "setLaunchMode", mode }); } catch (_) {}
+    toast(mode === "browser_app" ? "默认启动已切换为浏览器软件模式，正在打开窗口…" : "默认启动已切换为原生软件窗口");
+  });
+}
+if ($("openBrowserAppBtn")) {
+  $("openBrowserAppBtn").addEventListener("click", () => {
+    if (!hasMacWindowBridge()) return;
+    try { window.webkit.messageHandlers.rootvWindow.postMessage({ action: "openBrowserApp", tab: false }); } catch (_) {}
+    toast("正在打开浏览器软件窗口…");
+  });
+}
+
+// ---- 下拉刷新的几个纯函数（tests/console_ptr_test.mjs 截出这一段单独测） ----
+function ptrPullDistance(rawDy, maxPx = 88) {
+  if (!(rawDy > 0)) return 0;
+  return Math.min(maxPx, Math.round(rawDy * 0.48));
+}
+function ptrWheelDistance(accum, maxPx = 88, scale = 0.34) {
+  if (!(accum > 0)) return 0;
+  return Math.min(maxPx, Math.round(accum * scale));
+}
+function ptrPhase(pullPx, threshold = 56, busy = false) {
+  if (busy) return "loading";
+  if (pullPx >= threshold) return "ready";
+  if (pullPx > 6) return "pull";
+  return "idle";
+}
+// ---- 下拉刷新的纯函数到此 ----
+
+async function refreshHomeFeeds() {
+  if (!feedsOn() || !feedsInfo || !Array.isArray(feedsInfo.rows)) return { refreshed: 0, cooldown: 0 };
+  const readyRows = feedsInfo.rows.filter((r) => r.state === "ready");
+  if (!readyRows.length) return { refreshed: 0, cooldown: 0 };
+  let refreshed = 0, cooldown = 0, maxWait = 0, loadingAny = false;
+  await Promise.all(readyRows.map(async (r) => {
+    try {
+      const answer = await call("GET", "api/feeds/row?id=" + encodeURIComponent(r.id) + "&fresh=1");
+      if (!answer || !answer.ok) return;
+      if (answer.cooldown) {
+        cooldown += 1;
+        maxWait = Math.max(maxWait, Number(answer.cooldown) || 0);
+        return;
+      }
+      delete feedShelfExtra[r.id];
+      feedRows[r.id] = answer;
+      refreshed += 1;
+      if (answer.loading) loadingAny = true;
+    } catch (error) {
+      if (error instanceof SignedOut) signedOut();
+    }
+  }));
+  if (route === "home") renderHome();
+  if (loadingAny) { feedTries = 0; scheduleFeeds(); }
+  return { refreshed, cooldown, maxWait, loadingAny };
+}
+async function triggerTopRefresh(btn) {
+  const curBtn = btn || $("topRefresh");
+  if (!curBtn || curBtn.dataset.busy === "1") return;
+  curBtn.dataset.busy = "1";
+  curBtn.classList.add("spinning");
+  const work = (!$("allsheet").hidden && al && al.freshRow) ? allRefresh() : refreshCurrentPage();
+  try {
+    await Promise.all([Promise.resolve().then(() => work), new Promise((r) => setTimeout(r, 420))]);
+  } catch (_) {}
+  const doneBtn = $("topRefresh") || curBtn;
+  doneBtn.dataset.busy = "";
+  doneBtn.classList.remove("spinning");
+}
+async function refreshCurrentPage() {
+  if (!me) return;
+  if (route === "home") {
+    const [, , feedRes] = await Promise.all([loadHome(true), feedsOn() ? loadFeeds(true) : null, refreshHomeFeeds()]);
+    if (feedRes && !feedRes.refreshed && feedRes.cooldown) {
+      toast(`已刷新首页（推荐刚刚刷新过，请 ${feedRes.maxWait} 秒后再试）`);
+    } else if (feedRes && feedRes.loadingAny) {
+      toast("正在刷新首页推荐…");
+    } else {
+      toast("已刷新首页");
+    }
+    return;
+  }
+  if (route === "bili") {
+    if (fp.bili.tab === "history") await loadHist(false, true);
+    else if (fp.bili.tab === "fav") await loadBiliFavs(false, true);
+    else if (fp.bili.tab === "liked") await loadBiliLiked(true);
+    else await fpLoad("bili", true, "fresh");
+    return;
+  }
+  if (route === "yt") {
+    if (fp.yt.tab === "history") { histYtState.polls = 0; await loadYtHist(false, true); }
+    else if (fp.yt.tab === "watchlater" || fp.yt.tab === "liked") { fp.ytLists[fp.yt.tab].polls = 0; await loadFpYtList(fp.yt.tab, false, true); }
+    else { fp.yt.polls = 0; await fpLoad("yt", true, "fresh"); }
+    return;
+  }
+  if (isCNSite(route)) {
+    if (cn[route].searched) await searchCN(route, cn[route].q, false, true);
+    else if (CN_CATALOG_TABS.has(cn[route].tab)) await loadCNCatalog(route, false, true);
+    else if (cn[route].tab === "fav") { await Promise.all([loadFavs(true), loadCNFavorites(route, true)]); renderCNPage(route); }
+    else if (cn[route].tab === "history") await loadCNHistory(route, true);
+    else { await loadCNStatus(true); toast(`已刷新${cnPlatLabel(route)}点赞`); renderCNPage(route); }
+    return;
+  }
+  if (route === "live") {
+    if (livePlat !== "tv") { await loadPlatLive(livePlat, true); return; }
+    await refresh();
+    if (liveView === "guide") await loadGuide(true);
+    toast("已刷新直播");
+    return;
+  }
+  if (route === "movies" || route === "anime" || route === "series") {
+    await Promise.all([loadLib(true), loadHome(true), loadWebLib(true), refresh()]);
+    toast("已刷新");
+    return;
+  }
+  if (route === "up") {
+    await Promise.all([loadFollows(true), loadHome(true), refresh()]);
+    toast("已刷新关注");
+    return;
+  }
+  if (route === "lib") {
+    if (libTab === "local") {
+      const hasDrive = isAdmin() && lib.data && (lib.data.sources || []).some((s) => s.managed === "openlist");
+      const prevTotal = (lib.data && lib.data.total) || 0;
+      if (hasDrive) {
+        try {
+          const rs = await call("POST", "api/admin/clouddrive/rescan", {});
+          if (rs && rs.ok) {
+            libRescanAfter(prevTotal, rs);
+            return;
+          }
+        } catch (_) {}
+      }
+      await loadLib(true);
+      if (lib.view === "folders") await loadLibBrowse(lib.browse.source, lib.browse.dir, lib.browse.sort);
+      if (lib.view === "recent") await loadLibRecent(true);
+      toast("已刷新片库");
+    } else if (libTab === "pansou") {
+      if (ps.searched && ps.q) await runPsSearch(ps.q, ps.platform, true);
+      else await loadPsSquare(false, true);
+    } else if (libTab === "web") {
+      await loadWebLib(true);
+      toast("已刷新网址片源");
+    } else if (libTab === "history") {
+      if (hist.kind === "yt") { histYtState.polls = 0; await loadYtHist(false, true); }
+      else if (hist.kind === "lib") await loadLibHist(true);
+      else await loadHist(false, true);
+    } else if (libTab === "favs") {
+      if (favs.tab === "bilibili") await loadBiliFavs(false, true);
+      else if (favs.tab === "youtube") { favs.yt.polls = 0; await loadYtFavs(false, true); }
+      else { await loadFavs(true); toast("已刷新收藏"); }
+    } else if (libTab === "douban") {
+      await loadDb(true);
+      toast("已刷新豆瓣榜单");
+    }
+    return;
+  }
+  await refresh();
+  toast("已刷新");
+}
+function bindPullToRefresh(scroller, indicator, labelEl, onRefresh, opts) {
+  if (!scroller || !indicator || !labelEl) return;
+  const allow = (opts && opts.allow) || (() => true);
+  const threshold = 56, maxPx = 88, deadzone = 42;
+  let busy = false, tracking = false, startY = 0, startX = 0, pullPx = 0, phase = "idle";
+  let wheelAccum = 0, wheelTimer = 0;
+  const isBlocked = (t, isWheel) => {
+    if (!t || !t.closest) return false;
+    if (t.closest('input, textarea, select, [role="slider"], #pcwin')) return true;
+    if (isWheel && t.closest(".gscroll, .shelf")) return true;
+    return false;
+  };
+  const apply = (px, nextBusy) => {
+    pullPx = px;
+    phase = ptrPhase(px, threshold, nextBusy);
+    indicator.classList.toggle("pulling", !nextBusy && phase === "pull");
+    indicator.classList.toggle("ready", !nextBusy && phase === "ready");
+    indicator.classList.toggle("loading", nextBusy);
+    const y = nextBusy ? threshold : px;
+    indicator.style.setProperty("--ptr-y", y + "px");
+    indicator.style.setProperty("--ptr-op", Math.min(1, y / threshold).toFixed(2));
+    labelEl.textContent = phase === "loading" ? "正在刷新…" : phase === "ready" ? "松开刷新" : "下拉刷新";
+  };
+  const reset = () => {
+    clearTimeout(wheelTimer);
+    wheelTimer = 0;
+    wheelAccum = 0;
+    tracking = false;
+    apply(0, false);
+  };
+  const trigger = async () => {
+    if (busy) return;
+    busy = true;
+    clearTimeout(wheelTimer);
+    wheelTimer = 0;
+    wheelAccum = 0;
+    tracking = false;
+    apply(threshold, true);
+    try {
+      await Promise.all([Promise.resolve().then(onRefresh), new Promise((r) => setTimeout(r, 480))]);
+    } catch (_) {}
+    busy = false;
+    apply(0, false);
+  };
+  scroller.addEventListener("touchstart", (e) => {
+    if (busy || e.touches.length !== 1 || scroller.scrollTop > 0 || !allow() || isBlocked(e.target, false)) {
+      tracking = false;
+      return;
+    }
+    tracking = true;
+    startY = e.touches[0].clientY;
+    startX = e.touches[0].clientX;
+  }, { passive: true });
+  scroller.addEventListener("touchmove", (e) => {
+    if (!tracking || busy || e.touches.length !== 1) return;
+    if (scroller.scrollTop > 0) { reset(); return; }
+    const dy = e.touches[0].clientY - startY;
+    const dx = e.touches[0].clientX - startX;
+    if (dy <= 0 || Math.abs(dx) > dy * 0.85) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > dy) reset();
+      return;
+    }
+    const px = ptrPullDistance(dy, maxPx);
+    apply(px, false);
+    if (dy > 12 && e.cancelable) e.preventDefault();
+  }, { passive: false });
+  const endTouch = () => {
+    if (!tracking) return;
+    tracking = false;
+    if (phase === "ready") trigger();
+    else reset();
+  };
+  scroller.addEventListener("touchend", endTouch, { passive: true });
+  scroller.addEventListener("touchcancel", reset, { passive: true });
+  scroller.addEventListener("wheel", (e) => {
+    if (busy || !allow() || scroller.scrollTop > 1 || e.ctrlKey || e.metaKey || isBlocked(e.target, true)) {
+      if (!busy && wheelAccum) reset();
+      return;
+    }
+    if (e.deltaY >= 0 || Math.abs(e.deltaY) < Math.abs(e.deltaX)) {
+      if (wheelAccum) reset();
+      return;
+    }
+    wheelAccum = Math.min(320, wheelAccum + Math.min(48, -e.deltaY));
+    if (wheelAccum <= deadzone) return;
+    apply(ptrWheelDistance(wheelAccum - deadzone, maxPx, 0.42), false);
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(() => {
+      if (phase === "ready") trigger();
+      else reset();
+    }, 200);
+  }, { passive: true });
+}
+
 // ======================================================================= 开始
 
+syncLaunchModeUI(window.__rootvLaunchMode || "native");
 hydrateIcons(document);
 applyLayout(true);
 boot();

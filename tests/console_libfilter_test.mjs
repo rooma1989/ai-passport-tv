@@ -13,8 +13,8 @@ const source = readFileSync(join(ROOT, 'server/relay/assets/console.js'), 'utf8'
 const begin = source.indexOf('// ---- 片库筛选的几个纯函数');
 const end = source.indexOf('// ---- 片库筛选的纯函数到此');
 assert.ok(begin > 0 && end > begin, 'the pure block is marked in console.js');
-const { LIB_SORTS, libMetaOf, libFacets, libFilter, libSort } = new Function(
-  source.slice(begin, end) + '\nreturn { LIB_SORTS, libMetaOf, libFacets, libFilter, libSort };')();
+const { LIB_SORTS, libMetaOf, libFacets, libFilter, libSort, libNormSearch, libQueryHit } = new Function(
+  source.slice(begin, end) + '\nreturn { LIB_SORTS, libMetaOf, libFacets, libFilter, libSort, libNormSearch, libQueryHit };')();
 
 const meta = (rating, genres, countries) => ({ state: 'matched', rating, genres, countries });
 // In the order GET /api/library gives them: newest first.
@@ -63,5 +63,13 @@ assert.deepEqual(libFilter(movies, { genre: '', country: '中国香港' }).map((
 assert.deepEqual(libFilter(shows, { genre: '医疗', country: '' }).map((x) => x.id), ['s1']);
 assert.deepEqual(libFilter(movies, { genre: '纪录片', country: '' }), []);
 assert.equal(libMetaOf({ meta: { state: 'none' } }), null);
+
+// ---- punctuation-tolerant search ----
+assert.equal(libNormSearch('泥-面-人'), '泥面人');
+assert.equal(libQueryHit('泥-面-人', '泥面人'), true);
+assert.equal(libQueryHit('泥面人 (2026)', '泥 面 人'), true);
+assert.equal(libQueryHit('Spider-Man: Home', 'spiderman'), true);
+assert.equal(libQueryHit('泥-面-人', ''), true);
+assert.equal(libQueryHit('泥-面-人', '复仇者'), false);
 
 console.log('console libfilter: ok');

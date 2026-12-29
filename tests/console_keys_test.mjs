@@ -52,6 +52,8 @@ assert.equal(act('m'), 'mute');
 assert.equal(act('f'), 'full');
 assert.equal(act('p'), 'pip');
 assert.equal(act('c'), 'subs');
+assert.equal(act('e'), 'parts');
+assert.equal(act('t'), 'big');
 assert.equal(act('n'), 'next');
 assert.equal(act('N', { shift: true }), 'prev');
 assert.equal(act('?', { shift: true }), 'help');
@@ -101,7 +103,7 @@ assert.equal(act('Escape', { target: 'menu' }), 'esc');
 
 // ---- holding a key: seeking and volume repeat, toggles fire once ----
 for (const a of ['back5', 'fwd5', 'back10', 'fwd10', 'volUp', 'volDown']) assert.equal(pcKeyRepeats(a), true, a);
-for (const a of ['play', 'mute', 'full', 'pip', 'subs', 'next', 'prev', 'help', 'rateUp', 'pct3']) assert.equal(pcKeyRepeats(a), false, a);
+for (const a of ['play', 'mute', 'full', 'pip', 'subs', 'parts', 'big', 'next', 'prev', 'help', 'rateUp', 'pct3']) assert.equal(pcKeyRepeats(a), false, a);
 
 // ---- volume steps of 10 %, clamped, no float drift ----
 assert.equal(pcVolStep(0.5, 0.1), 0.6);
@@ -114,7 +116,7 @@ assert.equal(pcVolStep(0.33, -0.1), 0.2);
 
 // ---- the help table lists every key the mapping knows ----
 const help = PC_KEY_HELP.map(([k]) => k).join(' ');
-for (const k of ['空格', 'K', '←', '→', 'J', 'L', '↑', '↓', 'M', 'F', 'Esc', 'P', 'C', 'N', 'Shift+N', '<', '>', '0–9', '?']) assert.ok(help.includes(k), 'help names ' + k);
+for (const k of ['空格', 'K', '←', '→', 'J', 'L', '↑', '↓', 'M', 'F', 'Esc', 'P', 'C', 'E', 'T', 'N', 'Shift+N', '<', '>', '0–9', '?']) assert.ok(help.includes(k), 'help names ' + k);
 assert.ok(PC_KEY_HELP.every(([k, what]) => k && what && !/[A-Za-z]{3,}/.test(what.replace(/Shift/g, ''))), 'help text is Chinese');
 
 // ---- the page wires it up ----

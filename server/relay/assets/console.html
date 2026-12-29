@@ -42,6 +42,7 @@
 
 <div id="app" class="d" hidden>
   <div id="main">
+    <div id="ptr" class="ptr" aria-hidden="true" hidden><span class="ptr-pill"><i class="ptr-ic"></i><b id="ptrText">下拉刷新</b></span></div>
     <div id="view">
       <div class="banner lanauth" id="lanAuthBar" role="alert" hidden></div>
       <div class="banner homehint" id="homeHint" role="note" hidden><span class="ico" data-ic="plus" data-ics="18"></span><div><b>已经登录</b><p>把小鼠电视放到桌面：iPhone 点 Safari 的「分享」→「添加到主屏幕」，安卓在浏览器菜单里选「添加到主屏幕」。</p></div><button type="button" class="btn sm" id="homeHintOk">知道了</button></div>
@@ -171,11 +172,27 @@
       <!-- 顶栏「B 站」「YouTube」：两个网站首页的推荐整页（accountfeeds.py 的 /api/feeds/page）；访客、云端没有 -->
       <section class="page" data-route="bili" aria-label="B 站">
         <header class="ph"><h1 class="lt">B 站</h1><p class="hint" id="fpBiliHint">你的 B 站首页推荐，往下滚会接着加载</p><span class="sp"></span><button class="btn sm" id="fpBiliFresh" data-k="fp-bili-fresh">刷新</button></header>
+        <div class="chips fp-tabs" id="fpBiliTabs" role="group" aria-label="B 站频道"></div>
+        <div class="fp-bar" id="fpBiliBar"></div>
         <div id="fpBili"></div>
       </section>
       <section class="page" data-route="yt" aria-label="YouTube">
-        <header class="ph"><h1 class="lt">YouTube</h1><p class="hint" id="fpYtHint">YouTube 首页推荐（这台服务器登录的 YouTube 账号），看过的不再出现</p><span class="sp"></span><button class="btn sm" id="fpYtNext" data-k="fp-yt-next">换一批</button></header>
+        <header class="ph"><h1 class="lt">YouTube</h1><p class="hint" id="fpYtHint">YouTube 首页推荐，往下滚自动加载更多，看过的不再出现</p><span class="sp"></span><button class="btn sm" id="fpYtFresh" data-k="fp-yt-fresh">刷新</button><button class="btn sm" id="fpYtNext" data-k="fp-yt-next">换一批</button></header>
+        <div class="chips fp-tabs" id="fpYtTabs" role="group" aria-label="YouTube 分类"></div>
+        <div class="fp-bar" id="fpYtBar"></div>
         <div id="fpYt"></div>
+      </section>
+      <section class="page" data-route="qq" aria-label="腾讯视频">
+        <div id="cnQqBox"></div>
+      </section>
+      <section class="page" data-route="youku" aria-label="优酷">
+        <div id="cnYoukuBox"></div>
+      </section>
+      <section class="page" data-route="iqiyi" aria-label="爱奇艺">
+        <div id="cnIqiyiBox"></div>
+      </section>
+      <section class="page" data-route="mgtv" aria-label="芒果 TV">
+        <div id="cnMgtvBox"></div>
       </section>
       <!-- 私人片库：我的片库、网址片源、历史、豆瓣；旧路由 #/web 会自动切到「片库 → 网址片源」 -->
       <section class="page" data-route="lib" aria-label="片库">
@@ -183,6 +200,9 @@
         <nav class="chips ssub" id="libNav" aria-label="片库分类"></nav>
         <div class="lpane" data-pane="local">
           <div id="libBox"></div>
+        </div>
+        <div class="lpane" data-pane="pansou" hidden>
+          <div id="pansouBox"></div>
         </div>
         <div class="lpane" data-pane="web" hidden>
           <div class="panel webpanel">
@@ -196,9 +216,13 @@
           <div class="hbar">
             <div class="chips" id="histChips" role="group" aria-label="看哪些"></div>
             <span class="hsync" id="histSyncRow" hidden>同步到 B 站<button class="sw" role="switch" aria-checked="false" id="histSync" aria-label="同步到 B 站：在小鼠电视上看的记进 B 站历史"></button></span>
+            <button type="button" class="btn sm" id="histFresh" data-k="hist-fresh">刷新</button>
           </div>
           <div id="histBox"></div>
           <div class="bsmore"><button class="ghost" id="histMore" hidden>加载更多</button></div>
+        </div>
+        <div class="lpane" data-pane="favs" hidden>
+          <div id="favsBox"></div>
         </div>
         <div class="lpane" data-pane="douban" hidden>
           <div id="dbBox"></div>
@@ -209,8 +233,14 @@
       <section class="page" data-route="search" aria-label="搜索">
         <header class="ph"><h1 class="lt">搜索</h1>
           <div class="segc noguest" id="srcSwitch" data-lite-off="youtube" role="group" aria-label="在哪儿搜">
-            <button data-src="bili" aria-pressed="true">B 站</button>
+            <button data-src="all" aria-pressed="true">全平台</button>
+            <button data-src="bili" aria-pressed="false">B 站</button>
             <button data-src="yt" aria-pressed="false">YouTube</button>
+            <button data-src="qq" aria-pressed="false">腾讯视频</button>
+            <button data-src="youku" aria-pressed="false">优酷</button>
+            <button data-src="iqiyi" aria-pressed="false">爱奇艺</button>
+            <button data-src="mgtv" aria-pressed="false">芒果 TV</button>
+            <button data-src="pan" aria-pressed="false">网盘</button>
           </div></header>
         <label class="bigsearch"><span data-ic="search" data-ics="22"></span>
           <input type="search" id="bsQuery" placeholder="搜 B 站视频、影视剧、番剧、UP 主，或粘贴视频链接" maxlength="300" autocomplete="off" spellcheck="false" aria-label="搜索或粘贴链接"></label>
@@ -226,6 +256,15 @@
           <button data-kind="video" aria-pressed="true">视频</button>
           <button data-kind="channel" aria-pressed="false">频道</button>
           <button data-kind="playlist" aria-pressed="false">播放列表</button>
+        </div>
+        <div class="chips noguest" id="panKinds" role="group" aria-label="网盘平台" hidden>
+          <button data-pplat="" aria-pressed="true">全部</button>
+          <button data-pplat="quark" aria-pressed="false">夸克</button>
+          <button data-pplat="baidu" aria-pressed="false">百度</button>
+          <button data-pplat="uc" aria-pressed="false">UC</button>
+          <button data-pplat="aliyun" aria-pressed="false">阿里</button>
+          <button data-pplat="xunlei" aria-pressed="false">迅雷</button>
+          <button data-pplat="115" aria-pressed="false">115</button>
         </div>
         <div id="ytGate" hidden></div>
         <p class="bsstate" id="bsState">输入关键词，或粘贴视频链接直接播放</p>
@@ -257,6 +296,7 @@
             <div class="li"><span class="ico" data-ic="tv" data-ics="18"></span><span class="tx">记住「播放到」<small>关掉后每次播放先问播到哪</small></span><button class="sw" role="switch" aria-checked="true" id="rememberSw" aria-label="记住「播放到」"></button></div>
             <div class="li"><span class="ico" data-ic="moon" data-ics="18"></span><span class="tx">外观</span>
               <span class="segc" role="group" aria-label="外观"><button data-theme-pick="dark" aria-pressed="true">深色</button><button data-theme-pick="light" aria-pressed="false">浅色</button></span></div>
+            <div class="li" id="launchModeRow" hidden><span class="ico" data-ic="tv" data-ics="18"></span><span class="tx">窗口模式<small>切换默认启动方式，或用 Chrome / Edge 无地址栏独立窗口打开</small></span><span class="inline"><span class="segc" role="group" aria-label="默认启动方式"><button type="button" data-launch-mode="native" aria-pressed="true">原生软件</button><button type="button" data-launch-mode="browser_app" aria-pressed="false">浏览器模式</button></span><button type="button" class="ghost sm" id="openBrowserAppBtn">浏览器窗口打开</button></span></div>
             <!-- 首页壁纸（server/relay/wallpaper.py）：家庭服务器和电脑客户端才有；记在这个浏览器里，默认开 -->
             <div class="li" id="wallRow" hidden><span class="ico" data-ic="pic" data-ics="18"></span><span class="tx">首页壁纸<small>大图后面随机垫一张 dharmx/walls 的壁纸，图由这台服务器下载</small></span><button class="sw" role="switch" aria-checked="true" id="wallSw" aria-label="首页壁纸"></button></div>
           </div>
@@ -461,8 +501,9 @@
         <button class="pcline" id="watchLine" title="换线路" aria-haspopup="menu" hidden></button>
         <button class="iconbtn" id="watchPrevCh" title="上一台（Shift+N）" aria-label="上一台" data-ic="prev" data-ics="16"></button>
         <button class="iconbtn" id="watchNextCh" title="下一台（N）" aria-label="下一台" data-ic="next" data-ics="16"></button>
+        <button class="iconbtn" id="pcFavBtn" title="收藏视频" aria-label="收藏视频" aria-pressed="false" data-ic="star" data-ics="16"></button>
         <button class="iconbtn" id="pcKeysBtn" title="快捷键（?）" aria-label="快捷键" aria-haspopup="dialog" data-ic="keys" data-ics="16"></button>
-        <button class="iconbtn" id="watchBig" title="放大" aria-label="放大" data-ic="expand" data-ics="16"></button>
+        <button class="iconbtn" id="watchBig" title="放大 / 侧栏（T）" aria-label="放大" data-ic="expand" data-ics="16"></button>
         <button class="iconbtn" id="watchClose" title="关闭" aria-label="关闭" data-ic="x" data-ics="16"></button>
       </div>
       <!-- ↑ ↓ 调音量、C 开关字幕时画面上方的小提示（console.js 的 pcOsd） -->
@@ -489,7 +530,7 @@
           <button class="pctxt" id="pcSubs" aria-haspopup="menu" aria-label="字幕" title="字幕（C）" hidden>字幕</button>
           <button class="pctxt" id="pcRate" aria-haspopup="menu" aria-label="播放速度" title="播放速度（&lt; &gt;）" hidden>1×</button>
           <button class="pctxt" id="pcQuality" aria-haspopup="menu" aria-label="清晰度" title="清晰度" hidden>720P</button>
-          <button class="pctxt" id="pcPartsBtn" aria-haspopup="dialog">选集</button>
+          <button class="pctxt" id="pcPartsBtn" aria-haspopup="dialog" title="选集（E）">选集</button>
           <button class="pcb" id="pcPip" aria-label="画中画" title="画中画（P）" data-ic="pip" hidden></button>
           <button class="pcb" id="pcFull" aria-label="全屏" title="全屏（F）" data-ic="full"></button>
         </div>
@@ -597,10 +638,23 @@
   <div id="allsheet" class="sheet big" role="dialog" aria-modal="true" aria-labelledby="alName" hidden>
     <div class="shh"><span class="alface" id="alFace" hidden></span><div style="flex:1;min-width:0"><h2 id="alName"></h2><p class="hint" id="alSum"></p></div><span class="actions" id="alActs"></span><button class="iconbtn" data-close aria-label="关闭" data-ic="x" data-ics="18"></button></div>
     <div id="alFil" hidden></div>
-    <div class="shb" id="alBody"><div class="wgrid" id="alGrid"></div><p class="hint almore" id="alMore" aria-live="polite"></p></div>
+    <div class="shb" id="alBody"><div id="alPtr" class="ptr in-sheet" aria-hidden="true" hidden><span class="ptr-pill"><i class="ptr-ic"></i><b id="alPtrText">下拉刷新</b></span></div><div class="wgrid" id="alGrid"></div><p class="hint almore" id="alMore" aria-live="polite"></p></div>
+  </div>
+
+  <div id="psSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="psSheetTitle" hidden>
+    <div class="grab" aria-hidden="true"></div>
+    <div class="shh"><div style="flex:1;min-width:0"><h2 id="psSheetTitle">获取网盘资源</h2><p class="hint" id="psSheetSub"></p></div><button class="iconbtn" data-close aria-label="关闭" data-ic="x" data-ics="18"></button></div>
+    <div class="shb" id="psSheetBody"></div>
+  </div>
+
+  <div id="cnSheet" class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="cnSheetTitle" hidden>
+    <div class="grab" aria-hidden="true"></div>
+    <div class="shh"><div style="flex:1;min-width:0"><h2 id="cnSheetTitle">视频详情</h2><p class="hint" id="cnSheetSub"></p></div><button class="iconbtn" data-close aria-label="关闭" data-ic="x" data-ics="18"></button></div>
+    <div class="shb" id="cnSheetBody"></div>
   </div>
 
   <div id="modal" role="dialog" aria-modal="true" hidden></div>
+  <div id="ctxMenu" class="ctxmenu" role="menu" aria-label="快捷操作" hidden></div>
   <div id="toast" role="status" aria-live="polite"></div>
 </div>
 <!-- 「管理」的脚本（console-admin.js）不在这里加载：管理员第一次打开「管理」时 console.js 才按 data-admin 的地址取（loadAdmin） -->
