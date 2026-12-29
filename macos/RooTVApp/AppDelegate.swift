@@ -1,4 +1,6 @@
 import Cocoa
+import MediaPlayer
+import Carbon
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private enum LaunchMode: String {
@@ -7,6 +9,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private static let launchModeDefaultsKey = "rootv.launchMode"
+    private static let hotKeySignature: OSType = 0x5254_564B // 'RTVK'
+    private static let hotKeyPlayPauseID: UInt32 = 1
+    private static let hotKeyBossKeyID: UInt32 = 2
 
     private let client: ControlClient
     private let coreManager: CoreManager
@@ -14,6 +19,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var phoneQRController: PhoneQRWindowController?
 
     private var statusItem: NSStatusItem?
+    private let nowPlayingTitleItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let nowPlayingToggleItem = NSMenuItem(title: "暂停", action: #selector(togglePlayPause(_:)), keyEquivalent: "p")
+    private let nowPlayingNextItem = NSMenuItem(title: "下一集", action: #selector(playNextEpisode(_:)), keyEquivalent: "")
+    private let nowPlayingFocusItem = NSMenuItem(title: "前置播放窗口", action: #selector(focusPlayerWindow(_:)), keyEquivalent: "")
+    private let nowPlayingSeparator = NSMenuItem.separator()
+    private let idleToggleHintItem = NSMenuItem(title: "播放 / 暂停", action: #selector(togglePlayPause(_:)), keyEquivalent: "p")
+    private let bossKeyItem = NSMenuItem(title: "隐藏 / 显示小鼠电视", action: #selector(toggleBossKey(_:)), keyEquivalent: "h")
     private let statusHeaderItem = NSMenuItem(title: "小鼠电视 · 正在启动…", action: nil, keyEquivalent: "")
     private let statusProblemItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let menuModeNativeItem = NSMenuItem(title: "原生软件窗口", action: #selector(selectNativeLaunchMode(_:)), keyEquivalent: "")
@@ -21,6 +33,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let trayModeNativeItem = NSMenuItem(title: "原生软件窗口", action: #selector(selectNativeLaunchMode(_:)), keyEquivalent: "")
     private let trayModeBrowserItem = NSMenuItem(title: "浏览器软件模式（独立窗口）", action: #selector(selectBrowserLaunchMode(_:)), keyEquivalent: "")
     private var statusMenu: NSMenu?
+
+    private var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
+    private var hotKeyHandlerRef: EventHandlerRef?
+    private var playPauseHotKeyRef: EventHotKeyRef?
+    private var bossKeyHotKeyRef: EventHotKeyRef?
+    private var wakeObserver: NSObjectProtocol?
 
     private var savedLaunchMode: LaunchMode
     private var sessionLaunchModeOverride: LaunchMode?
@@ -69,6 +87,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self = self, let mode = LaunchMode(rawValue: raw) else { return }
             self.applyLaunchMode(mode, openNow: true)
         }
+        self.mainWindowController.onNowPlayingChanged = { [weak self] info in
+            self?.updateNowPlaying(info)
+        }
         self.mainWindowController.syncLaunchMode(self.savedLaunchMode.rawValue)
         self.coreManager.onUnexpectedExit = { [weak self] code in
             guard let self = self, !self.isQuitting else { return }
@@ -90,6 +111,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildMainMenu()
         buildStatusItem()
         syncLaunchModeMenus()
+        setupRemoteCommands()
+        registerGlobalHotKeys()
+        setupWakeObserver()
         if effectiveLaunchMode == .native {
             mainWindowController.showAndFocus()
         }
@@ -119,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isQuitting = true
         pollTimer?.invalidate()
         pollTimer = nil
+        mainWindowController.restoreCNWindowFrameIfPip()
 
         // Safety deadline so Cmd+Q can never hang.
         DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
@@ -140,6 +165,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func finishTermination() {
         guard !didReplyTerminate else { return }
         didReplyTerminate = true
+        unregisterGlobalHotKeys()
+        teardownRemoteCommands()
+        if let obs = wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            wakeObserver = nil
+        }
         NSApp.reply(toApplicationShouldTerminate: true)
     }
 
@@ -316,6 +347,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let menu = NSMenu()
+        nowPlayingTitleItem.isEnabled = false
+        nowPlayingTitleItem.isHidden = true
+        menu.addItem(nowPlayingTitleItem)
+
+        nowPlayingToggleItem.keyEquivalentModifierMask = [.command, .shift]
+        nowPlayingToggleItem.isHidden = true
+        menu.addItem(nowPlayingToggleItem)
+
+        nowPlayingNextItem.isHidden = true
+        menu.addItem(nowPlayingNextItem)
+
+        nowPlayingFocusItem.isHidden = true
+        menu.addItem(nowPlayingFocusItem)
+
+        nowPlayingSeparator.isHidden = true
+        menu.addItem(nowPlayingSeparator)
+
         statusHeaderItem.isEnabled = false
         menu.addItem(statusHeaderItem)
 
@@ -325,6 +373,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(.separator())
         menu.addItem(withTitle: "打开小鼠电视原生窗口", action: #selector(openMainWindow(_:)), keyEquivalent: "")
+        idleToggleHintItem.keyEquivalentModifierMask = [.command, .shift]
+        menu.addItem(idleToggleHintItem)
+        bossKeyItem.keyEquivalentModifierMask = [.command, .shift]
+        menu.addItem(bossKeyItem)
         menu.addItem(withTitle: "在浏览器软件模式打开", action: #selector(openBrowserApp(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "在默认浏览器标签页打开", action: #selector(openBrowserTab(_:)), keyEquivalent: "")
         let trayModeItem = NSMenuItem(title: "默认启动方式", action: nil, keyEquivalent: "")
@@ -399,6 +451,251 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let button = statusItem?.button {
             button.image = statusIcon(symbolName: symbolName, accessibility: statusText)
             button.toolTip = headerText + (problems.first.map { "\n\($0.message)" } ?? "")
+        }
+    }
+
+    // MARK: - Media Keys, Now Playing, Hotkeys & Wake
+
+    private func dispatchMediaCommand(_ action: String, payload: [String: Any] = [:]) {
+        if Thread.isMainThread {
+            mainWindowController.handleNativeMediaCommand(action: action, payload: payload)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.mainWindowController.handleNativeMediaCommand(action: action, payload: payload)
+            }
+        }
+    }
+
+    private func setupRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+
+        let playTarget = center.playCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            self.dispatchMediaCommand("resume")
+            return .success
+        }
+        center.playCommand.isEnabled = true
+
+        let pauseTarget = center.pauseCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            self.dispatchMediaCommand("pause")
+            return .success
+        }
+        center.pauseCommand.isEnabled = true
+
+        let toggleTarget = center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            self.dispatchMediaCommand("toggle")
+            return .success
+        }
+        center.togglePlayPauseCommand.isEnabled = true
+
+        let nextTarget = center.nextTrackCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            self.dispatchMediaCommand("next")
+            return .success
+        }
+        center.nextTrackCommand.isEnabled = true
+
+        let prevTarget = center.previousTrackCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            self.dispatchMediaCommand("prev")
+            return .success
+        }
+        center.previousTrackCommand.isEnabled = true
+
+        let seekTarget = center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let self = self,
+                  let posEvent = event as? MPChangePlaybackPositionCommandEvent else {
+                return .commandFailed
+            }
+            self.dispatchMediaCommand("seek", payload: ["position": max(0.0, posEvent.positionTime)])
+            return .success
+        }
+        center.changePlaybackPositionCommand.isEnabled = true
+
+        remoteCommandTargets = [
+            (center.playCommand, playTarget),
+            (center.pauseCommand, pauseTarget),
+            (center.togglePlayPauseCommand, toggleTarget),
+            (center.nextTrackCommand, nextTarget),
+            (center.previousTrackCommand, prevTarget),
+            (center.changePlaybackPositionCommand, seekTarget),
+        ]
+    }
+
+    private func teardownRemoteCommands() {
+        for (cmd, token) in remoteCommandTargets {
+            cmd.removeTarget(token)
+        }
+        remoteCommandTargets.removeAll()
+        let infoCenter = MPNowPlayingInfoCenter.default()
+        infoCenter.nowPlayingInfo = nil
+        infoCenter.playbackState = .stopped
+    }
+
+    private func updateNowPlaying(_ info: MainWindowController.NowPlayingInfo) {
+        let infoCenter = MPNowPlayingInfoCenter.default()
+        let cmdCenter = MPRemoteCommandCenter.shared()
+
+        if !info.active {
+            infoCenter.nowPlayingInfo = nil
+            infoCenter.playbackState = .stopped
+            cmdCenter.nextTrackCommand.isEnabled = false
+            cmdCenter.previousTrackCommand.isEnabled = false
+
+            nowPlayingTitleItem.isHidden = true
+            nowPlayingToggleItem.isHidden = true
+            nowPlayingNextItem.isHidden = true
+            nowPlayingFocusItem.isHidden = true
+            nowPlayingSeparator.isHidden = true
+            idleToggleHintItem.isHidden = false
+            return
+        }
+
+        let displayTitle = info.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = displayTitle.isEmpty ? "小鼠电视" : displayTitle
+        let playbackRate = info.paused ? 0.0 : (info.rate > 0 ? info.rate : 1.0)
+        var dict: [String: Any] = [
+            MPMediaItemPropertyTitle: resolvedTitle,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: max(0.0, info.position),
+            MPNowPlayingInfoPropertyPlaybackRate: playbackRate,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: info.rate > 0 ? info.rate : 1.0,
+        ]
+        if !info.artist.isEmpty {
+            dict[MPMediaItemPropertyArtist] = info.artist
+        }
+        if info.duration > 0 {
+            dict[MPMediaItemPropertyPlaybackDuration] = info.duration
+        }
+        infoCenter.nowPlayingInfo = dict
+        infoCenter.playbackState = info.paused ? .paused : .playing
+        cmdCenter.nextTrackCommand.isEnabled = !info.isCN
+        cmdCenter.previousTrackCommand.isEnabled = !info.isCN
+
+        let truncated: String
+        if resolvedTitle.count > 26 {
+            truncated = String(resolvedTitle.prefix(25)) + "…"
+        } else {
+            truncated = resolvedTitle
+        }
+        nowPlayingTitleItem.title = "正在播放：\(truncated)"
+        nowPlayingTitleItem.isHidden = false
+        nowPlayingToggleItem.title = info.paused ? "继续播放" : "暂停"
+        nowPlayingToggleItem.isHidden = false
+        nowPlayingNextItem.isHidden = info.isCN
+        nowPlayingFocusItem.isHidden = false
+        nowPlayingSeparator.isHidden = false
+        idleToggleHintItem.isHidden = true
+    }
+
+    private func registerGlobalHotKeys() {
+        var eventSpec = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        let userData = Unmanaged.passUnretained(self).toOpaque()
+        let handler: EventHandlerUPP = { _, event, userData -> OSStatus in
+            guard let event = event, let userData = userData else {
+                return OSStatus(eventNotHandledErr)
+            }
+            var hotKeyID = EventHotKeyID()
+            let status = GetEventParameter(
+                event,
+                EventParamName(kEventParamDirectObject),
+                EventParamType(typeEventHotKeyID),
+                nil,
+                MemoryLayout<EventHotKeyID>.size,
+                nil,
+                &hotKeyID
+            )
+            guard status == noErr, hotKeyID.signature == AppDelegate.hotKeySignature else {
+                return OSStatus(eventNotHandledErr)
+            }
+            let delegate = Unmanaged<AppDelegate>.fromOpaque(userData).takeUnretainedValue()
+            let id = hotKeyID.id
+            DispatchQueue.main.async { [weak delegate] in
+                delegate?.handleGlobalHotKey(id: id)
+            }
+            return noErr
+        }
+
+        let installStatus = InstallEventHandler(
+            GetApplicationEventTarget(),
+            handler,
+            1,
+            &eventSpec,
+            userData,
+            &hotKeyHandlerRef
+        )
+        guard installStatus == noErr else { return }
+
+        let modifiers = UInt32(cmdKey | shiftKey)
+        let ppID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.hotKeyPlayPauseID)
+        RegisterEventHotKey(35, modifiers, ppID, GetApplicationEventTarget(), 0, &playPauseHotKeyRef)
+
+        let bossID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.hotKeyBossKeyID)
+        RegisterEventHotKey(4, modifiers, bossID, GetApplicationEventTarget(), 0, &bossKeyHotKeyRef)
+    }
+
+    private func unregisterGlobalHotKeys() {
+        if let ref = playPauseHotKeyRef {
+            UnregisterEventHotKey(ref)
+            playPauseHotKeyRef = nil
+        }
+        if let ref = bossKeyHotKeyRef {
+            UnregisterEventHotKey(ref)
+            bossKeyHotKeyRef = nil
+        }
+        if let handler = hotKeyHandlerRef {
+            RemoveEventHandler(handler)
+            hotKeyHandlerRef = nil
+        }
+    }
+
+    private func handleGlobalHotKey(id: UInt32) {
+        switch id {
+        case Self.hotKeyPlayPauseID:
+            togglePlayPause(nil)
+        case Self.hotKeyBossKeyID:
+            toggleBossKey(nil)
+        default:
+            break
+        }
+    }
+
+    private func setupWakeObserver() {
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self, !self.isQuitting else { return }
+            self.pollOnce()
+            self.mainWindowController.notifySystemWake()
+        }
+    }
+
+    @objc private func togglePlayPause(_ sender: Any?) {
+        mainWindowController.handleNativeMediaCommand(action: "toggle", payload: [:])
+    }
+
+    @objc private func playNextEpisode(_ sender: Any?) {
+        mainWindowController.handleNativeMediaCommand(action: "next", payload: [:])
+    }
+
+    @objc private func focusPlayerWindow(_ sender: Any?) {
+        mainWindowController.focusActivePlayerWindow()
+    }
+
+    @objc private func toggleBossKey(_ sender: Any?) {
+        let hasVisibleAppWindow = !NSApp.isHidden && NSApp.windows.contains { win in
+            win.isVisible && !win.isMiniaturized && win.styleMask.contains(.titled)
+        }
+        if NSApp.isActive || hasVisibleAppWindow {
+            NSApp.hide(nil)
+        } else {
+            mainWindowController.showAndFocus()
         }
     }
 

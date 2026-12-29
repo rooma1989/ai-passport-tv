@@ -14,6 +14,17 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
 }
 
 final class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    struct NowPlayingInfo {
+        let active: Bool
+        let isCN: Bool
+        let paused: Bool
+        let title: String
+        let artist: String
+        let position: Double
+        let duration: Double
+        let rate: Double
+    }
+
     private let webView: WKWebView
     private var hasLoadedConsole = false
     private var currentConsoleURL: URL?
@@ -29,6 +40,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     var onRequestReloadOrReconnect: (() -> Void)?
     var onOpenBrowserApp: ((Bool) -> Void)?
     var onSetLaunchMode: ((String) -> Void)?
+    var onNowPlayingChanged: ((NowPlayingInfo) -> Void)?
+    private var lastBuiltInNowPlaying: NowPlayingInfo?
     private var currentLaunchMode: String = "native"
 
     private static let macOSBridgeScript = """
@@ -491,9 +504,79 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             if !cmd.isEmpty {
                 cnWindowController?.execRemoteControl(action: cmd, payload: payload)
             }
+        case "nowPlaying":
+            let playing = (body["playing"] as? Bool) ?? false
+            let paused = (body["paused"] as? Bool) ?? !playing
+            let title = (body["title"] as? String) ?? ""
+            let artist = (body["artist"] as? String) ?? ""
+            let position = max(0.0, Self.doubleValue(body["position"]) ?? 0.0)
+            let duration = max(0.0, Self.doubleValue(body["duration"]) ?? 0.0)
+            let rate = max(0.0, Self.doubleValue(body["rate"]) ?? (paused ? 0.0 : 1.0))
+            let info = NowPlayingInfo(
+                active: playing,
+                isCN: false,
+                paused: paused,
+                title: title,
+                artist: artist,
+                position: position,
+                duration: duration,
+                rate: rate
+            )
+            lastBuiltInNowPlaying = info
+            if cnWindowController?.currentPlaybackSummary.active != true {
+                onNowPlayingChanged?(info)
+            }
         default:
             break
         }
+    }
+
+    func handleNativeMediaCommand(action: String, payload: [String: Any]) {
+        if let cn = cnWindowController, cn.isWindowOpen {
+            cn.execRemoteControl(action: action, payload: payload)
+            return
+        }
+        let detail: [String: Any] = [
+            "action": action,
+            "payload": payload,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: detail, options: []),
+              let jsonText = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let js = "window.dispatchEvent(new CustomEvent('rootv-media-key',{detail:\(jsonText)}));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func focusActivePlayerWindow() {
+        if let cn = cnWindowController, cn.isWindowOpen {
+            cn.bringToFront(makeKey: true)
+        } else {
+            showAndFocus()
+        }
+    }
+
+    func notifySystemWake() {
+        webView.evaluateJavaScript(
+            "window.dispatchEvent(new CustomEvent('rootv-system-wake'));",
+            completionHandler: nil
+        )
+    }
+
+    func restoreCNWindowFrameIfPip() {
+        cnWindowController?.restoreNormalFrameIfPip()
+    }
+
+    private static func doubleValue(_ raw: Any?) -> Double? {
+        if let d = raw as? Double { return d.isFinite ? d : nil }
+        if let i = raw as? Int { return Double(i) }
+        if let n = raw as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
+            let d = n.doubleValue
+            return d.isFinite ? d : nil
+        }
+        if let s = raw as? String, let d = Double(s), d.isFinite { return d }
+        return nil
     }
 
     func syncLaunchMode(_ mode: String) {
@@ -574,13 +657,45 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             self?.deliverCNClosed(site: site)
         }
         controller.onPlaybackStateChanged = { [weak self] active, site, title, url, pip, pinned in
-            self?.deliverCNState(active: active, site: site, title: title, url: url, pip: pip, pinned: pinned)
+            guard let self = self else { return }
+            self.deliverCNState(active: active, site: site, title: title, url: url, pip: pip, pinned: pinned)
+            self.emitCNNowPlaying(active: active)
         }
         controller.onTelemetry = { [weak self] info in
-            self?.deliverCNTelemetry(info)
+            guard let self = self else { return }
+            self.deliverCNTelemetry(info)
+            self.emitCNNowPlaying(active: true)
         }
         cnWindowController = controller
         return controller
+    }
+
+    private func emitCNNowPlaying(active: Bool) {
+        if active, let summary = cnWindowController?.currentPlaybackSummary, summary.active {
+            onNowPlayingChanged?(NowPlayingInfo(
+                active: true,
+                isCN: true,
+                paused: summary.paused,
+                title: summary.title,
+                artist: summary.siteLabel,
+                position: summary.position,
+                duration: summary.duration,
+                rate: summary.rate
+            ))
+        } else if let builtIn = lastBuiltInNowPlaying, builtIn.active {
+            onNowPlayingChanged?(builtIn)
+        } else {
+            onNowPlayingChanged?(NowPlayingInfo(
+                active: false,
+                isCN: false,
+                paused: true,
+                title: "",
+                artist: "",
+                position: 0.0,
+                duration: 0.0,
+                rate: 0.0
+            ))
+        }
     }
 
     private func openCNWindow(site: String, url: URL, title: String, isLogin: Bool) {

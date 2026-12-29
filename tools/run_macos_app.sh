@@ -40,6 +40,8 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
         -target "${ARCH}-apple-macosx12.0" \
         -framework Cocoa \
         -framework WebKit \
+        -framework MediaPlayer \
+        -framework Carbon \
         "$APP_SOURCE_DIR/main.swift" \
         "$APP_SOURCE_DIR/AppDelegate.swift" \
         "$APP_SOURCE_DIR/ControlClient.swift" \

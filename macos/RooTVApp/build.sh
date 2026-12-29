@@ -81,6 +81,8 @@ swiftc -O \
     -target "${ARCH}-apple-macosx12.0" \
     -framework Cocoa \
     -framework WebKit \
+    -framework MediaPlayer \
+    -framework Carbon \
     -o "$MACOS_DIR/RooTV" \
     "${SWIFT_SOURCES[@]}"
 

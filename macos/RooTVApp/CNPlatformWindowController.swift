@@ -76,6 +76,16 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
     private var watchdogWorkItem: DispatchWorkItem?
     private var earlyTheaterWorkItem: DispatchWorkItem?
 
+    var currentPlaybackSummary: (active: Bool, title: String, siteLabel: String, paused: Bool, position: Double, duration: Double, rate: Double) = (
+        active: false,
+        title: "",
+        siteLabel: "",
+        paused: true,
+        position: 0.0,
+        duration: 0.0,
+        rate: 1.0
+    )
+
     var onSessionSync: ((String, Bool, String) -> Void)?
     var onFavorite: ((String, String, String) -> Void)?
     var onWindowClosed: ((String) -> Void)?
@@ -438,6 +448,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         window.minSize = NSSize(width: 820, height: 540)
         window.isReleasedWhenClosed = false
         window.center()
+        window.setFrameAutosaveName("RooTVCNPlatformWindow")
         window.collectionBehavior.insert(.fullScreenPrimary)
 
         super.init(window: window)
@@ -667,8 +678,18 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         theaterMode = !isLogin && isWatchPage
         lastSyncedLoggedIn = nil
         let label = Self.siteLabels[site] ?? site
+        let displayTitle = title.isEmpty ? label : title
         siteBadge.stringValue = label
-        titleLabel.stringValue = title.isEmpty ? label : title
+        titleLabel.stringValue = displayTitle
+        currentPlaybackSummary = (
+            active: !isLogin,
+            title: isLogin ? "" : displayTitle,
+            siteLabel: label,
+            paused: isLogin,
+            position: 0.0,
+            duration: 0.0,
+            rate: 1.0
+        )
         window?.title = "小鼠电视 · \(label)" + (title.isEmpty ? "" : " - \(title)")
         statusLabel.stringValue = isLogin ? "请在页面右上角点击登录并扫码，登录成功后会自动同步" : (theaterMode ? "纯净剧场模式 · 支持 VIP 1080P/4K" : "支持 VIP 1080P/4K 完整播放")
         favButton.isHidden = isLogin
@@ -838,6 +859,12 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
     func togglePipFromHost() {
         guard window?.isVisible == true, !isLoginMode else { return }
         setPipMode(!pipMode)
+    }
+
+    func restoreNormalFrameIfPip() {
+        if pipMode {
+            setPipMode(false, animated: false)
+        }
     }
 
     func closeFromHost() {
@@ -1047,7 +1074,17 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
               ".rootv-theater-player { position: fixed !important; inset: 0 !important; left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; z-index: 2147483000 !important; margin: 0 !important; padding: 0 !important; background: #000 !important; }" +
               ".rootv-theater-player video { transform: translateZ(0); -webkit-backface-visibility: hidden; backface-visibility: hidden; }" +
               ".rootv-theater-ancestor { transform: none !important; filter: none !important; contain: none !important; overflow: visible !important; z-index: auto !important; }" +
-              ".rootv-theater-hide { visibility: hidden !important; pointer-events: none !important; }";
+              ".rootv-theater-hide { visibility: hidden !important; pointer-events: none !important; }" +
+              "[class*='download-app']:not([class*='login']):not([class*='passport']):not([class*='auth']):not([class*='captcha']):not([class*='qrcode'])," +
+              "[class*='download_app']:not([class*='login']):not([class*='passport']):not([class*='auth']):not([class*='captcha']):not([class*='qrcode'])," +
+              "[class*='app-guide']:not([class*='login']):not([class*='passport']):not([class*='auth']):not([class*='captcha']):not([class*='qrcode'])," +
+              "[class*='qr-float']:not([class*='login']):not([class*='passport']):not([class*='auth']):not([class*='captcha']):not([class*='qrcode'])," +
+              "[class*='vip-banner']:not([class*='login']):not([class*='passport']):not([class*='auth']):not([class*='captcha']):not([class*='qrcode'])," +
+              "[class*='client-guide']:not([class*='login']):not([class*='passport']):not([class*='auth']):not([class*='captcha']):not([class*='qrcode'])," +
+              "[class*='open-app-banner']:not([class*='login']):not([class*='passport']):not([class*='auth']):not([class*='captcha']):not([class*='qrcode'])," +
+              "[class*='float-download']:not([class*='login']):not([class*='passport']):not([class*='auth']):not([class*='captcha']):not([class*='qrcode'])," +
+              ".txp_ad_skip," +
+              "#yk-download-banner { display: none !important; visibility: hidden !important; pointer-events: none !important; }";
             (document.head || document.documentElement).appendChild(style);
           }
           function isOverlaySafe(el) {
@@ -1300,6 +1337,16 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
                 guard let u = webView.url, let s = u.scheme?.lowercased(), s == "http" || s == "https" else { return nil }
                 return u.absoluteString
             }()
+            let siteLabel = Self.siteLabels[currentSite] ?? currentSite
+            currentPlaybackSummary = (
+                active: true,
+                title: titleLabel.stringValue,
+                siteLabel: siteLabel,
+                paused: paused,
+                position: position,
+                duration: duration,
+                rate: rate
+            )
             onTelemetry?([
                 "site": currentSite,
                 "title": titleLabel.stringValue,
@@ -1425,6 +1472,15 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         removeTheaterCSS()
         webView.stopLoading()
         webView.loadHTMLString("", baseURL: nil)
+        currentPlaybackSummary = (
+            active: false,
+            title: "",
+            siteLabel: "",
+            paused: true,
+            position: 0.0,
+            duration: 0.0,
+            rate: 1.0
+        )
         notifyPlaybackState(active: false)
         onWindowClosed?(currentSite)
     }
@@ -1488,6 +1544,9 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         if let t = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
             titleLabel.stringValue = t
             if !isLoginMode && window?.isVisible == true {
+                currentPlaybackSummary.title = t
+                currentPlaybackSummary.siteLabel = Self.siteLabels[currentSite] ?? currentSite
+                currentPlaybackSummary.active = true
                 notifyPlaybackState(active: true)
             }
         }
