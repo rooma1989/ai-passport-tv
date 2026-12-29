@@ -1,6 +1,13 @@
 import Cocoa
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private enum LaunchMode: String {
+        case native = "native"
+        case browserApp = "browser_app"
+    }
+
+    private static let launchModeDefaultsKey = "rootv.launchMode"
+
     private let client: ControlClient
     private let coreManager: CoreManager
     private let mainWindowController: MainWindowController
@@ -9,7 +16,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private let statusHeaderItem = NSMenuItem(title: "小鼠电视 · 正在启动…", action: nil, keyEquivalent: "")
     private let statusProblemItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let menuModeNativeItem = NSMenuItem(title: "原生软件窗口", action: #selector(selectNativeLaunchMode(_:)), keyEquivalent: "")
+    private let menuModeBrowserItem = NSMenuItem(title: "浏览器软件模式（独立窗口）", action: #selector(selectBrowserLaunchMode(_:)), keyEquivalent: "")
+    private let trayModeNativeItem = NSMenuItem(title: "原生软件窗口", action: #selector(selectNativeLaunchMode(_:)), keyEquivalent: "")
+    private let trayModeBrowserItem = NSMenuItem(title: "浏览器软件模式（独立窗口）", action: #selector(selectBrowserLaunchMode(_:)), keyEquivalent: "")
     private var statusMenu: NSMenu?
+
+    private var savedLaunchMode: LaunchMode
+    private var sessionLaunchModeOverride: LaunchMode?
+    private var effectiveLaunchMode: LaunchMode {
+        sessionLaunchModeOverride ?? savedLaunchMode
+    }
+    private var didAutoOpenBrowserOnLaunch = false
+    private var isOpeningBrowserApp = false
 
     private var pollTimer: Timer?
     private var lastStatus: CoreStatus?
@@ -24,6 +43,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let devMode = args.contains("--dev") || !(env["ROOTV_DEV_CORE"] ?? "").isEmpty
         let resolved = CoreManager.resolveDataDir(arguments: args, environment: env)
 
+        let rawSaved = UserDefaults.standard.string(forKey: Self.launchModeDefaultsKey) ?? ""
+        self.savedLaunchMode = LaunchMode(rawValue: rawSaved) ?? .native
+        if args.contains("--browser") || args.contains("--browser-app") {
+            self.sessionLaunchModeOverride = .browserApp
+        } else if args.contains("--native") {
+            self.sessionLaunchModeOverride = .native
+        }
+
         self.client = ControlClient(dataDir: resolved.url, explicitDataDir: resolved.explicit)
         self.coreManager = CoreManager(client: self.client, devMode: devMode)
         self.mainWindowController = MainWindowController()
@@ -35,6 +62,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.mainWindowController.onRequestReloadOrReconnect = { [weak self] in
             self?.attemptLoadConsoleLink()
         }
+        self.mainWindowController.onOpenBrowserApp = { [weak self] asApp in
+            self?.openInBrowser(asAppWindow: asApp, userInitiated: true)
+        }
+        self.mainWindowController.onSetLaunchMode = { [weak self] raw in
+            guard let self = self, let mode = LaunchMode(rawValue: raw) else { return }
+            self.applyLaunchMode(mode, openNow: true)
+        }
+        self.mainWindowController.syncLaunchMode(self.savedLaunchMode.rawValue)
         self.coreManager.onUnexpectedExit = { [weak self] code in
             guard let self = self, !self.isQuitting else { return }
             self.lastCoreExitCode = code
@@ -54,7 +89,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMainMenu()
         buildStatusItem()
-        mainWindowController.showAndFocus()
+        syncLaunchModeMenus()
+        if effectiveLaunchMode == .native {
+            mainWindowController.showAndFocus()
+        }
 
         Task { [weak self] in
             guard let self = self else { return }
@@ -66,7 +104,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        mainWindowController.showAndFocus()
+        if flag || effectiveLaunchMode == .native {
+            mainWindowController.showAndFocus()
+        } else {
+            openInBrowser(asAppWindow: true, userInitiated: true)
+        }
         return true
     }
 
@@ -120,7 +162,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.lastCoreExitCode = nil
                     self.lastStatus = status
                     self.updateStatusUI(status: status)
-                    if !self.mainWindowController.isConsoleLoaded {
+                    if self.effectiveLaunchMode == .browserApp && !self.didAutoOpenBrowserOnLaunch {
+                        self.didAutoOpenBrowserOnLaunch = true
+                        self.openInBrowser(asAppWindow: true, userInitiated: false)
+                    } else if self.effectiveLaunchMode == .native && !self.mainWindowController.isConsoleLoaded {
                         self.attemptLoadConsoleLink()
                     }
                 }
@@ -181,7 +226,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let fileMenuItem = NSMenuItem()
         mainMenu.addItem(fileMenuItem)
         let fileMenu = NSMenu(title: "文件")
-        fileMenu.addItem(withTitle: "打开主窗口", action: #selector(openMainWindow(_:)), keyEquivalent: "n")
+        fileMenu.addItem(withTitle: "打开原生窗口", action: #selector(openMainWindow(_:)), keyEquivalent: "n")
+        let browserAppItem = NSMenuItem(title: "在浏览器软件模式打开", action: #selector(openBrowserApp(_:)), keyEquivalent: "B")
+        browserAppItem.keyEquivalentModifierMask = [.command, .shift]
+        fileMenu.addItem(browserAppItem)
+        fileMenu.addItem(withTitle: "在默认浏览器标签页打开", action: #selector(openBrowserTab(_:)), keyEquivalent: "")
+        fileMenu.addItem(.separator())
+        let modeMenuItem = NSMenuItem(title: "默认启动方式", action: nil, keyEquivalent: "")
+        let modeSubmenu = NSMenu(title: "默认启动方式")
+        modeSubmenu.addItem(menuModeNativeItem)
+        modeSubmenu.addItem(menuModeBrowserItem)
+        modeMenuItem.submenu = modeSubmenu
+        fileMenu.addItem(modeMenuItem)
+        fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         fileMenuItem.submenu = fileMenu
 
@@ -267,7 +324,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(statusProblemItem)
 
         menu.addItem(.separator())
-        menu.addItem(withTitle: "打开小鼠电视窗口", action: #selector(openMainWindow(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "打开小鼠电视原生窗口", action: #selector(openMainWindow(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "在浏览器软件模式打开", action: #selector(openBrowserApp(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "在默认浏览器标签页打开", action: #selector(openBrowserTab(_:)), keyEquivalent: "")
+        let trayModeItem = NSMenuItem(title: "默认启动方式", action: nil, keyEquivalent: "")
+        let trayModeSubmenu = NSMenu(title: "默认启动方式")
+        trayModeSubmenu.addItem(trayModeNativeItem)
+        trayModeSubmenu.addItem(trayModeBrowserItem)
+        trayModeItem.submenu = trayModeSubmenu
+        menu.addItem(trayModeItem)
         menu.addItem(withTitle: "手机遥控二维码…", action: #selector(openPhoneQR(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "设置一台电视（刷固件）…", action: #selector(openFlasher(_:)), keyEquivalent: "")
         menu.addItem(.separator())
@@ -369,6 +434,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindowController.showAndFocus()
         if !mainWindowController.isConsoleLoaded {
             attemptLoadConsoleLink()
+        }
+    }
+
+    @objc private func openBrowserApp(_ sender: Any?) {
+        openInBrowser(asAppWindow: true, userInitiated: true)
+    }
+
+    @objc private func openBrowserTab(_ sender: Any?) {
+        openInBrowser(asAppWindow: false, userInitiated: true)
+    }
+
+    @objc private func selectNativeLaunchMode(_ sender: Any?) {
+        applyLaunchMode(.native, openNow: true)
+    }
+
+    @objc private func selectBrowserLaunchMode(_ sender: Any?) {
+        applyLaunchMode(.browserApp, openNow: true)
+    }
+
+    private func applyLaunchMode(_ mode: LaunchMode, openNow: Bool) {
+        savedLaunchMode = mode
+        sessionLaunchModeOverride = nil
+        UserDefaults.standard.set(mode.rawValue, forKey: Self.launchModeDefaultsKey)
+        syncLaunchModeMenus()
+        mainWindowController.syncLaunchMode(mode.rawValue)
+        guard openNow else { return }
+        if mode == .browserApp {
+            openInBrowser(asAppWindow: true, userInitiated: true)
+        } else {
+            openMainWindow(nil)
+        }
+    }
+
+    private func syncLaunchModeMenus() {
+        let isNative = savedLaunchMode == .native
+        menuModeNativeItem.state = isNative ? .on : .off
+        menuModeBrowserItem.state = isNative ? .off : .on
+        trayModeNativeItem.state = isNative ? .on : .off
+        trayModeBrowserItem.state = isNative ? .off : .on
+    }
+
+    private func openInBrowser(asAppWindow: Bool, userInitiated: Bool) {
+        guard !isOpeningBrowserApp, !isQuitting else { return }
+        isOpeningBrowserApp = true
+        Task { [weak self] in
+            guard let self = self else { return }
+            defer {
+                Task { @MainActor in
+                    self.isOpeningBrowserApp = false
+                }
+            }
+            var linkURL: URL?
+            var lastError: Error?
+            for attempt in 0..<2 {
+                do {
+                    linkURL = try await self.client.fetchConsoleLink()
+                    break
+                } catch {
+                    lastError = error
+                    if attempt == 0 {
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    }
+                }
+            }
+            if let url = linkURL {
+                await MainActor.run {
+                    _ = MainWindowController.openInBrowser(url, asAppWindow: asAppWindow)
+                }
+            } else if userInitiated {
+                let message = lastError?.localizedDescription ?? "电视服务尚未就绪，请稍后再试。"
+                await MainActor.run {
+                    self.showAlert(
+                        title: "无法打开浏览器模式",
+                        message: message,
+                        style: .warning
+                    )
+                }
+            }
         }
     }
 

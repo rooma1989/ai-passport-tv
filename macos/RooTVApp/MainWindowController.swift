@@ -18,6 +18,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     private var hasLoadedConsole = false
     private var currentConsoleURL: URL?
     private var sniffWindowController: WebSniffWindowController?
+    private var cnWindowController: CNPlatformWindowController?
     private var isPipActive = false
     private var pendingPipAspect: Double?
     private var savedPrePipFrame: NSRect?
@@ -26,6 +27,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
 
     var onOpenPhoneQR: (() -> Void)?
     var onRequestReloadOrReconnect: (() -> Void)?
+    var onOpenBrowserApp: ((Bool) -> Void)?
+    var onSetLaunchMode: ((String) -> Void)?
+    private var currentLaunchMode: String = "native"
 
     private static let macOSBridgeScript = """
     (function() {
@@ -173,6 +177,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if let cn = cnWindowController, cn.isWindowOpen {
+            cn.bringToFront(makeKey: true)
+        }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        keepCNPlayerAboveMain()
+    }
+
+    func windowDidBecomeMain(_ notification: Notification) {
+        keepCNPlayerAboveMain()
+    }
+
+    private func keepCNPlayerAboveMain() {
+        guard let mainWin = window, let cn = cnWindowController else { return }
+        DispatchQueue.main.async { [weak mainWin, weak cn] in
+            guard let mainWin = mainWin else { return }
+            cn?.orderAboveIfVisible(mainWindow: mainWin)
+        }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -423,9 +446,209 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
                 return
             }
             openWebSniffWindow(url: targetURL)
+        case "openBrowserApp":
+            let asApp = !(body["tab"] as? Bool ?? false)
+            onOpenBrowserApp?(asApp)
+        case "setLaunchMode":
+            if let mode = body["mode"] as? String {
+                onSetLaunchMode?(mode)
+            }
+        case "openCNPlayer":
+            guard let site = body["site"] as? String,
+                  let suffix = Self.cnDomainSuffix[site],
+                  let raw = body["url"] as? String,
+                  let targetURL = URL(string: raw),
+                  let scheme = targetURL.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https",
+                  let host = targetURL.host?.lowercased(),
+                  host == suffix || host.hasSuffix("." + suffix) else {
+                return
+            }
+            let title = (body["title"] as? String) ?? ""
+            openCNWindow(site: site, url: targetURL, title: title, isLogin: false)
+        case "openCNLogin":
+            guard let site = body["site"] as? String,
+                  let loginURLString = Self.cnLoginURL[site],
+                  let loginURL = URL(string: loginURLString) else {
+                return
+            }
+            openCNWindow(site: site, url: loginURL, title: "扫码登录", isLogin: true)
+        case "clearCNCookies":
+            guard let site = body["site"] as? String,
+                  Self.cnDomainSuffix[site] != nil else {
+                return
+            }
+            ensureCNWindowController().clearCookies(for: site)
+        case "focusCNPlayer":
+            cnWindowController?.bringToFront(makeKey: true)
+        case "toggleCNPip":
+            cnWindowController?.togglePipFromHost()
+        case "closeCNPlayer":
+            cnWindowController?.closeFromHost()
+        case "controlCNPlayer":
+            let cmd = (body["cmd"] as? String) ?? (body["action"] as? String) ?? ""
+            let payload = (body["payload"] as? [String: Any]) ?? [:]
+            if !cmd.isEmpty {
+                cnWindowController?.execRemoteControl(action: cmd, payload: payload)
+            }
         default:
             break
         }
+    }
+
+    func syncLaunchMode(_ mode: String) {
+        currentLaunchMode = mode
+        guard let data = try? JSONSerialization.data(withJSONObject: ["mode": mode], options: []),
+              let jsonText = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let escapedMode = mode.replacingOccurrences(of: "\"", with: "")
+        let js = "window.__rootvLaunchMode=\"\(escapedMode)\";window.dispatchEvent(new CustomEvent('rootv-launch-mode',{detail:\(jsonText)}));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    @discardableResult
+    static func openInBrowser(_ url: URL, asAppWindow: Bool) -> String {
+        guard asAppWindow else {
+            NSWorkspace.shared.open(url)
+            return "默认浏览器"
+        }
+        let chromiumBrowsers: [(String, String)] = [
+            ("com.google.Chrome", "Google Chrome"),
+            ("com.microsoft.edgemac", "Microsoft Edge"),
+            ("com.brave.Browser", "Brave"),
+            ("org.chromium.Chromium", "Chromium"),
+            ("com.vivaldi.Vivaldi", "Vivaldi"),
+        ]
+        for (bundleID, name) in chromiumBrowsers {
+            guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
+                  let execURL = Bundle(url: appURL)?.executableURL else {
+                continue
+            }
+            let proc = Process()
+            proc.executableURL = execURL
+            proc.arguments = ["--app=\(url.absoluteString)", "--window-size=1360,860"]
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
+            do {
+                try proc.run()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                        .first?
+                        .activate(options: [.activateIgnoringOtherApps])
+                }
+                return name
+            } catch {
+                continue
+            }
+        }
+        NSWorkspace.shared.open(url)
+        return "默认浏览器"
+    }
+
+    private static let cnDomainSuffix: [String: String] = [
+        "qq": "qq.com",
+        "youku": "youku.com",
+        "iqiyi": "iqiyi.com",
+        "mgtv": "mgtv.com",
+    ]
+    private static let cnLoginURL: [String: String] = [
+        "qq": "https://v.qq.com/",
+        "youku": "https://www.youku.com/",
+        "iqiyi": "https://www.iqiyi.com/",
+        "mgtv": "https://www.mgtv.com/",
+    ]
+
+    private func ensureCNWindowController() -> CNPlatformWindowController {
+        if let existing = cnWindowController {
+            return existing
+        }
+        let controller = CNPlatformWindowController()
+        controller.onSessionSync = { [weak self] site, loggedIn, netscape in
+            self?.deliverCNSession(site: site, loggedIn: loggedIn, netscape: netscape)
+        }
+        controller.onFavorite = { [weak self] site, url, title in
+            self?.deliverCNFavorite(site: site, url: url, title: title)
+        }
+        controller.onWindowClosed = { [weak self] site in
+            self?.deliverCNClosed(site: site)
+        }
+        controller.onPlaybackStateChanged = { [weak self] active, site, title, url, pip, pinned in
+            self?.deliverCNState(active: active, site: site, title: title, url: url, pip: pip, pinned: pinned)
+        }
+        controller.onTelemetry = { [weak self] info in
+            self?.deliverCNTelemetry(info)
+        }
+        cnWindowController = controller
+        return controller
+    }
+
+    private func openCNWindow(site: String, url: URL, title: String, isLogin: Bool) {
+        ensureCNWindowController().open(site: site, url: url, title: title, isLogin: isLogin)
+    }
+
+    private func deliverCNSession(site: String, loggedIn: Bool, netscape: String) {
+        let payload: [String: Any] = [
+            "site": site,
+            "logged_in": loggedIn,
+            "cookies_netscape": netscape,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+              let jsonText = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let js = "window.dispatchEvent(new CustomEvent('rootv-cnplat-session',{detail:\(jsonText)}));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func deliverCNFavorite(site: String, url: String, title: String) {
+        let payload: [String: Any] = [
+            "site": site,
+            "url": url,
+            "title": title,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+              let jsonText = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let js = "window.dispatchEvent(new CustomEvent('rootv-cnplat-fav',{detail:\(jsonText)}));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func deliverCNClosed(site: String) {
+        let payload: [String: Any] = ["site": site]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+              let jsonText = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let js = "window.dispatchEvent(new CustomEvent('rootv-cnplat-closed',{detail:\(jsonText)}));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func deliverCNState(active: Bool, site: String, title: String, url: String, pip: Bool, pinned: Bool) {
+        let payload: [String: Any] = [
+            "active": active,
+            "site": site,
+            "title": title,
+            "url": url,
+            "pip": pip,
+            "pinned": pinned,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+              let jsonText = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let js = "window.dispatchEvent(new CustomEvent('rootv-cnplat-state',{detail:\(jsonText)}));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func deliverCNTelemetry(_ info: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: info, options: []),
+              let jsonText = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let js = "window.dispatchEvent(new CustomEvent('rootv-cnplat-telemetry',{detail:\(jsonText)}));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
     private func openWebSniffWindow(url: URL) {
@@ -534,6 +757,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         if let win = window {
             updateFullScreenClass(win.styleMask.contains(.fullScreen))
         }
+        syncLaunchMode(currentLaunchMode)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

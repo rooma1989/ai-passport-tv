@@ -45,6 +45,7 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
         "$APP_SOURCE_DIR/ControlClient.swift" \
         "$APP_SOURCE_DIR/MainWindowController.swift" \
         "$APP_SOURCE_DIR/WebSniffWindowController.swift" \
+        "$APP_SOURCE_DIR/CNPlatformWindowController.swift" \
         "$APP_SOURCE_DIR/PhoneQRWindowController.swift"
     echo "run_macos_app.sh --check: PASS (swiftc typecheck ok)"
     exit 0

@@ -72,6 +72,7 @@ SWIFT_SOURCES=(
     "$SCRIPT_DIR/ControlClient.swift"
     "$SCRIPT_DIR/MainWindowController.swift"
     "$SCRIPT_DIR/WebSniffWindowController.swift"
+    "$SCRIPT_DIR/CNPlatformWindowController.swift"
     "$SCRIPT_DIR/PhoneQRWindowController.swift"
 )
 
