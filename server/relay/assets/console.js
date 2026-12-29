@@ -141,6 +141,7 @@ const IC = {
   r10: '<path d="M4.8 14.3a7.8 7.8 0 1 0 2.5-8.4" stroke-width="2"/><path d="M7.8 2.8 7.2 6l3.3.7" stroke-width="2"/><text x="12.5" y="15.3" font-size="7.4" font-weight="800" text-anchor="middle" fill="currentColor" stroke="none">10</text>',
   f10: '<path d="M19.2 14.3a7.8 7.8 0 1 1-2.5-8.4" stroke-width="2"/><path d="M16.2 2.8l.6 3.2-3.3.7" stroke-width="2"/><text x="11.5" y="15.3" font-size="7.4" font-weight="800" text-anchor="middle" fill="currentColor" stroke="none">10</text>',
   pip: '<rect x="3" y="4.8" width="18" height="14.4" rx="3.2" stroke-width="2"/><rect x="11.4" y="10.6" width="7.2" height="6.2" rx="1.8" fill="currentColor" stroke="none"/>',
+  pin: '<path d="M12 17v5M8 4h8l-1 6 3 3v2H6v-2l3-3z"/>',
   shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
   chart: '<path d="M4 20V4M4 20h16"/><path d="M7 15l4-5 3 3 5-6"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.3-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.9.8 3.1 2.6 3.5 5.2"/>',
@@ -1848,11 +1849,14 @@ function renderScreen() {
       nm = pc.name || "这台电脑";
       ti = "去「首页」「直播」或「片库」点内容，选择播放到电脑";
     } else {
+      if (st.cn && st.name) grp = st.name;
       nm = st.title || st.name || "正在播放";
       const tags = [];
       if (st.paused) tags.push("已暂停");
       if (st.fullscreen) tags.push("全屏");
       else if (st.big) tags.push("放大");
+      if (st.cn && st.pip) tags.push("画中画");
+      if (st.cn && st.pinned) tags.push("已置顶");
       if (st.rate && Math.abs(st.rate - 1) > 0.05) tags.push(rateLabel(st.rate));
       const detail = st.subtitle || (st.episode ? "第 " + st.episode + (st.total ? " / " + st.total : "") + " 集" : "");
       ti = [tags.join(" · "), detail].filter(Boolean).join(" · ");
@@ -1910,9 +1914,19 @@ function renderPlayer() {
     $("rPcFull").disabled = !playing;
     $("rPcFull").setAttribute("aria-pressed", String(!!(playing && st.fullscreen)));
     $("rPcFullT").textContent = playing && st.fullscreen ? "退出全屏" : "全屏";
-    $("rPcBig").disabled = !playing;
+    const isCN = playing && !!st.cn;
+    $("rPcBig").hidden = isCN;
+    $("rPcBig").disabled = !playing || isCN;
     $("rPcBig").setAttribute("aria-pressed", String(!!(playing && st.big)));
     $("rPcBigT").textContent = playing && st.big ? "还原窗口" : "放大窗口";
+    $("rPcPip").hidden = !isCN;
+    $("rPcPip").disabled = !isCN;
+    $("rPcPip").setAttribute("aria-pressed", String(!!(isCN && st.pip)));
+    $("rPcPipT").textContent = isCN && st.pip ? "退出画中画" : "画中画";
+    $("rPcPin").hidden = !isCN;
+    $("rPcPin").disabled = !isCN;
+    $("rPcPin").setAttribute("aria-pressed", String(!!(isCN && st.pinned)));
+    $("rPcPinT").textContent = isCN && st.pinned ? "取消置顶" : "置顶";
     $("rPcMute").disabled = !online;
     $("rPcMute").setAttribute("aria-pressed", String(!!(online && st.muted)));
     $("rPcMuteT").textContent = online && st.muted ? "取消静音" : "静音";
@@ -2054,6 +2068,16 @@ $("rPcBig").onclick = () => {
   const st = (remotePcInfo() && remotePcInfo().state) || {};
   const want = !st.big;
   sendPcCmd("big", { on: want }, want ? "已放大电脑窗口" : "已还原电脑窗口");
+};
+$("rPcPip").onclick = () => {
+  const st = (remotePcInfo() && remotePcInfo().state) || {};
+  const want = !st.pip;
+  sendPcCmd("pip", { on: want }, want ? "已开启电脑画中画" : "已退出电脑画中画");
+};
+$("rPcPin").onclick = () => {
+  const st = (remotePcInfo() && remotePcInfo().state) || {};
+  const want = !st.pinned;
+  sendPcCmd("pin", { on: want }, want ? "已置顶电脑播放窗" : "已取消置顶");
 };
 $("rPcMute").onclick = () => {
   const st = (remotePcInfo() && remotePcInfo().state) || {};
@@ -3206,6 +3230,20 @@ function shouldPrereadNext(pos, dur, alreadyId, nextId) {
   if (!nextId || nextId === alreadyId || !(dur >= 60)) return false;
   return (dur - pos <= 150) || (pos / dur >= 0.8);
 }
+function shouldSkipIntro(pos, dur, introSec, alreadySkipped) {
+  const intro = Number(introSec) || 0;
+  if (intro <= 0 || alreadySkipped) return 0;
+  if (!(pos >= 0 && pos < intro - 1)) return 0;
+  if (dur > 0 && !(intro < dur - 15)) return 0;
+  return intro;
+}
+function shouldTriggerOutro(pos, dur, outroSec, hasNext, alreadyTriggered) {
+  const outro = Number(outroSec) || 0;
+  if (outro <= 0 || !hasNext || alreadyTriggered) return false;
+  if (!(dur > outro + 30)) return false;
+  const rem = dur - pos;
+  return rem <= outro && rem > 1;
+}
 // ---- 单剧偏好记忆的纯函数到此 ----
 function loadShowPrefs() {
   try {
@@ -3219,6 +3257,57 @@ function saveShowPref(w, patch) {
   if (!key) return;
   showPrefs = prefPut(showPrefs, key, patch, Date.now());
   lsSet("rootv.showPrefs", JSON.stringify(showPrefs));
+}
+function showIntroSec(w) {
+  const n = Number(prefGet(showPrefs, watchPrefKey(w || watching), "intro"));
+  return Number.isFinite(n) ? Math.max(0, Math.min(600, Math.round(n))) : 0;
+}
+function showOutroSec(w) {
+  const n = Number(prefGet(showPrefs, watchPrefKey(w || watching), "outro"));
+  return Number.isFinite(n) ? Math.max(0, Math.min(600, Math.round(n))) : 0;
+}
+function showSubsOffset(w) {
+  const n = Number(prefGet(showPrefs, watchPrefKey(w || watching), "subsOffset"));
+  return Number.isFinite(n) ? Math.max(-30, Math.min(30, Math.round(n * 10) / 10)) : 0;
+}
+function setIntroSkip(sec) {
+  if (!watching) return;
+  const v = Math.max(0, Math.min(600, Math.round(Number(sec) || 0)));
+  if (!watchPrefKey(watching)) { toast("当前节目不支持记住跳过设置", true); return; }
+  saveShowPref(watching, { intro: v });
+  watching._introSkipped = v > 0 && pcPos() >= v - 1;
+  pcOsd("fwd", v > 0 ? "跳过片头：" + clock(v) : "跳过片头：关");
+  renderPc();
+}
+function setOutroSkip(sec) {
+  if (!watching) return;
+  const v = Math.max(0, Math.min(600, Math.round(Number(sec) || 0)));
+  if (!watchPrefKey(watching)) { toast("当前节目不支持记住跳过设置", true); return; }
+  saveShowPref(watching, { outro: v });
+  const dur = watching.duration || 0;
+  watching._outroTriggered = v > 0 && dur > 0 && dur - pcPos() <= v + 1;
+  pcOsd("fwd", v > 0 ? "片尾切集：剩 " + v + "s" : "片尾切集：关");
+  renderPc();
+}
+function checkAutoSkip() {
+  if (!watching || watching.kind !== "video" || !watching.seekable || watching.seeking != null || watching.preview != null) return;
+  const v = $("watchVideo"), p = watching.player;
+  if (v.paused || v.ended) return;
+  if (p && p.vod && (!p.ready || p.needSeek)) return;
+  if (p && !p.vod && !p.started) return;
+  const pos = pcPos(), dur = watching.duration || 0;
+  const intro = shouldSkipIntro(pos, dur, showIntroSec(watching), watching._introSkipped);
+  if (intro > 0) {
+    watching._introSkipped = true;
+    pcSeek(intro, true);
+    pcOsd("fwd", "已跳过片头 " + clock(intro));
+    return;
+  }
+  const next = nextPart();
+  if (next && $("pcUpNext").hidden && shouldTriggerOutro(pos, dur, showOutroSec(watching), true, watching._outroTriggered)) {
+    watching._outroTriggered = true;
+    showUpNext(next);
+  }
 }
 function savedRate(w) {
   const per = Number(prefGet(showPrefs, watchPrefKey(w || watching), "rate"));
@@ -3774,7 +3863,7 @@ function openFailed() {
   if (!watching) $("pcwin").hidden = true;
 }
 // 不管哪种播放器，出画面了就收起遮罩和封面。
-$("watchVideo").addEventListener("playing", () => { if (watching) switched(); });
+$("watchVideo").addEventListener("playing", () => { if (watching) { switched(); checkAutoSkip(); } });
 $("watchVideo").addEventListener("canplay", () => {
   if (!watching) return;
   const v = $("watchVideo");
@@ -4236,31 +4325,38 @@ function endCard(id, choice, label) {
   card.setAttribute("aria-label", (label || choice.label || "") + "：" + (choice.title || ""));
   card.onclick = () => { hideUpNext(); choice.go(); };
 }
-function showEnd(prev, next) {
+function showEnd(prev, next, opts) {
+  const outro = !!(opts && opts.outro);
   hideUpNext();
-  endCard("pcEndPrev", prev, prev && prev.label);
-  endCard("pcEndNext", next, next ? "接下来 · " + (next.label || "下一个") : "");
+  const box = $("pcUpNext");
+  box.classList.toggle("upnext-card", outro);
+  box.setAttribute("aria-label", outro ? "即将播放下一集" : "放完了");
+  endCard("pcEndPrev", outro ? null : prev, prev && prev.label);
+  endCard("pcEndNext", next, next ? (outro ? "即将播放 · " : "接下来 · ") + (next.label || "下一个") : "");
   $("pcEndCount").hidden = !next;
   $("pcEndActs").hidden = !next;
-  $("pcUpNext").hidden = false;
+  $("pcUpNextKick").textContent = outro ? "秒后播放下一集" : "秒后播放下一个";
+  box.hidden = false;
   let left = UPNEXT_S;
   const ring = $("pcUpNextRing");
   const draw = () => { $("pcUpNextN").textContent = left; ring.style.strokeDashoffset = String(106.8 * (1 - left / UPNEXT_S)); };
   ring.style.transition = "none"; draw(); void ring.getBoundingClientRect(); ring.style.transition = "";
-  upNext = { next, timer: next ? setInterval(() => {
+  upNext = { next, outro, timer: next ? setInterval(() => {
     left -= 1;
     if (left <= 0) { hideUpNext(); next.go(); return; }
     draw();
   }, 1000) : 0 };
   pcActive();
-  (next ? $("pcEndNext") : $("pcEndReplay")).focus({ preventScroll: true });
+  if (!outro) (next ? $("pcEndNext") : $("pcEndReplay")).focus({ preventScroll: true });
 }
-// 兼容以前「下一集」的叫法：放下一集（选集里的那一集）。
-function showUpNext(next) { showEnd(null, partChoice(next, "下一集")); }
+// 片尾自动切集：右下角玻璃浮动倒计时卡（不遮挡全屏画面，可立即播放或取消）。
+function showUpNext(next) { showEnd(null, partChoice(next, "下一集"), { outro: true }); }
 function hideUpNext() {
   if (upNext && upNext.timer) clearInterval(upNext.timer);
   upNext = null;
-  $("pcUpNext").hidden = true;
+  const box = $("pcUpNext");
+  box.hidden = true;
+  box.classList.remove("upnext-card");
 }
 function partChoice(part, label) {
   if (!part) return null;
@@ -4330,6 +4426,7 @@ async function endChoices() {
 }
 $("pcUpNextGo").onclick = () => { if (upNext && upNext.next) { const n = upNext.next; hideUpNext(); n.go(); } };
 $("pcUpNextStop").onclick = () => {
+  if (upNext && upNext.outro) { hideUpNext(); return; }
   if (upNext && upNext.timer) clearInterval(upNext.timer);
   if (upNext) upNext.timer = 0;
   $("pcEndCount").hidden = true; $("pcEndActs").hidden = true;
@@ -4410,8 +4507,10 @@ function renderPc() {
   if (vod) $("pcRate").textContent = rateLabel(v.playbackRate);  // 片库经中转放的也算（pcRateOk）
   $("pcQuality").hidden = !watching.quality;
   if (watching.quality) $("pcQuality").textContent = watching.quality.current.toUpperCase();
-  $("pcSubs").hidden = !(watching.subs && watching.subs.length);
-  $("pcSubs").classList.toggle("on", subs.n >= 0);
+  $("pcSkip").hidden = !(watching.kind === "video" && seekable);
+  $("pcSkip").classList.toggle("on", showIntroSec(watching) > 0 || showOutroSec(watching) > 0);
+  $("pcSubs").hidden = watching.kind !== "video";
+  $("pcSubs").classList.toggle("on", subs.n >= 0 || (!!subs.extName && subs.n === -2));
   $("pcPip").hidden = !pipOk(v);
   const inPip = macPipOn || cpip.on || !!pipWin;
   if ($("pcPip").dataset.state !== String(inPip)) {
@@ -4902,30 +5001,163 @@ function pickLine(i) {
 }
 // 速度、清晰度、线路的小菜单。
 const QUALITY_NOTES = { "720p": "秒开，拖到哪里都快", "1080p": "要转一下，拖动时稍等" };
-function menuAnchor(kind) { return kind === "rate" ? $("pcRate") : kind === "line" ? $("watchLine") : kind === "subs" ? $("pcSubs") : $("pcQuality"); }
+function menuAnchor(kind) {
+  return kind === "rate" ? $("pcRate") : kind === "line" ? $("watchLine") : kind === "subs" ? $("pcSubs") : kind === "skip" ? $("pcSkip") : $("pcQuality");
+}
+function formatSubsOffset(sec) {
+  const n = Math.round((Number(sec) || 0) * 10) / 10;
+  return (n >= 0 ? "+" : "") + n.toFixed(1) + "s";
+}
+function buildSubsMenu(menu) {
+  const embedded = (watching && watching.subs) || [];
+  const offBtn = el("button");
+  offBtn.setAttribute("role", "menuitemradio");
+  offBtn.setAttribute("aria-checked", String(subs.n === -1));
+  offBtn.innerHTML = ic("check", 16) + `<span><b>关闭</b></span>`;
+  offBtn.onclick = () => { closeMenu(); subsPick(-1); };
+  menu.appendChild(offBtn);
+  for (const s of embedded) {
+    const b = el("button");
+    b.setAttribute("role", "menuitemradio");
+    b.setAttribute("aria-checked", String(s.n === subs.n));
+    b.innerHTML = ic("check", 16) + `<span><b>${esc(s.label)}</b>${s.ok ? "" : `<small>放不了</small>`}</span>`;
+    b.onclick = () => { closeMenu(); subsPick(s.n); };
+    menu.appendChild(b);
+  }
+  if (subs.extName) {
+    const b = el("button");
+    b.setAttribute("role", "menuitemradio");
+    b.setAttribute("aria-checked", String(subs.n === -2));
+    b.innerHTML = ic("check", 16) + `<span><b>本地 · ${esc(subs.extName)}</b><small>${subs.rawCues.length} 条字幕</small></span>`;
+    b.onclick = () => {
+      closeMenu();
+      subs.n = -2;
+      subsTextTrack();
+      subsRenderTrack();
+      renderPc();
+    };
+    menu.appendChild(b);
+  }
+  const sep1 = el("div"); sep1.className = "pcmenu-sep"; menu.appendChild(sep1);
+  const imp = el("button");
+  imp.className = "pcmenu-act";
+  imp.setAttribute("role", "menuitem");
+  imp.innerHTML = ic("plus", 15) + `<span>导入本地字幕（.srt / .ass / .vtt）</span>`;
+  imp.onclick = () => {
+    closeMenu();
+    const inp = $("pcSubFile");
+    if (inp) { inp.value = ""; inp.click(); }
+  };
+  menu.appendChild(imp);
+
+  const sep2 = el("div"); sep2.className = "pcmenu-sep"; menu.appendChild(sep2);
+  const offLbl = el("div"); offLbl.className = "pcmenu-label"; offLbl.textContent = "时间偏移"; menu.appendChild(offLbl);
+  const offRow = el("div"); offRow.className = "pcmenu-row";
+  const offVal = el("span"); offVal.className = "pcmenu-val"; offVal.textContent = formatSubsOffset(subs.offset);
+  const mkOffBtn = (txt, fn) => {
+    const b = el("button");
+    b.type = "button";
+    b.textContent = txt;
+    b.onclick = () => { fn(); offVal.textContent = formatSubsOffset(subs.offset); };
+    return b;
+  };
+  offRow.appendChild(mkOffBtn("-0.5s", () => setSubsOffset(subs.offset - 0.5)));
+  offRow.appendChild(offVal);
+  offRow.appendChild(mkOffBtn("+0.5s", () => setSubsOffset(subs.offset + 0.5)));
+  offRow.appendChild(mkOffBtn("重置", () => setSubsOffset(0)));
+  menu.appendChild(offRow);
+
+  const sep3 = el("div"); sep3.className = "pcmenu-sep"; menu.appendChild(sep3);
+  const szLbl = el("div"); szLbl.className = "pcmenu-label"; szLbl.textContent = "字号"; menu.appendChild(szLbl);
+  const szRow = el("div"); szRow.className = "pcmenu-row";
+  const curSz = loadSubsSize();
+  for (const [id, lbl] of SUBS_SIZES) {
+    const b = el("button");
+    b.type = "button";
+    b.textContent = lbl;
+    b.setAttribute("aria-pressed", String(curSz === id));
+    b.onclick = () => {
+      applySubsSize(id);
+      for (const other of szRow.querySelectorAll("button")) other.setAttribute("aria-pressed", String(other === b));
+    };
+    szRow.appendChild(b);
+  }
+  menu.appendChild(szRow);
+}
+function buildSkipMenu(menu) {
+  const curIntro = showIntroSec(watching), curOutro = showOutroSec(watching);
+  const dur = watching && watching.duration ? watching.duration : 0;
+  const introLbl = el("div"); introLbl.className = "pcmenu-label";
+  introLbl.textContent = curIntro > 0 ? "跳过片头（当前 " + clock(curIntro) + "）" : "跳过片头";
+  menu.appendChild(introLbl);
+  const introRow = el("div"); introRow.className = "pcmenu-row";
+  for (const sec of [0, 30, 60, 90, 120]) {
+    const b = el("button");
+    b.type = "button";
+    b.textContent = sec === 0 ? "关" : sec + "s";
+    b.setAttribute("aria-pressed", String(curIntro === sec));
+    b.onclick = () => { closeMenu(); setIntroSkip(sec); };
+    introRow.appendChild(b);
+  }
+  const setCurIntro = el("button");
+  setCurIntro.type = "button";
+  setCurIntro.textContent = "设为当前时间";
+  setCurIntro.onclick = () => { closeMenu(); setIntroSkip(Math.max(0, Math.min(600, Math.round(pcPos())))); };
+  introRow.appendChild(setCurIntro);
+  menu.appendChild(introRow);
+
+  const sep = el("div"); sep.className = "pcmenu-sep"; menu.appendChild(sep);
+  const outroLbl = el("div"); outroLbl.className = "pcmenu-label";
+  outroLbl.textContent = curOutro > 0 ? "片尾自动切集（当前剩 " + curOutro + "s）" : "片尾自动切集";
+  menu.appendChild(outroLbl);
+  const outroRow = el("div"); outroRow.className = "pcmenu-row";
+  for (const sec of [0, 30, 60, 90, 120]) {
+    const b = el("button");
+    b.type = "button";
+    b.textContent = sec === 0 ? "关" : "剩 " + sec + "s";
+    b.setAttribute("aria-pressed", String(curOutro === sec));
+    b.onclick = () => { closeMenu(); setOutroSkip(sec); };
+    outroRow.appendChild(b);
+  }
+  const setCurOutro = el("button");
+  setCurOutro.type = "button";
+  setCurOutro.textContent = "设为当前剩余";
+  setCurOutro.disabled = !(dur > 0);
+  setCurOutro.onclick = () => {
+    closeMenu();
+    if (dur > 0) setOutroSkip(Math.max(0, Math.min(600, Math.round(dur - pcPos()))));
+  };
+  outroRow.appendChild(setCurOutro);
+  menu.appendChild(outroRow);
+}
 function openMenu(kind) {
   const menu = $("pcMenu"), anchor = menuAnchor(kind);
   if (!menu.hidden && menu.dataset.kind === kind) { closeMenu(); return; }
   if (!$("pcParts").hidden && !$("pcwin").classList.contains("big") && !pcIsFull()) closeParts();
   menu.dataset.kind = kind;
-  menu.setAttribute("aria-label", kind === "rate" ? "播放速度" : kind === "line" ? "线路" : kind === "subs" ? "字幕" : "清晰度");
+  menu.classList.toggle("wide", kind === "subs" || kind === "skip");
+  menu.setAttribute("aria-label", kind === "rate" ? "播放速度" : kind === "line" ? "线路" : kind === "subs" ? "字幕" : kind === "skip" ? "跳过片头片尾" : "清晰度");
   menu.replaceChildren();
-  const items = kind === "rate"
-    ? RATES.map((r) => ({ value: r, label: rateLabel(r) + (r === 1 ? " 正常" : ""), on: r === savedRate() }))
-    : kind === "subs"
-    ? [{ value: -1, label: "关闭", on: subs.n < 0 }].concat((watching.subs || []).map((s) => ({ value: s.n, label: s.label, note: s.ok ? "" : "放不了", on: s.n === subs.n })))
-    : kind === "line"
-    ? Array.from({ length: watching.routes }, (_, i) => ({ value: i, label: "线路 " + (i + 1), note: lineNote(watching.lines[i]), on: i === watching.route }))
-    : (watching.quality.choices || ["720p", "1080p"]).map((v) => ({
-        value: v, label: v.toUpperCase(), note: watching.quality.site === "youtube" ? "" : (QUALITY_NOTES[v] || ""),
-        on: watching.quality.current === v }));
-  for (const item of items) {
-    const b = el("button");
-    b.setAttribute("role", "menuitemradio");
-    b.setAttribute("aria-checked", String(item.on));
-    b.innerHTML = ic("check", 16) + `<span><b>${esc(item.label)}</b>${item.note ? `<small>${esc(item.note)}</small>` : ""}</span>`;
-    b.onclick = () => { closeMenu(); if (kind === "rate") setRate(item.value); else if (kind === "line") pickLine(item.value); else if (kind === "subs") subsPick(item.value); else pickQuality(item.value); };
-    menu.appendChild(b);
+  if (kind === "subs") {
+    buildSubsMenu(menu);
+  } else if (kind === "skip") {
+    buildSkipMenu(menu);
+  } else {
+    const items = kind === "rate"
+      ? RATES.map((r) => ({ value: r, label: rateLabel(r) + (r === 1 ? " 正常" : ""), on: r === savedRate() }))
+      : kind === "line"
+      ? Array.from({ length: watching.routes }, (_, i) => ({ value: i, label: "线路 " + (i + 1), note: lineNote(watching.lines[i]), on: i === watching.route }))
+      : (watching.quality.choices || ["720p", "1080p"]).map((v) => ({
+          value: v, label: v.toUpperCase(), note: watching.quality.site === "youtube" ? "" : (QUALITY_NOTES[v] || ""),
+          on: watching.quality.current === v }));
+    for (const item of items) {
+      const b = el("button");
+      b.setAttribute("role", "menuitemradio");
+      b.setAttribute("aria-checked", String(item.on));
+      b.innerHTML = ic("check", 16) + `<span><b>${esc(item.label)}</b>${item.note ? `<small>${esc(item.note)}</small>` : ""}</span>`;
+      b.onclick = () => { closeMenu(); if (kind === "rate") setRate(item.value); else if (kind === "line") pickLine(item.value); else pickQuality(item.value); };
+      menu.appendChild(b);
+    }
   }
   const targetHost = kind !== "line" && pcRailMode() ? $("pcSideDeck") : $("pcBox");
   if (menu.parentNode !== targetHost) targetHost.appendChild(menu);
@@ -4943,7 +5175,8 @@ function openMenu(kind) {
     menu.style.top = "";
     menu.style.bottom = "";
   }
-  (menu.querySelector('[aria-checked="true"]') || menu.firstChild).focus({ preventScroll: true });
+  const focusTarget = menu.querySelector('[aria-checked="true"], [aria-pressed="true"], button');
+  if (focusTarget) focusTarget.focus({ preventScroll: true });
   pcActive();
 }
 function closeMenu() {
@@ -4955,7 +5188,7 @@ function closeMenu() {
 }
 document.addEventListener("pointerdown", (event) => {
   const menu = $("pcMenu");
-  if (!menu.hidden && !menu.contains(event.target) && !(event.target && event.target.closest && event.target.closest("#pcRate, #pcQuality, #pcSubs, #watchLine"))) closeMenu();
+  if (!menu.hidden && !menu.contains(event.target) && !(event.target && event.target.closest && event.target.closest("#pcRate, #pcQuality, #pcSubs, #pcSkip, #watchLine"))) closeMenu();
 }, true);
 // YouTube 的 DASH 还没放起来就出错（浏览器放不了、取不到索引）：改要合体的 360p 文件（没有时中转给 HLS）。
 function dashFallback(why) {
@@ -4987,16 +5220,56 @@ const SUBS_POLL_MS = 8000;
 // 取字幕出错了（中转重启、前端一时回 502、断网）：隔这么久再试，接连出错翻倍，至多 SUBS_RETRY_MAX_MS。以前出一次错
 // 就再也不取，放到抽好的那些用完，字幕就「没了」（关掉再开才又有）。
 const SUBS_RETRY_MAX_MS = 60000;
-const subs = { n: -1, seen: new Set(), timer: 0, after: 0, gen: 0, last: -1, lastSid: "", fails: 0 };   // last：C 键关掉前开的那条
+const SUBS_SIZES = [["sm", "小"], ["md", "中"], ["lg", "大"], ["xl", "特大"]];
+const subs = { n: -1, seen: new Set(), timer: 0, after: 0, gen: 0, last: -1, lastSid: "", fails: 0,
+               rawCues: [], shift: 0, offset: 0, extName: "" };   // last：C 键关掉前开的那条；n === -2 表示本地导入字幕
 let subsTrack = null;
+function loadSubsSize() {
+  const sz = lsGet("rootv.subsSize", "md");
+  return SUBS_SIZES.some(([id]) => id === sz) ? sz : "md";
+}
+function applySubsSize(sz) {
+  const valid = SUBS_SIZES.some(([id]) => id === sz) ? sz : "md";
+  lsSet("rootv.subsSize", valid);
+  const win = $("pcwin");
+  if (!win) return;
+  for (const [id] of SUBS_SIZES) win.classList.toggle("subs-" + id, id === valid);
+}
+applySubsSize(loadSubsSize());
 function subsTextTrack() {
   // 只建一次（addTextTrack 建的轨删不掉）：换片、换字幕时清空它的字幕。
   if (!subsTrack) subsTrack = $("watchVideo").addTextTrack("subtitles", "字幕", "zh");
   return subsTrack;
 }
-function subsClear() {
+function subsRenderTrack() {
+  if (!subsTrack) return;
+  for (const cue of Array.from(subsTrack.cues || [])) subsTrack.removeCue(cue);
+  if (subs.n === -1 || !subs.rawCues.length) {
+    subsTrack.mode = "hidden";
+    return;
+  }
+  subsTrack.mode = "showing";
+  const totalOffset = (subs.shift || 0) + (subs.offset || 0);
+  for (const [a, b, body] of applyCueOffset(subs.rawCues, totalOffset)) {
+    try { subsTrack.addCue(new VTTCue(a, b, body)); } catch (error) { /* 时间不对的那一条不要 */ }
+  }
+}
+function setSubsOffset(sec) {
+  const v = Math.max(-30, Math.min(30, Math.round((Number(sec) || 0) * 10) / 10));
+  subs.offset = v;
+  if (watching) saveShowPref(watching, { subsOffset: v });
+  subsRenderTrack();
+  renderPc();
+}
+function subsClear(keepExt) {
   clearTimeout(subs.timer);
-  subs.gen++; subs.n = -1; subs.seen = new Set(); subs.after = 0; subs.fails = 0;
+  subs.gen++; subs.seen = new Set(); subs.after = 0; subs.fails = 0;
+  if (!keepExt) {
+    subs.n = -1;
+    subs.rawCues = [];
+    subs.shift = 0;
+    subs.extName = "";
+  }
   if (!subsTrack) return;
   subsTrack.mode = "hidden";
   for (const cue of Array.from(subsTrack.cues || [])) subsTrack.removeCue(cue);
@@ -5012,7 +5285,16 @@ function subsAuto(list, w) {
   const pick = ok.find((s) => s.def) || ok.find(subsChinese);
   return pick ? pick.n : -1;
 }
-function subsStart() {
+function subsStart(keepExt) {
+  const hasExt = !!(keepExt && subs.extName && subs.rawCues.length);
+  subs.offset = showSubsOffset(watching);
+  if (hasExt) {
+    const p = watching && watching.player;
+    subs.shift = p && !p.vod && p.origin != null ? p.origin - (watching.start || 0) : 0;
+    subsRenderTrack();
+    renderPc();
+    return;
+  }
   subsClear();
   if (!watching || !watching.subs || !watching.subs.length) return;
   const n = subsAuto(watching.subs);
@@ -5023,6 +5305,12 @@ function subsPick(n) {
   if (!watching) return;
   const s = (watching.subs || []).find((x) => x.n === n);
   if (n >= 0 && (!s || !s.ok)) { toast("这条字幕是图片的，放不了", true); return; }
+  if (n < 0 && subs.extName) {
+    subs.n = -1;
+    if (subsTrack) subsTrack.mode = "hidden";
+    renderPc();
+    return;
+  }
   lsSet("rootv.subs", n < 0 ? "off" : s.lang || s.label);
   saveShowPref(watching, { subs: n < 0 ? "off" : (s.lang || s.label) });
   if (n >= 0) { lsSet("rootv.subsLast", s.lang || s.label); subs.last = n; subs.lastSid = watching.sid; }
@@ -5031,9 +5319,15 @@ function subsPick(n) {
   if (n >= 0) subsLoad(n);
   renderPc();
 }
-// C 键：字幕开 / 关。关着时开回这个视频里上次开的那条（没开过时：和上次选的语言一样的、默认的、中文的、第一条）。
+// C 键：字幕开 / 关。本地导入字幕优先开关；没有时开回这个视频里上次开的那条（没开过时：和上次选的语言一样的、默认的、中文的、第一条）。
 function subsToggle() {
   if (!watching) return;
+  if (subs.extName && subs.rawCues.length) {
+    if (subs.n === -2) { subs.n = -1; subsRenderTrack(); pcOsd("x", "字幕：关"); }
+    else { subs.n = -2; subsTextTrack(); subsRenderTrack(); pcOsd("check", "字幕：" + subs.extName); }
+    renderPc();
+    return;
+  }
   const ok = (watching.subs || []).filter((s) => s.ok);
   if (!ok.length) return;
   if (subs.n >= 0) { subsPick(-1); pcOsd("x", "字幕：关"); return; }
@@ -5043,16 +5337,148 @@ function subsToggle() {
   subsPick(pick.n);
   pcOsd("check", "字幕：" + pick.label);
 }
-function vttSeconds(t) { return t.replace(",", ".").split(":").reduce((a, x) => a * 60 + Number(x), 0); }
-function vttCues(text) {
+// ---- 字幕解析纯函数（tests/console_subs_test.mjs 截出这一段单独测）----
+function subTimeSec(t) {
+  const s = String(t || "").trim().replace(",", ".");
+  const parts = s.split(":");
+  if (parts.length < 2) return NaN;
+  let total = 0;
+  for (const p of parts) {
+    const n = Number(p);
+    if (!Number.isFinite(n) || n < 0) return NaN;
+    total = total * 60 + n;
+  }
+  return total;
+}
+function stripSubTags(text) {
+  return String(text || "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&")
+    .trim();
+}
+function parseVttCues(text) {
   const out = [];
-  for (const block of text.replace(/\r/g, "").split(/\n\s*\n/)) {
-    const lines = block.split("\n"), at = lines.findIndex((l) => l.includes("-->"));
-    const m = at >= 0 && lines[at].match(/([\d:.,]+)\s*-->\s*([\d:.,]+)/);
-    const body = m ? lines.slice(at + 1).join("\n").trim() : "";
-    if (body) out.push([vttSeconds(m[1]), vttSeconds(m[2]), body]);
+  const src = String(text || "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  for (const block of src.split(/\n[ \t]*\n/)) {
+    const lines = block.split("\n");
+    const at = lines.findIndex((l) => l.includes("-->"));
+    if (at < 0) continue;
+    const m = lines[at].match(/([\d:.,]+)\s*-->\s*([\d:.,]+)/);
+    if (!m) continue;
+    const start = subTimeSec(m[1]), end = subTimeSec(m[2]);
+    const body = stripSubTags(lines.slice(at + 1).join("\n"));
+    if (body && Number.isFinite(start) && Number.isFinite(end) && end > start) {
+      out.push([start, end, body]);
+    }
   }
   return out;
+}
+function parseSrtCues(text) {
+  return parseVttCues(text);
+}
+function parseAssCues(text) {
+  const out = [];
+  const lines = String(text || "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n");
+  let inEvents = false;
+  let cols = null;
+  let startIdx = -1, endIdx = -1, textIdx = -1;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line.startsWith(";")) continue;
+    if (/^\[.*\]$/.test(line)) {
+      inEvents = /^\[events\]$/i.test(line);
+      if (inEvents) { cols = null; startIdx = endIdx = textIdx = -1; }
+      continue;
+    }
+    if (!inEvents) continue;
+    if (/^format\s*:/i.test(line)) {
+      cols = line.slice(line.indexOf(":") + 1).split(",").map((c) => c.trim().toLowerCase());
+      startIdx = cols.indexOf("start");
+      endIdx = cols.indexOf("end");
+      textIdx = cols.indexOf("text");
+      continue;
+    }
+    if (!/^dialogue\s*:/i.test(line)) continue;
+    const payload = line.slice(line.indexOf(":") + 1).trimStart();
+    if (!cols || cols.length < 3 || startIdx < 0 || endIdx < 0 || textIdx < 0) {
+      cols = ["layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"];
+      startIdx = 1; endIdx = 2; textIdx = 9;
+    }
+    const maxSplit = cols.length - 1;
+    const fields = [];
+    let rest = payload;
+    for (let i = 0; i < maxSplit; i++) {
+      const comma = rest.indexOf(",");
+      if (comma < 0) break;
+      fields.push(rest.slice(0, comma).trim());
+      rest = rest.slice(comma + 1);
+    }
+    fields.push(rest);
+    if (fields.length <= Math.max(startIdx, endIdx, textIdx)) continue;
+    const start = subTimeSec(fields[startIdx]);
+    const end = subTimeSec(fields[endIdx]);
+    const body = String(fields[textIdx] || "")
+      .replace(/\{[^}]*\}/g, "")
+      .replace(/\\N|\\n/g, "\n")
+      .replace(/\\h/g, " ")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n[ \t]+/g, "\n")
+      .trim();
+    if (body && Number.isFinite(start) && Number.isFinite(end) && end > start) {
+      out.push([start, end, body]);
+    }
+  }
+  return out;
+}
+function parseSubtitleFile(filename, text) {
+  const ext = String(filename || "").toLowerCase().replace(/^.*\./, "");
+  if (ext === "ass" || ext === "ssa") return parseAssCues(text);
+  if (ext === "srt") return parseSrtCues(text);
+  if (ext === "vtt") return parseVttCues(text);
+  const head = String(text || "").slice(0, 500);
+  if (/\[Script Info\]|\[Events\]|^Dialogue:/im.test(head)) return parseAssCues(text);
+  return parseSrtCues(text);
+}
+function applyCueOffset(cues, offsetSec) {
+  const off = Number(offsetSec) || 0;
+  const out = [];
+  for (const cue of cues || []) {
+    if (!cue || cue.length < 3) continue;
+    const rawStart = Number(cue[0]), rawEnd = Number(cue[1]), body = String(cue[2] || "");
+    if (!body || !Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) continue;
+    const start = Math.max(0, rawStart + off);
+    const end = Math.max(0, rawEnd + off);
+    if (end <= start) continue;
+    out.push([start, end, body]);
+  }
+  return out;
+}
+// ---- 字幕解析纯函数到此 ----
+function vttSeconds(t) { return subTimeSec(t); }
+function vttCues(text) { return parseVttCues(text); }
+async function importLocalSubtitle(file) {
+  if (!file || !watching) return;
+  let buf;
+  try { buf = await file.arrayBuffer(); } catch (_) { toast("字幕文件读取失败", true); return; }
+  let text = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+  if ((text.match(/\uFFFD/g) || []).length > 0) {
+    try { text = new TextDecoder("gb18030").decode(buf); } catch (_) { /* 浏览器不支持 gb18030 时保留 UTF-8 结果 */ }
+  }
+  const cues = parseSubtitleFile(file.name, text);
+  if (!cues.length) { toast("没有解析到有效字幕", true); return; }
+  subsClear();
+  subs.n = -2;
+  subs.extName = file.name;
+  subs.rawCues = cues;
+  subs.shift = 0;
+  subs.offset = showSubsOffset(watching);
+  subsTextTrack();
+  subsRenderTrack();
+  renderPc();
+  pcOsd("check", "已导入字幕：" + cues.length + " 条");
 }
 async function subsLoad(n) {
   if (!watching) return;
@@ -5064,6 +5490,7 @@ async function subsLoad(n) {
   // 封装着放的：要等列表给了 origin 才知道怎么挪。
   if (!p.vod && p.origin == null) { subs.timer = setTimeout(() => { if (subs.gen === gen) subsLoad(n); }, 500); return; }
   const shift = p.vod ? 0 : p.origin - (w.start || 0);
+  subs.shift = shift;
   // 还是这一条字幕：同一个片子的字幕地址没变（watching 换了个对象也算，比如又点了一下同一个），没换片、没关字幕。
   const still = () => subs.gen === gen && !!watching && watching.subsUrl === w.subsUrl;
   let partial = false;
@@ -5078,12 +5505,16 @@ async function subsLoad(n) {
     }
     subs.fails = 0;
     partial = response.headers.get("X-RTV-Partial") === "1";
+    const totalOffset = shift + (subs.offset || 0);
     for (const [a, b, body] of vttCues(await response.text())) {
       const key = a + "|" + b + "|" + body;
       if (subs.seen.has(key)) continue;
       subs.seen.add(key);
       subs.after = Math.max(subs.after, b);
-      try { track.addCue(new VTTCue(a + shift, b + shift, body)); } catch (error) { /* 时间不对的那一条不要 */ }
+      subs.rawCues.push([a, b, body]);
+      for (const [sa, sb, sbody] of applyCueOffset([[a, b, body]], totalOffset)) {
+        try { track.addCue(new VTTCue(sa, sb, sbody)); } catch (error) { /* 时间不对的那一条不要 */ }
+      }
     }
   } catch (error) {
     if (!still()) return;
@@ -5217,7 +5648,13 @@ $("pcPip").onclick = pcTogglePip;
 $("pcPipNote").onclick = (event) => { event.stopPropagation(); closeDocPip(); };
 $("pcRate").onclick = () => openMenu("rate");
 $("pcQuality").onclick = () => openMenu("quality");
-$("pcSubs").onclick = () => { if (watching && watching.subs && watching.subs.length) openMenu("subs"); };
+$("pcSkip").onclick = () => { if (watching && watching.kind === "video" && watching.seekable) openMenu("skip"); };
+$("pcSubs").onclick = () => { if (watching && watching.kind === "video") openMenu("subs"); };
+$("pcSubFile").addEventListener("change", (event) => {
+  const file = event.target && event.target.files && event.target.files[0];
+  if (file) importLocalSubtitle(file);
+  event.target.value = "";
+});
 $("watchLine").onclick = () => { if (canPickLine()) openMenu("line"); };
 $("pcMenu").addEventListener("keydown", (event) => {
   const items = [...$("pcMenu").querySelectorAll("button")], at = items.indexOf(document.activeElement);
@@ -5252,7 +5689,7 @@ window.addEventListener("rootv-fullscreen", (event) => {
 }
 for (const ev of ["play", "pause", "volumechange", "progress", "seeked", "ratechange", "durationchange"]) $("watchVideo").addEventListener(ev, () => { renderPc(); if (ev === "play" || ev === "pause") { pcNudgeVideoLayer(); renderMini(); pcActive(); pipSync(); } });
 $("watchVideo").addEventListener("play", () => { if (watching && watching.stale) { watching.stale = false; seekRestart(pcPos(), "stale"); } });
-$("watchVideo").addEventListener("timeupdate", () => { renderPc(); renderMiniProgress(); });
+$("watchVideo").addEventListener("timeupdate", () => { renderPc(); renderMiniProgress(); checkAutoSkip(); });
 
 // ---- 播放器快捷键的纯函数（tests/console_keys_test.mjs 把这一段切出来单独跑） ----
 // 电脑上在放视频时（watching、小窗开着），这些键不管焦点在哪都归播放器：正在打字（输入框、下拉框、可编辑的）时不管；
@@ -5324,7 +5761,7 @@ function pcKeyTarget(event) {
 function pcCan(act) {
   const v = $("watchVideo");
   if (act === "pip") return pipOk(v);
-  if (act === "subs") return !!(watching.subs && watching.subs.some((s) => s.ok));
+  if (act === "subs") return (!!subs.extName && subs.rawCues.length > 0) || !!(watching.subs && watching.subs.some((s) => s.ok));
   if (act === "parts") return !$("pcPartsBtn").hidden;
   if (act === "big") return !isM() && !pcIsFull() && !macPipOn;
   // 剧集、分 P 的：只在集里换（第一集再往前不跳到上一台）；没有选集的直播台、视频是上一台 / 下一台。
@@ -5485,7 +5922,10 @@ function followOpen(answer, device, key, hls, reconnect) {
                name: data.now.name || answer.channel, title: answer.title || data.now.name,
                start: answer.start || 0, duration: answer.duration || 0, seekable: !!answer.seekable,
                bounded: !!answer.bounded, seeking: null,
+               _introSkipped: !!(reconnect && watching && watching._introSkipped),
+               _outroTriggered: !!(reconnect && watching && watching._outroTriggered),
                parts: null, own: !!answer.own, quality: answer.quality || null, hls };
+  if (!reconnect) subsClear();
   $("watchFollow").checked = true;
   watching.label = deviceName() + " · " + (data.now.name || answer.channel) + (answer.title && answer.title !== data.now.name ? " · " + answer.title : "");
   $("pcResume").hidden = true;
@@ -5544,11 +5984,15 @@ function openDirect(answer, ctx) {
     : answer.index ? { channel: answer.channel, episode: answer.index }
     : answer.video && (answer.channel === "cast" || answer.part) ? Object.assign({ video: answer.video }, answer.part ? { part: answer.part } : {})
     : { channel: answer.channel };
+  const keepFlags = !!(same || ctx.seek || ctx.reconnect);
+  const prevIntroSkipped = keepFlags && watching ? !!watching._introSkipped : false;
+  const prevOutroTriggered = keepFlags && watching ? !!watching._outroTriggered : false;
   watching = { mode: "direct", device: deviceId(), sid: answer.sid, key: "", player, busy: false, channel: answer.channel,
                group: ctx.group || groupOf(answer.channel), name: answer.name, title: answer.title, kind: answer.kind,
                index: answer.index || 0, total: answer.total || 0, series: !!answer.series, again,
                start: answer.start || 0, duration: answer.duration || 0, seekable: !!answer.seekable,
                bounded: !!answer.bounded, seeking: null,
+               _introSkipped: prevIntroSkipped, _outroTriggered: prevOutroTriggered,
                parts: answer.parts || null, part: answer.part || answer.index || 0, video: answer.video || null,
                quality: answer.quality || null,
                routes: answer.routes || 1, route: answer.route || 0, lines: answer.lines || [],
@@ -5583,7 +6027,7 @@ function openDirect(answer, ctx) {
   renderSideQueue(true);
   pcActive();
   if (!same) player.start();
-  if (!same) subsStart();
+  if (!same) subsStart(!!(ctx.seek || ctx.reconnect));
   setTimeout(() => loadHome(true), 4000);
 }
 
@@ -5692,6 +6136,10 @@ function pcStateSnapshot() {
         muted: !!cp.muted,
         fullscreen: !!cp.fullscreen,
         big: false,
+        cn: true,
+        site: cp.site,
+        pip: !!cp.pip,
+        pinned: !!cp.pinned,
         rate: Number(cp.rate || 1),
         episode: 0,
         total: 0,
@@ -5699,7 +6147,7 @@ function pcStateSnapshot() {
     }
     return { playing: false, paused: false, mode: "idle", channel: "", n: 0, name: "", group: "",
              title: "", subtitle: "", position: 0, duration: 0, seekable: false, volume: vol, muted: !!(v && v.muted),
-             fullscreen: full, big: false, rate, episode: 0, total: 0 };
+             fullscreen: full, big: false, cn: false, pip: false, pinned: false, rate, episode: 0, total: 0 };
   }
   return {
     playing: true,
@@ -5718,6 +6166,9 @@ function pcStateSnapshot() {
     muted: !!(v && v.muted),
     fullscreen: full,
     big,
+    cn: false,
+    pip: false,
+    pinned: false,
     rate,
     episode: (w.parts && Number(w.parts.current)) || Number(w.part || w.index || 0) || 0,
     total: (w.parts && Number(w.parts.count)) || Number(w.total || 0) || 0,
@@ -5726,7 +6177,7 @@ function pcStateSnapshot() {
 function pcRemotePush(force) {
   if (!pcRemoteStarted || !data || !data.watch || isGuest()) return;
   const state = pcStateSnapshot();
-  const sig = JSON.stringify([state.playing, state.paused, state.mode, state.channel, state.title, state.volume, state.muted, state.fullscreen, state.big, state.rate, state.episode, state.total]);
+  const sig = JSON.stringify([state.playing, state.paused, state.mode, state.channel, state.title, state.volume, state.muted, state.fullscreen, state.big, state.cn, state.pip, state.pinned, state.rate, state.episode, state.total]);
   const now = Date.now();
   if (!force && sig === pcRemoteLastSig && now - pcRemoteLastPush < 4000) return;
   pcRemoteLastSig = sig;
@@ -5736,8 +6187,34 @@ function pcRemotePush(force) {
 async function handlePcRemoteCmd(cmd) {
   if (!cmd || !cmd.action) return;
   const a = cmd.action, p = cmd.payload || {};
+  if (a === "open_cn") {
+    if (!isCNSite(p.site)) return;
+    const safeUrl = cnSafeUrl(p.site, p.url);
+    if (!safeUrl) return;
+    const title = p.title || cnPlatLabel(p.site);
+    const art = typeof p.art === "string" ? p.art : "";
+    if (feedsOn()) {
+      call("POST", "api/cnplat/watch", {
+        site: p.site, id: safeUrl, url: safeUrl,
+        title, episode: "", poster: art,
+      }).then((res) => { if (res && res.ok && Array.isArray(res.recent)) { cn.recent = res.recent; if (route === p.site) renderCNPage(p.site); } }).catch(() => {});
+    }
+    cn.player = {
+      active: true, site: p.site, title, url: safeUrl,
+      pip: false, pinned: false, art,
+      paused: false, position: 0, duration: 0, volume: 100, muted: false, rate: 1, fullscreen: false,
+    };
+    renderMini();
+    try {
+      window.webkit?.messageHandlers?.rootvWindow?.postMessage({
+        action: "openCNPlayer", site: p.site, url: safeUrl, title,
+      });
+    } catch {}
+    pcRemotePush(true);
+    return;
+  }
   if (!watching && cn && cn.player && cn.player.active && hasMacWindowBridge()
-      && ["pause", "resume", "toggle", "seek", "volume", "mute", "rate", "fullscreen", "big", "pip", "stop"].includes(a)) {
+      && ["pause", "resume", "toggle", "seek", "volume", "mute", "rate", "fullscreen", "big", "pip", "pin", "stop"].includes(a)) {
     const forwardCmd = a === "big" ? "fullscreen" : a;
     try {
       window.webkit.messageHandlers.rootvWindow.postMessage({ action: "controlCNPlayer", cmd: forwardCmd, payload: p });
@@ -11911,6 +12388,10 @@ function renderCNPage(site) {
   setKeepImgs(box, headHTML + barHTML + tabsHTML + body);
 }
 
+function canCastCNToPc() {
+  return !hasMacWindowBridge() && !!(remotePcInfo() && remotePcInfo().online);
+}
+
 function openCNSheet(item) {
   if (!item) return;
   const sheet = $("cnSheet"), titleEl = $("cnSheetTitle"), subEl = $("cnSheetSub"), bodyEl = $("cnSheetBody");
@@ -11927,7 +12408,17 @@ function openCNSheet(item) {
   const epHTML = eps.length
     ? `<h4 style="margin:12px 0 6px;font-size:13.5px;color:var(--label-2)">选集（共 ${eps.length} 集）</h4><div class="cn-epgrid">${eps.map((ep, idx) => `<button type="button" class="cn-epbtn${ep.vip ? " vip" : ""}" data-cn-play="${esc(item.id)}" data-cn-ep="${idx}" data-cn-mode="official" title="${esc(ep.title)}">${esc(ep.title)}</button>`).join("")}</div>`
     : "";
+  const canCastPc = canCastCNToPc();
   const onTv = currentTarget() !== PC;
+  const primaryMode = canCastPc ? "pc_cn" : "official";
+  const primaryLabel = canCastPc
+    ? "投到电脑剧场窗（VIP / 4K）"
+    : hasMacWindowBridge()
+    ? "立即播放（支持 VIP / 4K）"
+    : "打开官方播放页";
+  const secondaryBrowserBtn = canCastPc
+    ? `<button type="button" class="btn sm" data-cn-play="${esc(item.id)}" data-cn-ep="0" data-cn-mode="official">本机浏览器打开官网</button>`
+    : "";
   const nativeBtn = onTv
     ? `<button type="button" class="btn sm" data-cn-play="${esc(item.id)}" data-cn-ep="0" data-cn-mode="native">尝试投到小电视（仅无加密视频）</button>`
     : "";
@@ -11936,7 +12427,8 @@ function openCNSheet(item) {
       <div class="cn-detail-info">
         <p>${esc(item.subtitle || "点击下方按钮开始播放，登录账号后可完整观看 VIP 1080P/4K 正片。")}</p>
         <div class="cn-acts">
-          <button type="button" class="btn sm pri" data-cn-play="${esc(item.id)}" data-cn-ep="0" data-cn-mode="official">${ic("play", 15)}${hasMacWindowBridge() ? "立即播放（支持 VIP / 4K）" : "打开官方播放页"}</button>
+          <button type="button" class="btn sm pri" data-cn-play="${esc(item.id)}" data-cn-ep="0" data-cn-mode="${primaryMode}">${ic("play", 15)}${primaryLabel}</button>
+          ${secondaryBrowserBtn}
           ${nativeBtn}
           <button type="button" class="btn sm" data-cn-fav="${esc(item.id)}">${ic("star", 15)}${faved ? "取消收藏" : "收藏视频"}</button>
           <button type="button" class="btn sm${liked ? " liked" : ""}" data-cn-like="${esc(item.id)}">${liked ? "已点赞" : "点赞"}</button>
@@ -11958,6 +12450,15 @@ async function playCNItem(item, epIndex, mode) {
     return play({ kind: "cast", url: payload.url, title: payload.title }, null, payload.title, payload.art);
   }
   closeSheets(true);
+  if (mode === "pc_cn" || (!hasMacWindowBridge() && currentTarget() === REMOTE_PC && remotePcInfo()?.online && mode === "official")) {
+    await sendPcCmd("open_cn", {
+      site: payload.site,
+      url: payload.url,
+      title: payload.title,
+      art: payload.art || "",
+    }, "已投到电脑剧场窗：" + shortText(payload.title, 18));
+    return;
+  }
   if (feedsOn()) {
     call("POST", "api/cnplat/watch", {
       site: payload.site, id: payload.id, url: payload.url,
@@ -12049,6 +12550,7 @@ window.addEventListener("rootv-cnplat-telemetry", (event) => {
     rate: Number(d.rate || 1),
     fullscreen: !!d.fullscreen,
     pip: !!d.pip,
+    pinned: typeof d.pinned === "boolean" ? d.pinned : !!cn.player.pinned,
   });
   pcRemotePush(false);
 });

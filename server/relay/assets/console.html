@@ -527,7 +527,9 @@
           <span class="sp"></span>
           <button class="pcb" id="pcMute" aria-label="静音" title="静音（M）" data-ic="vol"></button>
           <input type="range" id="pcVol" min="0" max="1" step="0.05" value="1" aria-label="音量">
+          <button class="pctxt" id="pcSkip" aria-haspopup="menu" aria-label="跳过片头片尾" title="跳过片头片尾" hidden>跳过</button>
           <button class="pctxt" id="pcSubs" aria-haspopup="menu" aria-label="字幕" title="字幕（C）" hidden>字幕</button>
+          <input type="file" id="pcSubFile" accept=".srt,.ass,.ssa,.vtt" hidden>
           <button class="pctxt" id="pcRate" aria-haspopup="menu" aria-label="播放速度" title="播放速度（&lt; &gt;）" hidden>1×</button>
           <button class="pctxt" id="pcQuality" aria-haspopup="menu" aria-label="清晰度" title="清晰度" hidden>720P</button>
           <button class="pctxt" id="pcPartsBtn" aria-haspopup="dialog" title="选集（E）">选集</button>
@@ -609,6 +611,8 @@
             <div class="rpc-grid">
               <button type="button" class="btn sm" id="rPcFull"><span data-ic="full" data-ics="16"></span><span id="rPcFullT">全屏</span></button>
               <button type="button" class="btn sm" id="rPcBig"><span data-ic="expand" data-ics="16"></span><span id="rPcBigT">放大窗口</span></button>
+              <button type="button" class="btn sm" id="rPcPip" hidden><span data-ic="pip" data-ics="16"></span><span id="rPcPipT">画中画</span></button>
+              <button type="button" class="btn sm" id="rPcPin" hidden><span data-ic="pin" data-ics="16"></span><span id="rPcPinT">置顶</span></button>
               <button type="button" class="btn sm" id="rPcMute"><span data-ic="vol" data-ics="16"></span><span id="rPcMuteT">静音</span></button>
               <button type="button" class="btn sm" id="rPcStop"><span data-ic="x" data-ics="16"></span><span>关闭播放</span></button>
             </div>

@@ -10,8 +10,8 @@ const source = readFileSync(join(ROOT, 'server/relay/assets/console.js'), 'utf8'
 const begin = source.indexOf('// ---- 单剧偏好记忆的纯函数');
 const end = source.indexOf('// ---- 单剧偏好记忆的纯函数到此 ----');
 assert.ok(begin > 0 && end > begin, 'the pure block is marked in console.js');
-const { SHOW_PREFS_MAX, watchPrefKey, prefGet, prefPut, shouldPrereadNext } = new Function(
-  source.slice(begin, end) + '\nreturn { SHOW_PREFS_MAX, watchPrefKey, prefGet, prefPut, shouldPrereadNext };')();
+const { SHOW_PREFS_MAX, watchPrefKey, prefGet, prefPut, shouldPrereadNext, shouldSkipIntro, shouldTriggerOutro } = new Function(
+  source.slice(begin, end) + '\nreturn { SHOW_PREFS_MAX, watchPrefKey, prefGet, prefPut, shouldPrereadNext, shouldSkipIntro, shouldTriggerOutro };')();
 
 // watchPrefKey
 assert.equal(watchPrefKey(null), '');
@@ -54,5 +54,35 @@ assert.equal(shouldPrereadNext(2850, 3000, '', 'ep2'), true, '150s remaining');
 assert.equal(shouldPrereadNext(2900, 3000, 'ep2', 'ep2'), false, 'already preread');
 assert.equal(shouldPrereadNext(50, 55, '', 'ep2'), false, 'short video skipped');
 assert.equal(shouldPrereadNext(900, 1000, '', ''), false, 'no next id');
+
+// intro / outro / subsOffset persistence in prefPut / prefGet
+let showMap = {};
+showMap = prefPut(showMap, 'libshow:良医', { intro: 90, outro: 60 }, 100, 5);
+assert.equal(prefGet(showMap, 'libshow:良医', 'intro'), 90);
+assert.equal(prefGet(showMap, 'libshow:良医', 'outro'), 60);
+showMap = prefPut(showMap, 'libshow:良医', { subsOffset: -1.5 }, 200, 5);
+assert.equal(prefGet(showMap, 'libshow:良医', 'intro'), 90, 'existing intro preserved');
+assert.equal(prefGet(showMap, 'libshow:良医', 'outro'), 60, 'existing outro preserved');
+assert.equal(prefGet(showMap, 'libshow:良医', 'subsOffset'), -1.5, 'subsOffset saved');
+
+// shouldSkipIntro
+assert.equal(shouldSkipIntro(0, 1200, 90, false), 90, 'skips from start');
+assert.equal(shouldSkipIntro(45, 1200, 90, false), 90, 'skips inside intro');
+assert.equal(shouldSkipIntro(89.2, 1200, 90, false), 0, 'within 1s of intro end');
+assert.equal(shouldSkipIntro(10, 1200, 90, true), 0, 'already skipped');
+assert.equal(shouldSkipIntro(10, 100, 90, false), 0, 'video too short for intro');
+assert.equal(shouldSkipIntro(10, 0, 90, false), 90, 'unknown duration allowed');
+assert.equal(shouldSkipIntro(10, 1200, 0, false), 0, 'disabled when 0');
+assert.equal(shouldSkipIntro(-5, 1200, 90, false), 0, 'negative position ignored');
+
+// shouldTriggerOutro
+assert.equal(shouldTriggerOutro(2350, 2400, 90, true, false), true, 'triggers inside outro');
+assert.equal(shouldTriggerOutro(2310, 2400, 90, true, false), true, 'triggers at exact outro boundary');
+assert.equal(shouldTriggerOutro(2300, 2400, 90, true, false), false, 'before outro');
+assert.equal(shouldTriggerOutro(2399.5, 2400, 90, true, false), false, 'less than 1s left');
+assert.equal(shouldTriggerOutro(2350, 2400, 90, false, false), false, 'no next episode');
+assert.equal(shouldTriggerOutro(2350, 2400, 90, true, true), false, 'already triggered');
+assert.equal(shouldTriggerOutro(100, 110, 90, true, false), false, 'video too short for outro');
+assert.equal(shouldTriggerOutro(2350, 2400, 0, true, false), false, 'disabled when 0');
 
 console.log('console prefs: ok');
