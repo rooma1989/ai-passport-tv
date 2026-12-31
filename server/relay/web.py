@@ -31,7 +31,7 @@ from ..tenancy.signup import SignUp
 from ..tenancy.tickets import Limited, LoginTickets
 from . import admin, bilisearch, console, epg, events, home, setup, stream, table, voice, voicecmds, \
     vod, watch as watch_pc, wifi as wifi_api, youtube as youtube_links
-from . import accountfeeds, bilidash, bilifav, bililogin, bilivod, bookmarks, cnplat, dlna, favorites, follows, pansou, playlists, static, subsearch, updates, wallpaper, watchcal, websites, \
+from . import accountfeeds, bilidash, bilifav, bililogin, bilivod, bookmarks, cnplat, collections, dlna, favorites, follows, pansou, playlists, static, subsearch, updates, wallpaper, watchcal, watchrules, watchstats, websites, \
     ytsearch, ytsettings, ytvod
 from . import libbrowse
 from . import library as library_api
@@ -342,6 +342,10 @@ class Relay:
         self.subsearch = subsearch.attach(self)
         # 网盘资源搜索与影视广场（pansou.py：默认 pansou1.com，支持切换 fish2018/pansou API）：只在自建 / 电脑客户端有。
         self.pansou = pansou.attach(self)
+        # 智能合集（collections.py）：只在自建 / 电脑客户端有。
+        self.collections = collections.attach(self)
+        # 网盘自动追更规则（watchrules.py）：只在自建 / 电脑客户端有。
+        self.watchrules = watchrules.attach(self)
         # 优酷与腾讯视频（cnplat.py：统一检索/榜单 + 官方扫码登录持久化 + 原生内嵌播放）：只在自建 / 电脑客户端有。
         self.cnplat = cnplat.attach(self)
         # 电脑版首页大图后面的壁纸（wallpaper.py，GitHub 上的 dharmx/walls，中转下载、存在数据目录的 wallpapers/）：
@@ -3482,6 +3486,9 @@ def _manage_handler(relay: Relay):
                                  or bookmarks.get(self, relay, path)
                                  or subsearch.get(self, relay, path)
                                  or watchcal.get(self, relay, path)
+                                 or watchstats.get(self, relay, path)
+                                 or collections.get(self, relay, path)
+                                 or watchrules.get(self, relay, path)
                                  or pansou.get(self, relay, path)
                                  or cnplat.get(self, relay, path)
                                  or wallpaper.get(self, relay, path)):
@@ -3769,6 +3776,8 @@ def _manage_handler(relay: Relay):
                                  or dlna.post(self, relay, path)
                                  or bookmarks.post(self, relay, path)
                                  or subsearch.post(self, relay, path)
+                                 or collections.post(self, relay, path)
+                                 or watchrules.post(self, relay, path)
                                  or pansou.post(self, relay, path)
                                  or cnplat.post(self, relay, path)):
                 return
@@ -3820,6 +3829,8 @@ def _manage_handler(relay: Relay):
             caller = self._caller()
             if caller is None:
                 self._not_found()
+                return
+            if library_api.cache_post(self, relay, caller, path):
                 return
             body = self._body()
             if body is None:

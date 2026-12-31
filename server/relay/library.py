@@ -2174,6 +2174,131 @@ class Library:
         self.log(f"片库的整集缓存{'改成了 ' + str(gb) + ' GB' if gb else '关了，已经缓存的删掉了'}")
         return {"ok": True, "full_gb": gb, "full_used": self.full.total()}
 
+    def cache_view(self) -> dict:
+        """离线缓存中心视图：容量、磁盘剩余和每个已缓存 / 队列中条目的详情。"""
+        sources = {s["id"]: s for s in self._load_sources()}
+        enriched = []
+        for row in self.full.entries():
+            entry = dict(row)
+            item = self.item(entry["id"])
+            if item is not None:
+                shown = self.shown(item)
+                src = sources.get(item.get("source") or "")
+                is_ep = item.get("kind") == "episode"
+                entry.update({
+                    "title": (item.get("title") or shown["name"] or entry.get("name") or "") if is_ep
+                    else (shown["name"] or item.get("title") or entry.get("name") or ""),
+                    "show": (shown["name"] if is_ep else "") or item.get("show") or "",
+                    "kind": item.get("kind") or "",
+                    "art": shown["art"],
+                    "source": (src.get("name") or "") if src else "",
+                    "playable": self.playable(item),
+                })
+            else:
+                entry.update({
+                    "title": entry.get("name") or "",
+                    "show": "",
+                    "kind": "",
+                    "art": "",
+                    "source": "",
+                    "playable": False,
+                })
+            enriched.append(entry)
+        return {
+            "ok": True,
+            "enabled": self.full.enabled(),
+            "full_gb": self.full_gb(),
+            "choices": list(libraryfull.CHOICES),
+            "limit_bytes": self.full.limit,
+            "used_bytes": self.full.total(),
+            "disk_free": self.full._free(),
+            "items": enriched,
+        }
+
+    def cache_prefetch(self, body: dict) -> tuple[int, dict]:
+        """把单个或多个网盘视频加入整集离线缓存队列（最多 20 个）。"""
+        if not self.full.enabled():
+            return 400, {"ok": False, "error": "请先在离线缓存中心开启缓存容量上限（如 5 GB / 10 GB / 30 GB）"}
+        if not isinstance(body, dict):
+            return 400, {"ok": False, "error": "请求格式不对"}
+        single = "id" in body and "ids" not in body
+        if single:
+            raw_id = body.get("id")
+            if not isinstance(raw_id, str) or not _ID.match(raw_id):
+                return 400, {"ok": False, "error": "请求格式不对"}
+            ids = [raw_id]
+        else:
+            raw_ids = body.get("ids")
+            if not isinstance(raw_ids, list):
+                return 400, {"ok": False, "error": "请求格式不对"}
+            if not raw_ids:
+                return 400, {"ok": False, "error": "请先选择要缓存的视频"}
+            if len(raw_ids) > 20:
+                return 400, {"ok": False, "error": "一次最多加入 20 个视频"}
+            ids = []
+            seen: set[str] = set()
+            for x in raw_ids:
+                key = x if isinstance(x, str) else str(x)
+                if key in seen:
+                    continue
+                seen.add(key)
+                ids.append(x)
+        results: list[dict] = []
+        n_started = n_queued = n_done = n_skipped = 0
+        for iid in ids:
+            if not isinstance(iid, str) or not _ID.match(iid):
+                results.append({"id": iid, "status": "error", "error": "ID 格式不对"})
+                n_skipped += 1
+                continue
+            item = self.item(iid)
+            if item is None:
+                results.append({"id": iid, "status": "error", "error": "没有这个视频"})
+                n_skipped += 1
+                continue
+            if not self.remote(item):
+                results.append({"id": iid, "status": "error", "error": "本机文件无需离线缓存"})
+                n_skipped += 1
+                continue
+            name = self.shown(item)["name"] or item.get("title") or ""
+            status = self.full.prefetch(item, name=name)
+            if status == "disabled":
+                return 400, {"ok": False, "error": "请先在离线缓存中心开启缓存容量上限（如 5 GB / 10 GB / 30 GB）"}
+            if status == "started":
+                n_started += 1
+            elif status == "queued":
+                n_queued += 1
+            elif status == "done":
+                n_done += 1
+            else:
+                n_skipped += 1
+            results.append({"id": iid, "status": status})
+        if single and results and results[0]["status"] in ("error", "invalid", "full"):
+            err = results[0].get("error") or ("缓存队列已满，请稍后再试" if results[0]["status"] == "full" else "这个文件暂时无法缓存")
+            return 400, {"ok": False, "error": err, "results": results}
+        return 200, {
+            "ok": True,
+            "results": results,
+            "started": n_started,
+            "queued": n_queued,
+            "done": n_done,
+            "skipped": n_skipped,
+        }
+
+    def cache_drop(self, body: dict) -> tuple[int, dict]:
+        """删除单个条目的离线缓存，或清空全部未在播放的缓存和队列。"""
+        if not isinstance(body, dict):
+            return 400, {"ok": False, "error": "请求格式不对"}
+        if body.get("all") is True:
+            freed = self.full.clear_all()
+            return 200, {"ok": True, "freed_bytes": freed, "all": True}
+        iid = body.get("id")
+        if not isinstance(iid, str) or not _ID.match(iid):
+            return 400, {"ok": False, "error": "请求格式不对"}
+        with self.full._lock:
+            freed = sum(f.have() for f in self.full._files.values() if f.iid == iid)
+        self.full.drop(iid)
+        return 200, {"ok": True, "id": iid, "freed_bytes": freed}
+
     def close(self) -> None:
         """中转关掉时：整集缓存的下载线程、预读、截分集封面停下。"""
         self.pre.close()
@@ -6116,6 +6241,9 @@ def get(handler, relay, caller, path: str) -> bool:
     if path == "/api/library/history":
         handler._json(history(relay, caller))
         return True
+    if path == "/api/library/cache":
+        handler._json(library.cache_view())
+        return True
     if path == "/api/library/duplicates":
         handler._json(library.duplicates(is_admin=(caller.role == "admin")))
         return True
@@ -6170,6 +6298,26 @@ def get(handler, relay, caller, path: str) -> bool:
                                 after if after is not None and math.isfinite(after) else None)
         return True
     handler._not_found()
+    return True
+
+
+def cache_post(handler, relay, caller, path: str) -> bool:
+    """POST /api/library/cache/prefetch、/api/library/cache/drop：只给登录的家里人（访客、没登录、云端 404）。"""
+    if path not in ("/api/library/cache/prefetch", "/api/library/cache/drop"):
+        return False
+    library = getattr(relay, "library", None)
+    if library is None or caller is None or caller.guest or caller.user is None:
+        handler._not_found()
+        return True
+    body = handler._body()
+    if body is None or not isinstance(body, dict):
+        handler._json({"ok": False, "error": "请求格式不对"}, 400)
+        return True
+    if path == "/api/library/cache/prefetch":
+        code, payload = library.cache_prefetch(body)
+    else:
+        code, payload = library.cache_drop(body)
+    handler._json(payload, code)
     return True
 
 

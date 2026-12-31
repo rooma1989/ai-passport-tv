@@ -54,8 +54,10 @@ from typing import Callable
 MB = 1024 * 1024
 GB = 1024 * MB
 # 片库设置里能选的（GB）：0 是关。
-CHOICES = (0, 5, 10, 30)
+CHOICES = (0, 5, 10, 30, 60)
 DEFAULT_GB = 5
+# 离线缓存队列最多排这么多部。
+QUEUE_MAX = 50
 # 一片多大（按片存、按片删）；窗口：anchor 往前至多下多少、身后留多少（要地方时窗口外的先删）。
 SLICE = 64 * MB
 AHEAD = 4 * GB
@@ -188,15 +190,16 @@ class _File:
 
 class _Job:
     """下载线程手上的文件。state：空串在下（窗口满了就歇着）；changed 网盘上变了。after：出错、地方不够时
-    歇到这时候（time.monotonic()）。"""
-    __slots__ = ("key", "item", "name", "anchor", "last", "state", "after", "backoff", "warned")
+    歇到这时候（time.monotonic()）。whole：True 时按整集离线缓存（从 0 下到文件尾，不限 AHEAD 窗口）。"""
+    __slots__ = ("key", "item", "name", "anchor", "last", "state", "after", "backoff", "warned", "whole")
 
-    def __init__(self, key: str, item: dict, name: str, anchor: int, now: float):
+    def __init__(self, key: str, item: dict, name: str, anchor: int, now: float, whole: bool = False):
         self.key, self.item, self.name, self.anchor, self.last = key, item, name, anchor, now
         self.state = ""
         self.after = 0.0
         self.backoff = 0.0
         self.warned = False
+        self.whole = bool(whole)
 
 
 class FullCache:
@@ -224,6 +227,7 @@ class FullCache:
         self._files: dict[str, _File] = {}
         self._readers: dict[str, int] = {}
         self._job: _Job | None = None
+        self._queue: list[tuple[dict, str]] = []
         self._drive = 0                   # 正在自己从网盘读的放片子请求
         self._at: tuple[str, int] | None = None     # 下载线程正在写的 (文件, 位置)
         self._writing: dict[tuple[str, int], int] = {}   # 正在往里写的片（不删）
@@ -373,6 +377,7 @@ class FullCache:
             self.limit = max(0, int(limit))
             if self.limit == 0:
                 self._job = None
+                self._queue.clear()
                 for f in list(self._files.values()):
                     self._forget(f)
                 if self.root.is_dir():
@@ -410,7 +415,7 @@ class FullCache:
             return (x.key, index) in self._writing or (x is f and index == at // self.slice)
 
         current = self._files.get(job.key) if job is not None else None
-        if current is not None and not pre:
+        if current is not None and not pre and not job.whole:
             lo, hi = job.anchor - self.behind, job.anchor + self.ahead
             far = []
             for index in self._indexes(current):
@@ -424,7 +429,7 @@ class FullCache:
                 continue
             pieces = sorted(self._indexes(x), key=lambda index: -abs(index * self.slice - x.at))
             out += [(x, index) for index in pieces if not busy(x, index)]
-        if current is not None and not pre:
+        if current is not None and not pre and not job.whole:
             # 3. 还不够：身后留着的（整片在 anchor 那一片之前的），最远的先删——往前的比往回拖的要紧。
             listed = {index for x, index in out if x is current}
             out += [(current, index) for index in sorted(self._indexes(current), reverse=False)
@@ -484,12 +489,160 @@ class FullCache:
     def drop(self, iid: str) -> None:
         """网盘上的文件和缓存的对不上：这个条目的缓存整个作废，下载线程也不再下它。"""
         with self._lock:
+            self._queue = [(it, nm) for it, nm in self._queue if it.get("id") != iid]
             for f in [f for f in self._files.values() if f.iid == iid]:
                 self._forget(f)
             if self._job is not None and self._job.item["id"] == iid:
                 self._job.state = "changed"
 
+    def clear_all(self) -> int:
+        """清空离线缓存队列并删除所有当前未被播放读取的缓存文件，返回释放的字节数。"""
+        with self._lock:
+            self._queue.clear()
+            freed = 0
+            for f in list(self._files.values()):
+                if self._readers.get(f.key):
+                    continue
+                freed += f.have()
+                self._forget(f)
+            if self._job is not None and not self._readers.get(self._job.key):
+                self._job = None
+            self._cond.notify_all()
+            return freed
+
     # ---- 给页面 ----
+
+    def entries(self) -> list[dict]:
+        """当前所有已知缓存条目（加上队列中尚未开始的文件），按 active、queued、used 降序排序。"""
+        with self._lock:
+            job = self._job
+            queued_ids = {it["id"]: (it, nm) for it, nm in self._queue}
+            seen_ids: set[str] = set()
+            rows: list[dict] = []
+            for f in self._files.values():
+                have = f.have()
+                is_active = (job is not None and job.key == f.key and not job.state
+                             and self._gap(job) is not None)
+                is_queued = f.iid in queued_ids
+                is_whole = ((job is not None and job.key == f.key and job.whole) or is_queued)
+                rows.append({
+                    "id": f.iid,
+                    "name": f.name,
+                    "size": f.size,
+                    "have": have,
+                    "pct": round(min(100.0, have * 100.0 / f.size), 1) if f.size > 0 else 0.0,
+                    "done": f.done(),
+                    "used": int(f.used),
+                    "active": is_active,
+                    "queued": is_queued,
+                    "whole": is_whole,
+                })
+                seen_ids.add(f.iid)
+            if job is not None and not job.state and job.key not in self._files and job.item["id"] not in seen_ids:
+                size = int(job.item.get("size") or 0)
+                rows.append({
+                    "id": job.item["id"],
+                    "name": job.name,
+                    "size": size,
+                    "have": 0,
+                    "pct": 0.0,
+                    "done": False,
+                    "used": int(job.last),
+                    "active": self._gap(job) is not None,
+                    "queued": job.item["id"] in queued_ids,
+                    "whole": job.whole,
+                })
+                seen_ids.add(job.item["id"])
+            for it, nm in self._queue:
+                iid = it["id"]
+                if iid in seen_ids:
+                    continue
+                size = int(it.get("size") or 0)
+                rows.append({
+                    "id": iid,
+                    "name": nm,
+                    "size": size,
+                    "have": 0,
+                    "pct": 0.0,
+                    "done": False,
+                    "used": 0,
+                    "active": False,
+                    "queued": True,
+                    "whole": True,
+                })
+                seen_ids.add(iid)
+            rows.sort(key=lambda r: (not r["active"], not r["queued"], -r["used"]))
+            return rows
+
+    def _pop_queue_locked(self) -> _Job | None:
+        """从队列里弹出下一个有效的、尚未下完的文件作为整集任务。在 self._lock 里调。"""
+        while self._queue:
+            qitem, qname = self._queue.pop(0)
+            if int(qitem.get("size") or 0) <= 0 or qitem.get("mtime") is None:
+                continue
+            key = self.key_of_item(qitem)
+            f = self._file(qitem, qname, False)
+            if f is not None and f.done():
+                continue
+            job = _Job(key, dict(qitem), qname or key[:16], 0, self.clock(), whole=True)
+            self._cond.notify_all()
+            return job
+        return None
+
+    def prefetch(self, item: dict, name: str = "") -> str:
+        """把一个网盘文件加入整集离线缓存：disabled / invalid / done / started / queued / full。"""
+        if not self.enabled():
+            return "disabled"
+        iid = item.get("id")
+        if not isinstance(iid, str) or not iid or int(item.get("size") or 0) <= 0 or item.get("mtime") is None:
+            return "invalid"
+        try:
+            int(item.get("mtime"))
+        except (TypeError, ValueError):
+            return "invalid"
+        key = self.key_of_item(item)
+        wake = False
+        with self._lock:
+            f = self._file(item, name, False)
+            if f is not None and f.done():
+                return "done"
+            job = self._job
+            if job is not None and job.key == key:
+                job.whole = True
+                job.state = ""
+                job.last = self.clock()
+                job.after = 0.0 if not job.backoff else job.after
+                if name:
+                    job.name = name
+                self._queue = [(it, nm) for it, nm in self._queue if it.get("id") != iid]
+                self._cond.notify_all()
+                result, wake = "started", True
+            elif (
+                job is None
+                or (
+                    not self._readers.get(job.key)
+                    and (
+                        job.state != ""
+                        or self._gap(job) is None
+                        or self.clock() - job.last > self.idle_s
+                    )
+                )
+            ):
+                self._job = _Job(key, dict(item), name or key[:16], 0, self.clock(), whole=True)
+                self._queue = [(it, nm) for it, nm in self._queue if it.get("id") != iid]
+                self._cond.notify_all()
+                result, wake = "started", True
+            elif any(it.get("id") == iid for it, _ in self._queue):
+                return "queued"
+            elif len(self._queue) < QUEUE_MAX:
+                self._queue.append((dict(item), name))
+                self._cond.notify_all()
+                return "queued"
+            else:
+                return "full"
+        if wake:
+            self.start()
+        return result
 
     def fractions(self) -> dict[str, float]:
         """每个文件（按 key_of）下好了多少（0..1）；一点都没有的不在里面。"""
@@ -599,11 +752,15 @@ class FullCache:
             and self._thread is not None and self._thread.is_alive()
 
     def _gap(self, job: _Job | None):
-        """下载线程手上的文件窗口里第一个没下的地方；没有时 None。在 self._lock 里调。"""
+        """下载线程手上的文件第一个没下的地方（whole 时从 0 算整集）；没有时 None。在 self._lock 里调。"""
         if job is None:
             return None
         f = self._files.get(job.key)
-        return window_gap(f.runs if f is not None else [], job.anchor, int(job.item.get("size") or 0), self.ahead)
+        runs = f.runs if f is not None else []
+        size = int(job.item.get("size") or 0)
+        if job.whole:
+            return gap_after(runs, 0, size)
+        return window_gap(runs, job.anchor, size, self.ahead)
 
     def next_at(self, item: dict) -> int | None:
         """下载线程接下来写这个文件的哪（正在写的位置，或者没在写时窗口里第一个没下的地方）；它不下这个文件、
@@ -695,8 +852,20 @@ class FullCache:
 
     def step(self) -> bool:
         """下一段（至多 CHUNK，不跨片）：返回下了没有。放片子要自己读网盘、换了文件、关了时下到一半就停（下好的
-        留着）；窗口里都下好了就歇着。"""
+        留着）；窗口里都下好了就歇着（whole 任务下完自动切到队列下一个）。"""
         with self._lock:
+            if self._queue and (
+                self._job is None
+                or (
+                    not self._readers.get(self._job.key)
+                    and (
+                        self._job.state != ""
+                        or self._gap(self._job) is None
+                        or self.clock() - self._job.last > self.idle_s
+                    )
+                )
+            ):
+                self._job = self._pop_queue_locked()
             job = self._job
             if not self._ready(job):
                 return False
@@ -705,6 +874,9 @@ class FullCache:
                 return False
             gap = self._gap(job)
             if gap is None:
+                if job.whole and self._queue and not self._readers.get(job.key):
+                    self._job = self._pop_queue_locked()
+                    return self._job is not None
                 return False
             start = gap[0]
             end = min(gap[1], start + self.chunk, (start // self.slice + 1) * self.slice)
@@ -733,6 +905,8 @@ class FullCache:
                         if self._files.get(f.key) is not f:
                             break
                         self._wrote(f, pos, pos + len(chunk), job, anchor=False)
+                        if job.whole and self._job is job:
+                            job.last = self.clock()
                         pos += len(chunk)
                         self._at = (job.key, pos)
                         job.backoff = 0.0
@@ -756,6 +930,8 @@ class FullCache:
             with self._lock:
                 self._at = None
                 self._save(f)
+                if job.whole and self._job is job and self._gap(job) is None and not self._readers.get(job.key):
+                    self._job = self._pop_queue_locked()
                 self._cond.notify_all()
         return pos > start
 
