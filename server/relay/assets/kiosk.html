@@ -1,0 +1,1419 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0b0d">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f2f6">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>派对点播台 · 小鼠电视</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0b0d;
+    --bg-2: #16161b;
+    --card: rgba(26, 26, 33, .66);
+    --card-solid: #1a1a21;
+    --fill: rgba(255, 255, 255, .07);
+    --fill-2: rgba(255, 255, 255, .13);
+    --line: rgba(255, 255, 255, .12);
+    --line-soft: rgba(255, 255, 255, .07);
+    --label: #f5f5f7;
+    --label-2: rgba(235, 235, 245, .72);
+    --label-3: rgba(235, 235, 245, .50);
+    --brand: #ff6b3d;
+    --brand-2: #ffb05a;
+    --brand-soft: rgba(255, 107, 61, .16);
+    --brand-line: rgba(255, 107, 61, .34);
+    --ok: #34c76a;
+    --ok-soft: rgba(52, 199, 106, .16);
+    --warn: #ffb340;
+    --warn-soft: rgba(255, 179, 64, .16);
+    --bad: #ff5a4e;
+    --bad-soft: rgba(255, 90, 78, .15);
+    --glass: linear-gradient(180deg, rgba(255,255,255,.12) 0%, rgba(255,255,255,.04) 55%, rgba(255,255,255,.07) 100%), rgba(24,24,31,.58);
+    --glass-edge: inset 0 1px 0 rgba(255,255,255,.22), inset 0 0 0 1px rgba(255,255,255,.11);
+    --shadow: 0 14px 36px rgba(0, 0, 0, .42), 0 2px 8px rgba(0, 0, 0, .24);
+    --blur: saturate(190%) blur(26px);
+    --r-s: 10px;
+    --r-m: 14px;
+    --r-l: 18px;
+    --r-xl: 24px;
+    --sans: -apple-system, "SF Pro Display", "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+    --mono: Menlo, "SF Mono", ui-monospace, monospace;
+    --glow-1: rgba(255, 107, 61, .20);
+    --glow-2: rgba(255, 176, 90, .10);
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --bg: #f2f2f6;
+      --bg-2: #ffffff;
+      --card: rgba(255, 255, 255, .74);
+      --card-solid: #ffffff;
+      --fill: rgba(0, 0, 0, .05);
+      --fill-2: rgba(0, 0, 0, .09);
+      --line: rgba(0, 0, 0, .10);
+      --line-soft: rgba(0, 0, 0, .06);
+      --label: #121216;
+      --label-2: rgba(60, 60, 67, .78);
+      --label-3: rgba(60, 60, 67, .55);
+      --brand-soft: rgba(255, 107, 61, .12);
+      --brand-line: rgba(255, 107, 61, .30);
+      --ok: #1f9d50;
+      --ok-soft: rgba(31, 157, 80, .12);
+      --warn: #c77b00;
+      --warn-soft: rgba(255, 179, 64, .18);
+      --bad: #d9382e;
+      --bad-soft: rgba(217, 56, 46, .12);
+      --glass: linear-gradient(180deg, rgba(255,255,255,.88) 0%, rgba(255,255,255,.62) 100%), rgba(246,246,251,.68);
+      --glass-edge: inset 0 1px 0 rgba(255,255,255,.95), inset 0 0 0 1px rgba(0,0,0,.07);
+      --shadow: 0 12px 28px rgba(0, 0, 0, .09), 0 2px 6px rgba(0, 0, 0, .05);
+      --glow-1: rgba(255, 107, 61, .14);
+      --glow-2: rgba(255, 176, 90, .09);
+    }
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    background:
+      radial-gradient(640px 360px at 18% -80px, var(--glow-1), transparent 72%),
+      radial-gradient(520px 300px at 92% -40px, var(--glow-2), transparent 70%),
+      var(--bg);
+    color: var(--label);
+    font: 15px/1.5 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  [hidden] { display: none !important; }
+
+  .shell {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: calc(14px + env(safe-area-inset-top)) 14px calc(88px + env(safe-area-inset-bottom));
+  }
+
+  .hero {
+    position: relative;
+    background: var(--glass);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    box-shadow: var(--glass-edge), var(--shadow);
+    border-radius: var(--r-xl);
+    padding: 16px;
+    margin-bottom: 12px;
+  }
+
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .brand-mark {
+    width: 42px;
+    height: 42px;
+    border-radius: 13px;
+    background: linear-gradient(135deg, #ff7e50, #ff5426);
+    box-shadow: 0 8px 20px rgba(255, 107, 61, .34);
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+
+  .brand-text {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .brand-title {
+    margin: 0;
+    font: 700 18px/1.25 var(--sans);
+    letter-spacing: -.01em;
+    color: var(--label);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .brand-sub {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 3px;
+  }
+
+  .session-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--brand-soft);
+    border: 1px solid var(--brand-line);
+    color: var(--brand);
+    font: 600 12px/1.4 var(--sans);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .countdown-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--fill);
+    border: 1px solid var(--line-soft);
+    color: var(--label-2);
+    font: 600 12px/1.4 var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .countdown-pill.low {
+    background: var(--warn-soft);
+    color: var(--warn);
+    border-color: rgba(255, 179, 64, .32);
+  }
+
+  .icon-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--fill);
+    color: var(--label);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    flex: none;
+    transition: transform .14s ease, background .14s ease, opacity .14s ease;
+  }
+
+  .icon-btn:hover { background: var(--fill-2); }
+  .icon-btn:active { transform: scale(.94); }
+  .icon-btn:disabled { opacity: .5; cursor: default; }
+  .icon-btn.spinning svg { animation: spin .75s linear infinite; }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .controls {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 10px;
+    margin-top: 14px;
+  }
+
+  .field {
+    position: relative;
+    display: flex;
+    align-items: center;
+    background: var(--fill);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--r-m);
+    padding: 0 12px;
+    min-height: 44px;
+    transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
+  }
+
+  .field:focus-within {
+    border-color: var(--brand);
+    box-shadow: 0 0 0 3px rgba(255, 107, 61, .20);
+    background: var(--card-solid);
+  }
+
+  .field-label {
+    flex: none;
+    font: 600 12px var(--sans);
+    color: var(--label-3);
+    margin-right: 8px;
+    white-space: nowrap;
+  }
+
+  .field-icon {
+    flex: none;
+    color: var(--label-3);
+    margin-right: 8px;
+    display: flex;
+    align-items: center;
+  }
+
+  .field input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--label);
+    font: 500 15px/1.4 var(--sans);
+    padding: 10px 0;
+  }
+
+  .field input::placeholder { color: var(--label-3); font-weight: 400; }
+
+  .clear-btn {
+    border: 0;
+    background: var(--fill-2);
+    color: var(--label-2);
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    flex: none;
+    padding: 0;
+    margin-left: 6px;
+    font: 700 14px/1 var(--sans);
+  }
+
+  .tabs-wrap {
+    position: sticky;
+    top: calc(8px + env(safe-area-inset-top));
+    z-index: 20;
+    margin: 0 0 14px;
+    padding: 5px;
+    border-radius: 16px;
+    background: var(--glass);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    box-shadow: var(--glass-edge), 0 8px 22px rgba(0, 0, 0, .18);
+  }
+
+  .tabs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+  }
+
+  .tab-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--label-2);
+    font: 600 13.5px/1.2 var(--sans);
+    padding: 10px 6px;
+    border-radius: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background .16s ease, color .16s ease, transform .14s ease, box-shadow .16s ease;
+  }
+
+  .tab-btn:active { transform: scale(.97); }
+
+  .tab-btn[aria-selected="true"] {
+    background: linear-gradient(135deg, #ff7a4a, #ff582a);
+    color: #fff;
+    box-shadow: 0 6px 16px rgba(255, 107, 61, .34);
+  }
+
+  .tab-count {
+    font: 700 11px/1 var(--mono);
+    padding: 2px 5px;
+    border-radius: 999px;
+    background: var(--fill-2);
+    color: var(--label-2);
+    min-width: 18px;
+    text-align: center;
+  }
+
+  .tab-btn[aria-selected="true"] .tab-count {
+    background: rgba(255, 255, 255, .24);
+    color: #fff;
+  }
+
+  .section-hint {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 2px 4px 10px;
+    color: var(--label-3);
+    font: 500 12.5px var(--sans);
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: var(--card);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    border: 1px solid var(--line);
+    border-radius: var(--r-l);
+    padding: 12px;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, .14);
+    transition: transform .16s ease, border-color .16s ease;
+  }
+
+  .card-main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .thumb {
+    width: 56px;
+    height: 74px;
+    border-radius: 12px;
+    overflow: hidden;
+    flex: none;
+    background: linear-gradient(145deg, rgba(255, 107, 61, .26), rgba(255, 176, 90, .12));
+    border: 1px solid var(--line-soft);
+    display: grid;
+    place-items: center;
+    color: var(--brand);
+    font: 700 22px/1 var(--sans);
+  }
+
+  .thumb.live {
+    width: 68px;
+    height: 52px;
+    background: linear-gradient(145deg, rgba(255, 90, 78, .24), rgba(255, 107, 61, .12));
+  }
+
+  .thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .card-info {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .card-title {
+    margin: 0;
+    font: 700 15.5px/1.35 var(--sans);
+    color: var(--label);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+  }
+
+  .card-meta {
+    margin-top: 4px;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    color: var(--label-2);
+    font: 500 12px/1.3 var(--sans);
+  }
+
+  .meta-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 7px;
+    background: var(--fill);
+    color: var(--label-2);
+    font: 600 11.5px/1.3 var(--sans);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .meta-chip.live-dot::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--bad);
+    margin-right: 5px;
+    flex: none;
+  }
+
+  .req-btn {
+    appearance: none;
+    width: 100%;
+    min-height: 42px;
+    border: 0;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #ff7a4a, #ff582a);
+    color: #fff;
+    font: 700 14px/1 var(--sans);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    box-shadow: 0 6px 16px rgba(255, 107, 61, .28);
+    transition: transform .14s ease, opacity .14s ease, background .16s ease, color .16s ease, box-shadow .16s ease;
+  }
+
+  .req-btn:active:not(:disabled) { transform: scale(.98); }
+  .req-btn:disabled { opacity: .65; cursor: default; box-shadow: none; }
+
+  .req-btn.requested {
+    background: var(--ok-soft);
+    color: var(--ok);
+    border: 1px solid rgba(52, 199, 106, .34);
+    box-shadow: none;
+  }
+
+  .req-list {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .req-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--card);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    border: 1px solid var(--line);
+    border-radius: var(--r-l);
+    padding: 13px 14px;
+  }
+
+  .req-badge {
+    flex: none;
+    padding: 4px 8px;
+    border-radius: 9px;
+    background: var(--brand-soft);
+    color: var(--brand);
+    font: 700 11.5px/1.2 var(--sans);
+  }
+
+  .req-badge.live {
+    background: var(--bad-soft);
+    color: var(--bad);
+  }
+
+  .req-badge.show {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+
+  .req-item-main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .req-item-title {
+    font: 700 15px/1.35 var(--sans);
+    color: var(--label);
+    word-break: break-word;
+  }
+
+  .req-item-sub {
+    margin-top: 2px;
+    font: 500 12.5px/1.3 var(--sans);
+    color: var(--label-3);
+  }
+
+  .req-status {
+    flex: none;
+    font: 600 12px/1 var(--sans);
+    padding: 5px 9px;
+    border-radius: 999px;
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+
+  .state-card {
+    background: var(--glass);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    box-shadow: var(--glass-edge), var(--shadow);
+    border-radius: var(--r-xl);
+    padding: 36px 22px;
+    text-align: center;
+    margin-top: 12px;
+  }
+
+  .state-icon {
+    width: 58px;
+    height: 58px;
+    border-radius: 18px;
+    margin: 0 auto 14px;
+    display: grid;
+    place-items: center;
+    background: var(--brand-soft);
+    border: 1px solid var(--brand-line);
+    color: var(--brand);
+  }
+
+  .state-icon.bad {
+    background: var(--bad-soft);
+    border-color: rgba(255, 90, 78, .32);
+    color: var(--bad);
+  }
+
+  .state-title {
+    margin: 0 0 8px;
+    font: 700 19px/1.35 var(--sans);
+    color: var(--label);
+  }
+
+  .state-desc {
+    margin: 0 auto;
+    max-width: 340px;
+    font: 500 14px/1.6 var(--sans);
+    color: var(--label-2);
+  }
+
+  .skeleton-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .skeleton {
+    height: 128px;
+    border-radius: var(--r-l);
+    background: linear-gradient(90deg, var(--fill) 25%, var(--fill-2) 50%, var(--fill) 75%);
+    background-size: 220% 100%;
+    animation: shimmer 1.25s ease-in-out infinite;
+    border: 1px solid var(--line-soft);
+  }
+
+  @keyframes shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -20% 0; }
+  }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(20px + env(safe-area-inset-bottom));
+    transform: translate(-50%, 16px);
+    max-width: min(92vw, 420px);
+    padding: 11px 16px;
+    border-radius: 999px;
+    background: rgba(22, 22, 28, .92);
+    color: #f5f5f7;
+    border: 1px solid rgba(255, 255, 255, .14);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .42);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    font: 600 13.5px/1.35 var(--sans);
+    text-align: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .2s ease, transform .22s ease;
+    z-index: 60;
+  }
+
+  .toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+
+  .toast.ok {
+    background: rgba(22, 68, 40, .94);
+    border-color: rgba(52, 199, 106, .42);
+  }
+
+  .toast.warn {
+    background: rgba(86, 56, 12, .94);
+    border-color: rgba(255, 179, 64, .44);
+  }
+
+  .toast.bad {
+    background: rgba(88, 24, 22, .94);
+    border-color: rgba(255, 90, 78, .44);
+  }
+
+  .footer-note {
+    text-align: center;
+    margin-top: 22px;
+    color: var(--label-3);
+    font: 500 12px/1.5 var(--sans);
+  }
+
+  @media (min-width: 560px) {
+    .shell { padding: calc(20px + env(safe-area-inset-top)) 20px calc(88px + env(safe-area-inset-bottom)); }
+    .hero { padding: 20px; }
+    .controls { grid-template-columns: 220px 1fr; }
+    .grid, .skeleton-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .tab-btn { font-size: 14px; padding: 11px 10px; }
+  }
+
+  @media (min-width: 880px) {
+    .grid, .skeleton-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+  }
+</style>
+</head>
+<body>
+<main class="shell">
+  <section id="appView" hidden>
+    <header class="hero">
+      <div class="brand-row">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="6" width="18" height="13" rx="3"></rect>
+            <path d="M8 21h8"></path>
+            <path d="M10 10.5l4.5 2.5L10 15.5z" fill="#fff" stroke="none"></path>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1 class="brand-title">派对点播台</h1>
+          <div class="brand-sub">
+            <span id="sessionLabel" class="session-pill">正在加载场次…</span>
+            <span id="countdownPill" class="countdown-pill" hidden>--:--</span>
+          </div>
+        </div>
+        <button id="refreshBtn" class="icon-btn" type="button" title="刷新片单与已点列表" aria-label="刷新片单与已点列表">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+            <polyline points="21 3 21 9 15 9"></polyline>
+          </svg>
+        </button>
+      </div>
+
+      <div class="controls">
+        <label class="field" for="guestInput">
+          <span class="field-label">昵称</span>
+          <input id="guestInput" type="text" maxlength="24" autocomplete="nickname" enterkeyhint="done" placeholder="怎么称呼你（可选）">
+        </label>
+        <label class="field" for="filterInput">
+          <span class="field-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7"></circle>
+              <line x1="20" y1="20" x2="16.4" y2="16.4"></line>
+            </svg>
+          </span>
+          <input id="filterInput" type="search" maxlength="64" enterkeyhint="search" placeholder="筛选片名、类型或频道…">
+          <button id="clearFilterBtn" class="clear-btn" type="button" hidden aria-label="清空筛选">×</button>
+        </label>
+      </div>
+    </header>
+
+    <nav class="tabs-wrap" aria-label="片单分类">
+      <div class="tabs" role="tablist">
+        <button class="tab-btn" type="button" role="tab" data-tab="movie" aria-selected="true">电影 <span id="countMovie" class="tab-count">0</span></button>
+        <button class="tab-btn" type="button" role="tab" data-tab="show" aria-selected="false">剧集 <span id="countShow" class="tab-count">0</span></button>
+        <button class="tab-btn" type="button" role="tab" data-tab="live" aria-selected="false">直播 <span id="countLive" class="tab-count">0</span></button>
+        <button class="tab-btn" type="button" role="tab" data-tab="requests" aria-selected="false">已点列表 <span id="countRequests" class="tab-count">0</span></button>
+      </div>
+    </nav>
+
+    <div id="sectionHint" class="section-hint" hidden>
+      <span id="hintLeft"></span>
+      <span id="hintRight"></span>
+    </div>
+
+    <div id="contentArea">
+      <div class="skeleton-grid" aria-label="加载中">
+        <div class="skeleton"></div>
+        <div class="skeleton"></div>
+        <div class="skeleton"></div>
+      </div>
+    </div>
+
+    <p class="footer-note">小鼠电视 · 局域网来宾点播页（仅限本场片单浏览与点播提交）</p>
+  </section>
+
+  <section id="expiredView" class="state-card" hidden>
+    <div class="state-icon bad" aria-hidden="true">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"></circle>
+        <line x1="12" y1="8" x2="12" y2="12.5"></line>
+        <circle cx="12" cy="16.2" r="0.9" fill="currentColor" stroke="none"></circle>
+      </svg>
+    </div>
+    <h1 class="state-title">派对点播链接已失效，请向主人重新扫码</h1>
+    <p id="expiredDetail" class="state-desc">当前二维码或链接可能已过期、已关闭，或缺少有效凭证。</p>
+  </section>
+
+  <section id="loadingView" class="state-card">
+    <div class="state-icon" aria-hidden="true">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="6" width="18" height="13" rx="3"></rect>
+        <path d="M8 21h8"></path>
+      </svg>
+    </div>
+    <h1 class="state-title">正在连接派对点播台…</h1>
+    <p class="state-desc">请稍候，正在读取今晚片单。</p>
+  </section>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+
+// ---- 点播台安全与数据辅助函数 ----
+const KIOSK_GUEST_KEY = "rootv.kioskGuest";
+const EXPIRED_MSG = "派对点播链接已失效，请向主人重新扫码";
+const KIND_LABEL = {
+  movie: "电影",
+  show: "剧集",
+  live: "直播",
+};
+
+function esc(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeImageUrl(value) {
+  if (typeof value !== "string") return "";
+  const raw = value.trim();
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw)) return raw;
+  if (raw.startsWith("/") && !raw.startsWith("//")) return raw;
+  return "";
+}
+
+function normalizeKind(raw) {
+  const k = String(raw || "").trim().toLowerCase();
+  if (k === "live" || k === "channel" || k === "iptv" || k === "tv_live") return "live";
+  if (k === "show" || k === "series" || k === "tv" || k === "drama" || k === "anime") return "show";
+  return "movie";
+}
+
+function formatCountdown(totalSeconds) {
+  const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const pad = (n) => (n < 10 ? "0" + n : String(n));
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function computeRemainingSeconds(payload, nowMs) {
+  if (!payload || typeof payload !== "object") return null;
+  const src = payload.session && typeof payload.session === "object" ? payload.session : payload;
+  const rawIn = src.expires_in ?? src.remaining_seconds ?? src.ttl_seconds ?? payload.expires_in;
+  if (typeof rawIn === "number" && Number.isFinite(rawIn)) {
+    return Math.max(0, Math.floor(rawIn));
+  }
+  const rawAt = src.expires_at ?? payload.expires_at;
+  if (typeof rawAt === "number" && Number.isFinite(rawAt) && rawAt > 0) {
+    const ms = rawAt > 1e12 ? rawAt : rawAt * 1000;
+    return Math.max(0, Math.floor((ms - (nowMs || Date.now())) / 1000));
+  }
+  if (typeof rawAt === "string" && rawAt.trim()) {
+    const parsed = Date.parse(rawAt.trim());
+    if (Number.isFinite(parsed)) {
+      return Math.max(0, Math.floor((parsed - (nowMs || Date.now())) / 1000));
+    }
+  }
+  return null;
+}
+
+function normalizeItem(raw, fallbackKind) {
+  if (!raw || typeof raw !== "object") return null;
+  const title = String(raw.title || raw.name || "").trim();
+  if (!title) return null;
+  const kind = raw.kind ? normalizeKind(raw.kind) : normalizeKind(fallbackKind);
+  const key = String(raw.key ?? raw.id ?? raw.channel_id ?? raw.slug ?? title).trim() || title;
+  const metaParts = [];
+  if (raw.year) metaParts.push(String(raw.year).trim());
+  if (raw.genre || raw.category || raw.group) metaParts.push(String(raw.genre || raw.category || raw.group).trim());
+  if (raw.episodes && Number(raw.episodes) > 0) metaParts.push(`${Number(raw.episodes)} 集`);
+  if (raw.rating) metaParts.push(`★ ${String(raw.rating).trim()}`);
+  if (raw.subtitle || raw.meta) metaParts.push(String(raw.subtitle || raw.meta).trim());
+  const img = safeImageUrl(raw.poster || raw.thumb || raw.cover || raw.logo || "");
+  return { title, kind, key, metaParts: metaParts.filter(Boolean).slice(0, 3), img };
+}
+
+function normalizeRequestEntry(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const title = String(raw.title || raw.name || "").trim();
+  if (!title) return null;
+  const kind = normalizeKind(raw.kind || "movie");
+  const key = String(raw.key ?? raw.id ?? title).trim() || title;
+  const guest_name = String(raw.guest_name || raw.guest || raw.by || "来宾").trim() || "来宾";
+  const ts = raw.created_at ?? raw.ts ?? raw.at ?? raw.requested_at ?? "";
+  const status = String(raw.status || "已点播").trim();
+  const id = String(raw.id ?? raw.req_id ?? `${kind}:${key}:${ts}`).trim();
+  return { id, title, kind, key, guest_name, ts, status };
+}
+
+function normalizeCatalog(payload) {
+  const data = payload && typeof payload === "object" ? payload : {};
+  const session = data.session && typeof data.session === "object" ? data.session : data;
+  const label = String(session.label || data.label || data.name || "客厅观影派对").trim() || "客厅观影派对";
+  const movies = [];
+  const shows = [];
+  const live = [];
+
+  const pushUnique = (target, seen, item) => {
+    if (!item) return;
+    const sig = `${item.kind}::${item.key}`;
+    if (seen.has(sig)) return;
+    seen.add(sig);
+    target.push(item);
+  };
+  const seen = new Set();
+
+  if (Array.isArray(data.movies)) {
+    for (const row of data.movies) pushUnique(movies, seen, normalizeItem(row, "movie"));
+  }
+  const rawShows = Array.isArray(data.shows) ? data.shows
+    : Array.isArray(data.series) ? data.series
+    : Array.isArray(data.tv) ? data.tv : [];
+  for (const row of rawShows) pushUnique(shows, seen, normalizeItem(row, "show"));
+
+  const rawLive = Array.isArray(data.live) ? data.live
+    : Array.isArray(data.channels) ? data.channels : [];
+  for (const row of rawLive) pushUnique(live, seen, normalizeItem(row, "live"));
+
+  const flat = Array.isArray(data.items) ? data.items
+    : Array.isArray(data.catalog) ? data.catalog : [];
+  for (const row of flat) {
+    const item = normalizeItem(row, "movie");
+    if (!item) continue;
+    if (item.kind === "live") pushUnique(live, seen, item);
+    else if (item.kind === "show") pushUnique(shows, seen, item);
+    else pushUnique(movies, seen, item);
+  }
+
+  const rawRequests = Array.isArray(data.requests) ? data.requests
+    : Array.isArray(data.queue) ? data.queue
+    : Array.isArray(data.requested) ? data.requested
+    : Array.isArray(data.wishlist) ? data.wishlist : [];
+  const requests = rawRequests.map(normalizeRequestEntry).filter(Boolean);
+
+  return { label, movies, shows, live, requests };
+}
+
+function filterItems(items, query) {
+  if (!Array.isArray(items)) return [];
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return items;
+  return items.filter((item) => {
+    const hay = [item.title, item.guest_name || "", ...(item.metaParts || [])]
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+function buildRequestPayload(item, guestName) {
+  const safeGuest = String(guestName || "").trim().slice(0, 24);
+  return {
+    title: String((item && item.title) || "").trim().slice(0, 120),
+    kind: normalizeKind(item && item.kind),
+    key: String((item && item.key) || (item && item.title) || "").trim().slice(0, 160),
+    guest_name: safeGuest || "来宾",
+  };
+}
+
+function prependUniqueRequest(list, entry) {
+  const norm = normalizeRequestEntry(entry);
+  if (!norm) return Array.isArray(list) ? list.slice() : [];
+  const base = Array.isArray(list) ? list : [];
+  const filtered = base.filter((row) => !(row.id && norm.id && row.id === norm.id));
+  return [norm, ...filtered];
+}
+
+function formatRequestTime(raw) {
+  if (raw === undefined || raw === null || raw === "") return "刚刚";
+  let date = null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    date = new Date(raw > 1e12 ? raw : raw * 1000);
+  } else if (typeof raw === "string") {
+    const s = raw.trim();
+    if (/^\d{10,13}$/.test(s)) {
+      const n = Number(s);
+      date = new Date(n > 1e12 ? n : n * 1000);
+    } else {
+      const parsed = Date.parse(s);
+      if (Number.isFinite(parsed)) date = new Date(parsed);
+    }
+  }
+  if (!date || Number.isNaN(date.getTime())) return "刚刚";
+  const pad = (n) => (n < 10 ? "0" + n : String(n));
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatCooldownMessage(payload, retryAfterHeader) {
+  const msg = payload && typeof payload === "object"
+    ? String(payload.message || payload.error || "").trim()
+    : "";
+  if (msg) return msg;
+  const rawRetry = (payload && payload.retry_after) ?? retryAfterHeader;
+  const sec = Number(rawRetry);
+  if (Number.isFinite(sec) && sec > 0) {
+    return `点播太频繁啦，请等待 ${Math.ceil(sec)} 秒后再试`;
+  }
+  return "点播太频繁啦，请稍等片刻再试";
+}
+
+// ---- 点播台安全与数据辅助函数到此 ----
+
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const token = (params.get("t") || "").trim();
+
+  const state = {
+    activeTab: "movie",
+    query: "",
+    label: "",
+    movies: [],
+    shows: [],
+    live: [],
+    requests: [],
+    requestedKeys: new Set(),
+    remainingSec: null,
+    expiresAtMs: null,
+    expired: false,
+    busyKey: "",
+    countdownTimer: 0,
+    pollTimer: 0,
+    toastTimer: 0,
+  };
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function readGuestName() {
+    try {
+      return (localStorage.getItem(KIOSK_GUEST_KEY) || "").trim().slice(0, 24);
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function writeGuestName(name) {
+    try {
+      const clean = String(name || "").trim().slice(0, 24);
+      if (clean) localStorage.setItem(KIOSK_GUEST_KEY, clean);
+      else localStorage.removeItem(KIOSK_GUEST_KEY);
+    } catch (_) {}
+  }
+
+  function showToast(message, tone) {
+    const node = $("toast");
+    if (!node) return;
+    node.textContent = String(message || "");
+    node.className = "toast show" + (tone ? " " + tone : "");
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => {
+      node.className = "toast";
+    }, 3000);
+  }
+
+  function stopTimers() {
+    if (state.countdownTimer) {
+      clearInterval(state.countdownTimer);
+      state.countdownTimer = 0;
+    }
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = 0;
+    }
+  }
+
+  function showExpired(detailText) {
+    state.expired = true;
+    stopTimers();
+    $("loadingView").hidden = true;
+    $("appView").hidden = true;
+    $("expiredView").hidden = false;
+    const titleEl = $("expiredView").querySelector(".state-title");
+    if (titleEl) titleEl.textContent = EXPIRED_MSG;
+    if (detailText) $("expiredDetail").textContent = detailText;
+  }
+
+  function rebuildRequestedKeys() {
+    const set = new Set();
+    for (const r of state.requests) {
+      set.add(`${r.kind}::${r.key}`);
+    }
+    state.requestedKeys = set;
+  }
+
+  function updateCountdownUI() {
+    const pill = $("countdownPill");
+    if (state.expiresAtMs === null) {
+      pill.hidden = true;
+      return;
+    }
+    const left = Math.max(0, Math.floor((state.expiresAtMs - Date.now()) / 1000));
+    state.remainingSec = left;
+    pill.hidden = false;
+    pill.textContent = "剩余 " + formatCountdown(left);
+    pill.classList.toggle("low", left <= 300);
+    if (left <= 0) {
+      showExpired("本场点播倒计时已结束，如需继续点播请向主人重新扫码。");
+    }
+  }
+
+  function startTimers() {
+    stopTimers();
+    if (state.expiresAtMs !== null) {
+      updateCountdownUI();
+      state.countdownTimer = setInterval(updateCountdownUI, 1000);
+    }
+    state.pollTimer = setInterval(() => {
+      if (!state.expired && document.visibilityState === "visible") {
+        loadCatalog(true);
+      }
+    }, 30000);
+  }
+
+  function buildHeaders(withJson) {
+    const headers = {};
+    if (token) headers["X-Kiosk-Token"] = token;
+    if (withJson) headers["Content-Type"] = "application/json";
+    return headers;
+  }
+
+  function apiPath(base) {
+    return `${base}?t=${encodeURIComponent(token)}`;
+  }
+
+  async function safeJson(res) {
+    try {
+      return await res.json();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function updateTabCounts() {
+    $("countMovie").textContent = String(state.movies.length);
+    $("countShow").textContent = String(state.shows.length);
+    $("countLive").textContent = String(state.live.length);
+    $("countRequests").textContent = String(state.requests.length);
+  }
+
+  function renderEmptyState(title, desc) {
+    const wrap = el("div", "state-card");
+    wrap.append(el("h2", "state-title", title));
+    if (desc) wrap.append(el("p", "state-desc", desc));
+    return wrap;
+  }
+
+  function makeThumb(item) {
+    const box = el("div", item.kind === "live" ? "thumb live" : "thumb");
+    const fallback = el("span", "", item.title.slice(0, 1).toUpperCase() || "播");
+    if (item.img) {
+      const img = document.createElement("img");
+      img.src = item.img;
+      img.alt = "";
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.referrerPolicy = "no-referrer";
+      img.addEventListener("error", () => {
+        box.replaceChildren(fallback);
+      });
+      box.append(img);
+    } else {
+      box.append(fallback);
+    }
+    return box;
+  }
+
+  function renderCatalogCard(item) {
+    const card = el("article", "card");
+    const main = el("div", "card-main");
+    main.append(makeThumb(item));
+
+    const info = el("div", "card-info");
+    info.append(el("h3", "card-title", item.title));
+
+    const meta = el("div", "card-meta");
+    if (item.kind === "live") {
+      meta.append(el("span", "meta-chip live-dot", "直播"));
+    }
+    for (const part of item.metaParts) {
+      meta.append(el("span", "meta-chip", part));
+    }
+    if (meta.childNodes.length === 0) {
+      meta.append(el("span", "meta-chip", KIND_LABEL[item.kind] || "片单"));
+    }
+    info.append(meta);
+    main.append(info);
+
+    const sig = `${item.kind}::${item.key}`;
+    const already = state.requestedKeys.has(sig);
+    const busy = state.busyKey === sig;
+    const btn = el(
+      "button",
+      already ? "req-btn requested" : "req-btn",
+      busy ? "提交中…" : already ? "已点播 · 再次提醒" : "点播 / 想看"
+    );
+    btn.type = "button";
+    btn.disabled = busy;
+    btn.addEventListener("click", () => submitRequest(item));
+
+    card.append(main, btn);
+    return card;
+  }
+
+  function renderRequestRow(row) {
+    const item = el("div", "req-item");
+    const badgeCls = row.kind === "live" ? "req-badge live" : row.kind === "show" ? "req-badge show" : "req-badge";
+    item.append(el("span", badgeCls, KIND_LABEL[row.kind] || "片单"));
+
+    const main = el("div", "req-item-main");
+    main.append(el("div", "req-item-title", row.title));
+    const subText = `${row.guest_name} · ${formatRequestTime(row.ts)}`;
+    main.append(el("div", "req-item-sub", subText));
+
+    item.append(main, el("span", "req-status", row.status || "已点播"));
+    return item;
+  }
+
+  function render() {
+    updateTabCounts();
+    const tabs = document.querySelectorAll(".tab-btn");
+    tabs.forEach((btn) => {
+      btn.setAttribute("aria-selected", String(btn.dataset.tab === state.activeTab));
+    });
+
+    const content = $("contentArea");
+    const hint = $("sectionHint");
+    const hintLeft = $("hintLeft");
+    const hintRight = $("hintRight");
+
+    if (state.activeTab === "requests") {
+      const list = filterItems(state.requests, state.query);
+      hint.hidden = false;
+      hintLeft.textContent = state.query ? `匹配 ${list.length} 条点播` : `共 ${state.requests.length} 条已点记录`;
+      hintRight.textContent = "主人会在客厅屏幕上看到";
+      if (!list.length) {
+        content.replaceChildren(
+          renderEmptyState(
+            state.query ? "没有找到匹配的已点记录" : "还没有人点播",
+            state.query ? "试试换个关键词，或清空筛选。" : "去「电影」「剧集」或「直播」挑一个想看的吧！"
+          )
+        );
+        return;
+      }
+      const wrap = el("div", "req-list");
+      for (const row of list) wrap.append(renderRequestRow(row));
+      content.replaceChildren(wrap);
+      return;
+    }
+
+    const pool = state.activeTab === "live" ? state.live
+      : state.activeTab === "show" ? state.shows
+      : state.movies;
+    const filtered = filterItems(pool, state.query);
+    hint.hidden = false;
+    const tabName = KIND_LABEL[state.activeTab] || "片单";
+    hintLeft.textContent = state.query ? `${tabName} · 匹配 ${filtered.length} / ${pool.length}` : `${tabName} · 共 ${pool.length} 项`;
+    hintRight.textContent = "轻点按钮即可提交想看";
+
+    if (!filtered.length) {
+      content.replaceChildren(
+        renderEmptyState(
+          state.query ? `没有找到匹配「${state.query}」的${tabName}` : `本场暂无${tabName}`,
+          state.query ? "换个关键词试试，或切换到其他分类。" : "可以看看其他分类或等待主人更新片单。"
+        )
+      );
+      return;
+    }
+
+    const grid = el("div", "grid");
+    for (const item of filtered) grid.append(renderCatalogCard(item));
+    content.replaceChildren(grid);
+  }
+
+  async function loadCatalog(silent) {
+    if (!token) {
+      showExpired("链接缺少点播凭证，请重新扫描主人提供的二维码。");
+      return;
+    }
+    const refreshBtn = $("refreshBtn");
+    if (!silent) refreshBtn.classList.add("spinning");
+    refreshBtn.disabled = true;
+
+    try {
+      const res = await fetch(apiPath("api/kiosk/catalog"), {
+        method: "GET",
+        headers: buildHeaders(false),
+        cache: "no-store",
+      });
+      if (res.status === 401 || res.status === 403) {
+        const errData = await safeJson(res);
+        showExpired(errData && errData.message ? String(errData.message) : "当前二维码或链接已失效，请向主人重新获取。");
+        return;
+      }
+      if (!res.ok) {
+        if (!silent) showToast(`加载片单失败（${res.status}），请稍后重试`, "bad");
+        return;
+      }
+      const data = await safeJson(res);
+      const norm = normalizeCatalog(data);
+      state.label = norm.label;
+      state.movies = norm.movies;
+      state.shows = norm.shows;
+      state.live = norm.live;
+      state.requests = norm.requests;
+      rebuildRequestedKeys();
+
+      const rem = computeRemainingSeconds(data, Date.now());
+      if (rem !== null) {
+        state.expiresAtMs = Date.now() + rem * 1000;
+      }
+
+      $("sessionLabel").textContent = state.label;
+      $("loadingView").hidden = true;
+      $("expiredView").hidden = true;
+      $("appView").hidden = false;
+
+      if (!silent && !state.movies.length && state.shows.length) state.activeTab = "show";
+      else if (!silent && !state.movies.length && !state.shows.length && state.live.length) state.activeTab = "live";
+
+      render();
+      if (!silent) startTimers();
+      else updateCountdownUI();
+    } catch (_) {
+      if (!silent) {
+        showToast("无法连接到客厅点播台，请确认已连入同一 Wi-Fi", "bad");
+      }
+    } finally {
+      refreshBtn.classList.remove("spinning");
+      refreshBtn.disabled = false;
+    }
+  }
+
+  async function submitRequest(item) {
+    if (state.expired || !item) return;
+    const sig = `${item.kind}::${item.key}`;
+    if (state.busyKey === sig) return;
+
+    const guestName = $("guestInput").value.trim();
+    writeGuestName(guestName);
+    const body = buildRequestPayload(item, guestName);
+
+    state.busyKey = sig;
+    render();
+
+    try {
+      const res = await fetch(apiPath("api/kiosk/request"), {
+        method: "POST",
+        headers: buildHeaders(true),
+        body: JSON.stringify(body),
+      });
+      const data = await safeJson(res);
+
+      if (res.status === 401 || res.status === 403) {
+        showExpired(data && data.message ? String(data.message) : "点播会话已结束，请向主人重新扫码。");
+        return;
+      }
+      if (res.status === 429) {
+        showToast(formatCooldownMessage(data, res.headers.get("Retry-After")), "warn");
+        return;
+      }
+      if (!res.ok) {
+        const msg = data && (data.message || data.error) ? String(data.message || data.error) : `提交失败（${res.status}）`;
+        showToast(msg, "bad");
+        return;
+      }
+
+      if (data && Array.isArray(data.requests)) {
+        state.requests = data.requests.map(normalizeRequestEntry).filter(Boolean);
+      } else {
+        const created = data && data.request && typeof data.request === "object"
+          ? data.request
+          : {
+              id: (data && (data.id || data.req_id)) || `${body.kind}:${body.key}:${Date.now()}`,
+              title: body.title,
+              kind: body.kind,
+              key: body.key,
+              guest_name: body.guest_name,
+              ts: Date.now(),
+              status: "已点播",
+            };
+        state.requests = prependUniqueRequest(state.requests, created);
+      }
+      rebuildRequestedKeys();
+      showToast(`已加入点播列表：${body.title}`, "ok");
+    } catch (_) {
+      showToast("网络开小差了，点播未提交，请重试", "bad");
+    } finally {
+      state.busyKey = "";
+      if (!state.expired) render();
+    }
+  }
+
+  function bindEvents() {
+    const guestInput = $("guestInput");
+    guestInput.value = readGuestName();
+    guestInput.addEventListener("input", () => writeGuestName(guestInput.value));
+    guestInput.addEventListener("change", () => writeGuestName(guestInput.value));
+
+    const filterInput = $("filterInput");
+    const clearBtn = $("clearFilterBtn");
+    filterInput.addEventListener("input", () => {
+      state.query = filterInput.value;
+      clearBtn.hidden = !state.query;
+      render();
+    });
+    clearBtn.addEventListener("click", () => {
+      filterInput.value = "";
+      state.query = "";
+      clearBtn.hidden = true;
+      filterInput.focus();
+      render();
+    });
+
+    $("refreshBtn").addEventListener("click", () => loadCatalog(false));
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tab = btn.dataset.tab || "movie";
+        if (state.activeTab === tab) return;
+        state.activeTab = tab;
+        render();
+      });
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && !state.expired && token) {
+        updateCountdownUI();
+        loadCatalog(true);
+      }
+    });
+  }
+
+  bindEvents();
+  if (!token) {
+    showExpired("链接缺少点播凭证，请重新扫描主人提供的二维码。");
+  } else {
+    loadCatalog(false);
+  }
+})();
+</script>
+</body>
+</html>
