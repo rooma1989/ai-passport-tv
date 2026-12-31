@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private let trayModeNativeItem = NSMenuItem(title: "原生软件窗口", action: #selector(selectNativeLaunchMode(_:)), keyEquivalent: "")
     private let trayModeBrowserItem = NSMenuItem(title: "浏览器软件模式（独立窗口）", action: #selector(selectBrowserLaunchMode(_:)), keyEquivalent: "")
     private var statusMenu: NSMenu?
+    private var statusToolTip: String = "小鼠电视 · 正在启动…"
+    private var nowPlayingToolTip: String?
 
     private var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
     private var hotKeyHandlerRef: EventHandlerRef?
@@ -354,6 +356,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         remoteMenu.addItem(withTitle: "全局命令面板…", action: #selector(openCommandPalette(_:)), keyEquivalent: "k")
         remoteMenu.addItem(.separator())
         remoteMenu.addItem(withTitle: "继续观看", action: #selector(quickContinue(_:)), keyEquivalent: "")
+        let playClipboardItem = NSMenuItem(title: "播放剪贴板链接", action: #selector(playClipboardURL(_:)), keyEquivalent: "V")
+        playClipboardItem.keyEquivalentModifierMask = [.command, .shift]
+        remoteMenu.addItem(playClipboardItem)
         remoteMenu.addItem(withTitle: "切换客厅 TV 模式", action: #selector(quickToggleTvMode(_:)), keyEquivalent: "")
         remoteMenu.addItem(withTitle: "锁定私密保险箱", action: #selector(quickLockVault(_:)), keyEquivalent: "")
         remoteMenu.addItem(withTitle: "小电视伴侣 / 番茄钟", action: #selector(quickOpenCompanion(_:)), keyEquivalent: "")
@@ -429,6 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         trayQuickSubmenu.addItem(withTitle: "全局命令面板…", action: #selector(openCommandPalette(_:)), keyEquivalent: "")
         trayQuickSubmenu.addItem(.separator())
         trayQuickSubmenu.addItem(withTitle: "继续观看", action: #selector(quickContinue(_:)), keyEquivalent: "")
+        trayQuickSubmenu.addItem(withTitle: "播放剪贴板链接", action: #selector(playClipboardURL(_:)), keyEquivalent: "")
         trayQuickSubmenu.addItem(withTitle: "切换客厅 TV 模式", action: #selector(quickToggleTvMode(_:)), keyEquivalent: "")
         trayQuickSubmenu.addItem(withTitle: "锁定私密保险箱", action: #selector(quickLockVault(_:)), keyEquivalent: "")
         trayQuickSubmenu.addItem(withTitle: "小电视伴侣 / 番茄钟", action: #selector(quickOpenCompanion(_:)), keyEquivalent: "")
@@ -473,10 +479,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if hasError, let code = lastCoreExitCode {
                 statusProblemItem.title = "核心进程退出（代码 \(code)），正在尝试重启"
             }
+            statusToolTip = statusHeaderItem.title
             if let button = statusItem?.button {
                 button.image = statusIcon(symbolName: hasError ? "exclamationmark.triangle" : "tv", accessibility: label)
-                button.toolTip = statusHeaderItem.title
             }
+            applyStatusToolTip()
             return
         }
 
@@ -509,10 +516,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             statusProblemItem.isHidden = true
         }
 
+        statusToolTip = headerText + (problems.first.map { "\n\($0.message)" } ?? "")
         if let button = statusItem?.button {
             button.image = statusIcon(symbolName: symbolName, accessibility: statusText)
-            button.toolTip = headerText + (problems.first.map { "\n\($0.message)" } ?? "")
         }
+        applyStatusToolTip()
+    }
+
+    private func applyStatusToolTip() {
+        statusItem?.button?.toolTip = nowPlayingToolTip ?? statusToolTip
     }
 
     // MARK: - Native Notifications
@@ -694,6 +706,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             nowPlayingFocusItem.isHidden = true
             nowPlayingSeparator.isHidden = true
             idleToggleHintItem.isHidden = false
+            nowPlayingToolTip = nil
+            applyStatusToolTip()
             return
         }
 
@@ -731,6 +745,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         nowPlayingFocusItem.isHidden = false
         nowPlayingSeparator.isHidden = false
         idleToggleHintItem.isHidden = true
+        if !displayTitle.isEmpty {
+            let tipTitle = displayTitle.count > 60 ? String(displayTitle.prefix(59)) + "…" : displayTitle
+            nowPlayingToolTip = "小鼠电视 · 正在播放：\(tipTitle)"
+        } else {
+            nowPlayingToolTip = nil
+        }
+        applyStatusToolTip()
     }
 
     private func registerGlobalHotKeys() {
@@ -1017,6 +1038,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             attemptLoadConsoleLink()
         }
         mainWindowController.navigateToRoute("#/action/continue")
+    }
+
+    @MainActor
+    @objc private func playClipboardURL(_ sender: Any?) {
+        let cleaned = NSPasteboard.general.string(forType: .string)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let lower = cleaned.lowercased()
+        let hasControlChar = cleaned.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+        let hasValidScheme = lower.hasPrefix("http://") || lower.hasPrefix("https://")
+        guard !cleaned.isEmpty, cleaned.count <= 2000, !hasControlChar, hasValidScheme else {
+            showAlert(
+                title: "播放剪贴板链接",
+                message: "剪贴板中没有有效的视频链接（需以 http:// 或 https:// 开头）。",
+                style: .informational
+            )
+            return
+        }
+        if !mainWindowController.isConsoleLoaded {
+            attemptLoadConsoleLink()
+        }
+        mainWindowController.openExternalMediaURL(cleaned)
     }
 
     @objc private func quickToggleTvMode(_ sender: Any?) {

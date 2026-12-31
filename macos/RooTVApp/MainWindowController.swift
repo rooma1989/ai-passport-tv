@@ -32,6 +32,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     private var hasFinishedConsoleLoad = false
     private var pendingRoute: String?
     private var pendingCommandPalette = false
+    private var pendingOpenUrl: String?
     private var currentConsoleURL: URL?
     private var sniffWindowController: WebSniffWindowController?
     private var cnWindowController: CNPlatformWindowController?
@@ -689,6 +690,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         )
     }
 
+    func openExternalMediaURL(_ urlString: String) {
+        showAndFocus()
+        if !isConsoleLoaded || !hasFinishedConsoleLoad || webView.isLoading {
+            pendingOpenUrl = urlString
+            return
+        }
+        dispatchOpenExternalMediaURL(urlString)
+    }
+
+    private func dispatchOpenExternalMediaURL(_ urlString: String) {
+        let payload: [String: Any] = ["url": urlString]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+              let jsonText = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let js = "window.dispatchEvent(new CustomEvent('rootv-open-url',{detail:\(jsonText)}));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     func navigateToRoute(_ route: String) {
         let trimmed = route.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -1098,6 +1118,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             if pendingCommandPalette {
                 pendingCommandPalette = false
                 dispatchOpenCommandPalette()
+            }
+            if let openUrl = pendingOpenUrl, !openUrl.isEmpty {
+                pendingOpenUrl = nil
+                dispatchOpenExternalMediaURL(openUrl)
             }
         }
     }
