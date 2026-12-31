@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.4.7
+
+- **系统健康体检接口与设置页自检卡片**（`server/relay/health.py`、`server/relay/web.py`、`server/relay/assets/console.*`、`tests/test_relay_health.py`）。新增纯标准库 `GET /api/health/summary`，检查磁盘剩余空间、数据库大小、备份新鲜度、片库状态、离线缓存占用、活跃观影房数与保险箱开关状态（零密钥/凭据读取）；在「设置 → 常规 → 关于」与 `⌘K` 命令面板提供一键体检入口。
+- **macOS 播放中自动防息屏**（`macos/RooTVApp/MainWindowController.swift`、`macos/RooTVApp/AppDelegate.swift`）。新增 `ProcessInfo.beginActivity(.idleDisplaySleepDisabled)` 并通过 `playbackSleep` 桥接，视频播放期间防止显示器休眠，暂停、结束、锁屏、老板键、关窗或退出时立即释放（主窗口位置尺寸记忆 `RooTVMainWindow` 确认已启用）。
+- **播放器画面旋转/镜像与主副字幕配色**（`server/relay/assets/console.*`、`tests/console_combo12_test.mjs`）。在 `#pcFx` 菜单新增 `0°/90°/180°/270°` 旋转与水平镜像（默认态严格空 `transform`，切视频自动复位）；在 `#pcSubs` 菜单新增字幕配色（白/暖黄/冰蓝）与底框浓度（透明/柔和/浓黑），同步作用于主字幕与双语副字幕 `#pcSub2`。
+- **独立手机遥控页 `ETag` / `304` 零流量轮询**（`server/relay/assets/remote.html`）。为 `remote.html` 的 `call()` 新增 16 条内存 `If-None-Match` / `304` 缓存（FIFO 淘汰，404 与退出时清空）。
+
 ## v0.4.6
 
 - **JSON 接口 `ETag` 条件缓存与 `304 Not Modified`**（`server/relay/web.py`、`server/relay/assets/console.js`、`tests/test_relay_json_gzip.py`、`tests/console_combo11_test.mjs`）。在严格保留 `Cache-Control: no-store` 的前提下，对 ≥ 2 KB 的 `GET` JSON 响应生成弱 `ETag`，命中 `If-None-Match` 时返回 0 字节 `304`；前端 `call()` 内置 32 条内存 ETag 缓存（登出或 404 时清空），大幅降低高频轮询流量。

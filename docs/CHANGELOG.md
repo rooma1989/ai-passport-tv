@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.4.7
+
+- **System health check API & Settings card** (`server/relay/health.py`, `server/relay/web.py`, `server/relay/assets/console.*`, `tests/test_relay_health.py`). Added pure-stdlib `GET /api/health/summary` reporting disk free space, database size, backup freshness, library status, offline cache usage, active watch-party rooms, and vault status (zero secrets or credentials read); wired a one-click check card in Settings → General → About and a `Cmd+K` palette action.
+- **macOS playback display-sleep prevention** (`macos/RooTVApp/MainWindowController.swift`, `macos/RooTVApp/AppDelegate.swift`). Added `ProcessInfo.beginActivity(.idleDisplaySleepDisabled)` bridged via `playbackSleep` so the display stays awake while video plays and releases immediately on pause, end, lock, boss-key, close, or quit (window frame autosave `RooTVMainWindow` confirmed active).
+- **Player video rotation/mirror & subtitle color/background customization** (`server/relay/assets/console.*`, `tests/console_combo12_test.mjs`). Added `0°/90°/180°/270°` rotation and horizontal flip inside `#pcFx` (strictly empty `transform` at default, auto-reset on stop/switch); added `white/yellow/cyan` subtitle colors and `none/soft/solid` backgrounds inside `#pcSubs` applying to both primary `video::cue` and secondary `#pcSub2`.
+- **Standalone mobile remote `ETag` / `304` polling** (`server/relay/assets/remote.html`). Added a 16-entry in-memory `If-None-Match` / `304` cache inside `remote.html`'s `call()` (FIFO eviction, cleared on 404 and logout).
+
 ## v0.4.6
 
 - **Conditional JSON `ETag` / `304 Not Modified`** (`server/relay/web.py`, `server/relay/assets/console.js`, `tests/test_relay_json_gzip.py`, `tests/console_combo11_test.mjs`). Added weak SHA-256 `ETag` headers and empty-body `304` responses on large (>= 2 KB) `GET` JSON endpoints while preserving `Cache-Control: no-store` and `Vary: Accept-Encoding`; added a 32-entry in-memory `If-None-Match` cache in `call()` (cleared on sign-out / HTTP 404).
