@@ -669,7 +669,9 @@ def post(handler, relay, path: str) -> bool:
         return True
     selfhost = relay.selfhost is not None
     limit = BODY_MAX
-    if selfhost and path == IMPORT_PATH:
+    if path == "/api/admin/library/artwork":
+        limit = library_api.CUSTOM_ART_BODY_MAX
+    elif selfhost and path == IMPORT_PATH:
         limit = playlist.IMPORT_BODY_MAX
     elif selfhost and path == "/api/admin/channels":
         limit = SELFHOST_CHANNELS_BODY_MAX
@@ -833,6 +835,42 @@ def post(handler, relay, path: str) -> bool:
         if answer.get("ok"):
             relay.accounts.audit("library.thumb", caller.user, ip, "library", iid[:16], "")
         handler._json(answer)
+        return True
+    if path == "/api/admin/library/trash-file":
+        # 把本机来源的重复文件安全移到废纸篓（library.py 的 trash_file），从索引移除。
+        library = getattr(relay, "library", None)
+        if library is None:
+            handler._json({"ok": False, "error": LIBRARY_OFF})
+            return True
+        code, answer = library.trash_file(body.get("id"))
+        if answer.get("ok"):
+            relay.accounts.audit("library.trash", caller.user, ip, "library",
+                                 str(body.get("id") or "")[:16], str(answer.get("trash_name") or "")[:40])
+        handler._json(answer, code)
+        return True
+    if path == "/api/admin/library/artwork":
+        # 自定义上传海报 / 背景图（library.py 的 set_custom_art）。
+        library = getattr(relay, "library", None)
+        if library is None:
+            handler._json({"ok": False, "error": LIBRARY_OFF})
+            return True
+        code, answer = library.set_custom_art(body)
+        if answer.get("ok"):
+            relay.accounts.audit("library.artwork", caller.user, ip, "library",
+                                 str(body.get("key") or "")[:17], str(body.get("slot") or "")[:16])
+        handler._json(answer, code)
+        return True
+    if path == "/api/admin/library/artwork/delete":
+        # 删除自定义上传的海报 / 背景图（library.py 的 delete_custom_art）。
+        library = getattr(relay, "library", None)
+        if library is None:
+            handler._json({"ok": False, "error": LIBRARY_OFF})
+            return True
+        code, answer = library.delete_custom_art(body)
+        if answer.get("ok"):
+            relay.accounts.audit("library.artwork_delete", caller.user, ip, "library",
+                                 str(body.get("key") or "")[:17], str(body.get("slot") or "")[:16])
+        handler._json(answer, code)
         return True
     if path in ("/api/admin/library/match", "/api/admin/library/meta/refresh", "/api/admin/library/settings"):
         # 片库的在线资料（library.py、libmeta.py）：手动选豆瓣的条目或「不匹配」（手动的从不被自动的盖掉）、

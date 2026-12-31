@@ -31,7 +31,7 @@ from ..tenancy.signup import SignUp
 from ..tenancy.tickets import Limited, LoginTickets
 from . import admin, bilisearch, console, epg, events, home, setup, stream, table, voice, voicecmds, \
     vod, watch as watch_pc, wifi as wifi_api, youtube as youtube_links
-from . import accountfeeds, bilidash, bilifav, bililogin, bilivod, cnplat, favorites, follows, pansou, static, updates, wallpaper, websites, \
+from . import accountfeeds, bilidash, bilifav, bililogin, bilivod, cnplat, favorites, follows, pansou, playlists, static, updates, wallpaper, websites, \
     ytsearch, ytsettings, ytvod
 from . import libbrowse
 from . import library as library_api
@@ -332,6 +332,8 @@ class Relay:
         self.account_feeds = accountfeeds.attach(self)
         # 视频收藏（favorites.py：本地收藏 + B 站收藏夹对接 + YouTube 稍后再看/赞过）：只在自建 / 电脑客户端有。
         self.favorites = favorites.attach(self)
+        # 自定义播放列表（playlists.py）：只在自建 / 电脑客户端有。
+        self.playlists = playlists.attach(self)
         # 网盘资源搜索与影视广场（pansou.py：默认 pansou1.com，支持切换 fish2018/pansou API）：只在自建 / 电脑客户端有。
         self.pansou = pansou.attach(self)
         # 优酷与腾讯视频（cnplat.py：统一检索/榜单 + 官方扫码登录持久化 + 原生内嵌播放）：只在自建 / 电脑客户端有。
@@ -3469,6 +3471,7 @@ def _manage_handler(relay: Relay):
                                  or bilifav.get(self, relay, path)
                                  or accountfeeds.get(self, relay, path) or follows.get(self, relay, path)
                                  or favorites.get(self, relay, path)
+                                 or playlists.get(self, relay, path)
                                  or pansou.get(self, relay, path)
                                  or cnplat.get(self, relay, path)
                                  or wallpaper.get(self, relay, path)):
@@ -3751,6 +3754,7 @@ def _manage_handler(relay: Relay):
                                  or bilifav.post(self, relay, path)
                                  or accountfeeds.post(self, relay, path) or follows.post(self, relay, path)
                                  or favorites.post(self, relay, path)
+                                 or playlists.post(self, relay, path)
                                  or pansou.post(self, relay, path)
                                  or cnplat.post(self, relay, path)):
                 return

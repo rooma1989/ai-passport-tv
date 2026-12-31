@@ -59,6 +59,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import email.utils
 import hashlib
 import json
@@ -1288,8 +1289,9 @@ PROBE_TIMEOUT_REMOTE_S = 60
 # 探测读多少：文件头里就有各路流（mp4 的 moov 再大 ffmpeg 也会整个读，不受这个限制）。
 PROBE_ARGS = ("-probesize", "5000000", "-analyzeduration", "5000000")
 # ffprobe 要的各项（color_transfer、color_primaries：HDR 的片子在小电视上要色调映射，见 tonemap_for）。
-PROBE_ENTRIES = ("format=format_name,duration,start_time:stream=index,codec_type,codec_name,profile,pix_fmt,"
-                 "width,height,channels,color_transfer,color_primaries:stream_disposition=default,forced,attached_pic:"
+PROBE_ENTRIES = ("format=format_name,duration,start_time,bit_rate:stream=index,codec_type,codec_name,profile,pix_fmt,"
+                 "width,height,channels,color_transfer,color_primaries,avg_frame_rate,r_frame_rate,bit_rate,"
+                 "bits_per_raw_sample:stream_side_data=side_data_type:stream_disposition=default,forced,attached_pic:"
                  "stream_tags=language,title")
 # 探测失败了（网盘超时之类）这么久以内不再探测同一个，照扩展名猜着放。
 PROBE_RETRY_S = 600.0
@@ -1312,6 +1314,15 @@ SUB_FILE_MAX = 4 * 1024 * 1024
 VTT_MAX = 8 * 1024 * 1024
 CUES_MAX = 20000
 SUBS_CACHE_MAX = 64 * 1024 * 1024
+# 拖动进度条时的缩略图预览缓存（library-cache/seek-preview/）：按时间分桶，至多 128 MB，超了按修改时间删最旧的。
+PREVIEW_CACHE_MAX = 128 * 1024 * 1024
+PREVIEW_MAX_BYTES = 1024 * 1024
+# 自定义上传的海报 / 背景图（library-custom-art/）：原图至多 6 MB，Base64 请求体上限 9 MB。
+CUSTOM_ART_MAX_BYTES = 6 * 1024 * 1024
+CUSTOM_ART_BODY_MAX = 9 * 1024 * 1024
+CUSTOM_ART_SLOTS = ("poster", "backdrop")
+_CUSTOM_ART_NAME = re.compile(r"^custom-[0-9a-f]{12}-(?:poster|backdrop)-\d{1,12}\.(?:jpg|png|webp)$")
+_CUSTOM_DATA_URL = re.compile(r"^data:image/(?:jpeg|jpg|png|webp);base64,", re.I)
 # 本机文件的内嵌字幕整个抽出来最多等这么久（要把文件读一遍；网盘上的不整个抽，边放边抽，见 watch_source）。
 SUB_EXTRACT_S = 300
 # 给中转自己的 ffmpeg 的地址（/api/library/raw/<id>?t=…）的令牌有效期：看得再久也够；过期了 ffmpeg 重连失败，
@@ -1352,25 +1363,154 @@ _AUDIO_LANGS = {
 _SUB_DIRS = frozenset({"subs", "subtitles"})
 _STREAM = re.compile(r"^\s*Stream #0:(\d+)(?:\[[^\]]*\])?(?:\(([^)]*)\))?: (Video|Audio|Subtitle|Attachment|Data): "
                      r"([A-Za-z0-9_]+)(?: \(([^)]*)\))?(.*)$")
-_DURATION = re.compile(r"Duration: (?:(\d+):(\d+):(\d+(?:\.\d+)?)|N/A)(?:, start: (-?\d+(?:\.\d+)?))?")
+_DURATION = re.compile(r"Duration: (?:(\d+):(\d+):(\d+(?:\.\d+)?)|N/A)(?:, start: (-?\d+(?:\.\d+)?))?"
+                      r"(?:, bitrate: (\d+) kb/s)?")
 _CHANNEL_WORDS = {"mono": 1, "stereo": 2, "2.1": 3, "3.0": 3, "quad": 4, "4.0": 4, "4.1": 5, "5.0": 5, "5.0(side)": 5,
                   "5.1": 6, "5.1(side)": 6, "6.0": 6, "6.1": 7, "7.0": 7, "7.1": 8, "7.1(wide)": 8}
 
 
+def preview_bucket(t: float, duration: float = 0.0) -> int:
+    """拖动预览时间戳分桶：钳制到 [0, max(0, duration - 1)]（已知时长时），按时长选 5 / 10 / 15 秒步长。"""
+    try:
+        pos = float(t)
+    except (TypeError, ValueError):
+        pos = 0.0
+    if not math.isfinite(pos) or pos < 0.0:
+        pos = 0.0
+    try:
+        dur = float(duration)
+    except (TypeError, ValueError):
+        dur = 0.0
+    if not math.isfinite(dur) or dur < 0.0:
+        dur = 0.0
+    if dur > 0.0:
+        pos = min(pos, max(0.0, dur - 1.0))
+    step = 5 if (dur <= 0.0 or dur <= 1800.0) else (10 if dur <= 7200.0 else 15)
+    return int(round(pos / step) * step)
+
+
+def resolution_label(height: int) -> str:
+    """按视频高度给出清晰度标签：4K / 2K / 1080P / 720P / <h>P / 空串。"""
+    try:
+        h = int(height or 0)
+    except (TypeError, ValueError):
+        return ""
+    if h >= 2000:
+        return "4K"
+    if h >= 1300:
+        return "2K"
+    if h >= 900:
+        return "1080P"
+    if h >= 600:
+        return "720P"
+    return f"{h}P" if h > 0 else ""
+
+
+def _parse_fps(value) -> float:
+    if value is None or isinstance(value, bool):
+        return 0.0
+    text = str(value).strip()
+    if not text or text in ("0/0", "N/A"):
+        return 0.0
+    try:
+        if "/" in text:
+            num_s, den_s = text.split("/", 1)
+            num, den = float(num_s), float(den_s)
+            if den <= 0 or num <= 0:
+                return 0.0
+            fps = num / den
+        else:
+            fps = float(text)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return 0.0
+    if not math.isfinite(fps) or fps <= 0.0 or fps > 240.0:
+        return 0.0
+    return round(fps, 2)
+
+
+def _parse_bitrate(value) -> int:
+    if value is None or isinstance(value, bool):
+        return 0
+    try:
+        bps = int(float(value))
+    except (TypeError, ValueError):
+        return 0
+    return bps if bps > 0 else 0
+
+
+def _infer_bit_depth(pix_fmt: str = "", profile: str = "") -> int:
+    pix = (pix_fmt or "").lower()
+    prof = (profile or "").lower()
+    if any(tok in pix for tok in ("12le", "12be", "p012", "yuv420p12", "yuv422p12", "yuv444p12")):
+        return 12
+    if any(tok in pix for tok in ("10le", "10be", "p010", "yuv420p10", "yuv422p10", "yuv444p10")):
+        return 10
+    if pix and (pix.startswith(("yuv", "nv", "rgb", "bgr", "gray", "pal")) and "16" not in pix):
+        return 8
+    if "12" in prof:
+        return 12
+    if "10" in prof:
+        return 10
+    return 0
+
+
+def _parse_bit_depth(raw_sample, pix_fmt: str = "", profile: str = "") -> int:
+    if raw_sample is not None and not isinstance(raw_sample, bool):
+        try:
+            depth = int(str(raw_sample).strip())
+            if depth in (8, 10, 12):
+                return depth
+            if 6 <= depth <= 16:
+                return depth
+        except (TypeError, ValueError):
+            pass
+    return _infer_bit_depth(pix_fmt, profile)
+
+
+def _has_dovi(side_data_list) -> bool:
+    for row in side_data_list if isinstance(side_data_list, list) else ():
+        if not isinstance(row, dict):
+            continue
+        kind = str(row.get("side_data_type") or "").casefold()
+        if "dovi" in kind or "dolby vision" in kind:
+            return True
+    return False
+
+
+def _hdr_label(stream: dict | None, dovi: bool = False) -> str:
+    if not stream:
+        return "Dolby Vision" if dovi else ""
+    if dovi or stream.get("dovi"):
+        return "Dolby Vision"
+    existing = stream.get("hdr")
+    if isinstance(existing, str) and existing:
+        return existing
+    trc = stream.get("trc") or ""
+    if trc == "smpte2084":
+        return "HDR10"
+    if trc == "arib-std-b67":
+        return "HLG"
+    return ""
+
+
 def _stream_row(index: int, kind: str, codec: str, profile: str = "", pix: str = "", width: int = 0, height: int = 0,
                 channels: int = 0, lang: str = "", title: str = "", default: bool = False, forced: bool = False,
-                pic: bool = False, trc: str = "", prim: str = "") -> dict:
+                pic: bool = False, trc: str = "", prim: str = "", fps: float = 0.0, bitrate: int = 0,
+                bit_depth: int = 0, hdr: str = "") -> dict:
     """索引里的一路流（只留用得上的几项，空的不写）：i 序号、t 种类、c 编码、p profile、pix、w / h、ch 声道、
     lang、title、def 默认、forced 强制、pic 封面图、trc 传输特性（smpte2084 是 HDR10 / 杜比视界 8.1 的底层，
-    arib-std-b67 是 HLG）、prim 原色。"""
+    arib-std-b67 是 HLG）、prim 原色、fps、bitrate、bit_depth、hdr。"""
     row: dict = {"i": int(index), "t": kind, "c": (codec or "").lower()[:32]}
     trc, prim = (x if x not in ("unknown", "unspecified", "reserved") else "" for x in (trc, prim))
-    for key, value in (("p", profile), ("pix", pix), ("lang", lang), ("title", title), ("trc", trc), ("prim", prim)):
+    for key, value in (("p", profile), ("pix", pix), ("lang", lang), ("title", title), ("trc", trc), ("prim", prim),
+                       ("hdr", hdr)):
         if value:
             row[key] = str(value)[:80]
-    for key, value in (("w", width), ("h", height), ("ch", channels)):
+    for key, value in (("w", width), ("h", height), ("ch", channels), ("bitrate", bitrate), ("bit_depth", bit_depth)):
         if value:
             row[key] = int(value)
+    if fps and math.isfinite(fps) and fps > 0:
+        row["fps"] = round(float(fps), 2)
     for key, value in (("def", default), ("forced", forced), ("pic", pic)):
         if value:
             row[key] = True
@@ -1378,7 +1518,7 @@ def _stream_row(index: int, kind: str, codec: str, profile: str = "", pix: str =
 
 
 def parse_probe_json(data: bytes | str) -> dict | None:
-    """ffprobe -of json 的输出 → {dur, start, fmt, streams}；看不懂时 None。附件（字体）和数据流不记。"""
+    """ffprobe -of json 的输出 → {dur, start, fmt, streams[, bitrate]}；看不懂时 None。附件（字体）和数据流不记。"""
     try:
         found = json.loads(data)
     except (TypeError, ValueError):
@@ -1386,24 +1526,45 @@ def parse_probe_json(data: bytes | str) -> dict | None:
     if not isinstance(found, dict) or not isinstance(found.get("streams"), list):
         return None
     fmt = found.get("format") if isinstance(found.get("format"), dict) else {}
+    fmt_bitrate = _parse_bitrate(fmt.get("bit_rate"))
     streams = []
     for s in found["streams"]:
         if not isinstance(s, dict) or s.get("codec_type") not in ("video", "audio", "subtitle"):
             continue
         tags = s.get("tags") if isinstance(s.get("tags"), dict) else {}
         flags = s.get("disposition") if isinstance(s.get("disposition"), dict) else {}
+        kind = s["codec_type"]
+        pix = str(s.get("pix_fmt") or "")
+        profile = str(s.get("profile") or "")
+        trc = str(s.get("color_transfer") or "")
+        trc_clean = "" if trc in ("unknown", "unspecified", "reserved") else trc
+        fps = 0.0
+        bitrate = _parse_bitrate(s.get("bit_rate"))
+        bit_depth = 0
+        hdr = ""
+        if kind == "video":
+            fps = _parse_fps(s.get("avg_frame_rate")) or _parse_fps(s.get("r_frame_rate"))
+            if not bitrate and fmt_bitrate and not flags.get("attached_pic"):
+                bitrate = fmt_bitrate
+            bit_depth = _parse_bit_depth(s.get("bits_per_raw_sample"), pix, profile)
+            dovi = _has_dovi(s.get("side_data_list"))
+            hdr = _hdr_label({"trc": trc_clean, "dovi": dovi})
         try:
-            streams.append(_stream_row(int(s.get("index")), s["codec_type"], str(s.get("codec_name") or ""),
-                                       str(s.get("profile") or ""), str(s.get("pix_fmt") or ""),
+            streams.append(_stream_row(int(s.get("index")), kind, str(s.get("codec_name") or ""),
+                                       profile, pix,
                                        int(s.get("width") or 0), int(s.get("height") or 0), int(s.get("channels") or 0),
                                        str(tags.get("language") or ""), str(tags.get("title") or ""),
                                        bool(flags.get("default")), bool(flags.get("forced")),
-                                       bool(flags.get("attached_pic")), str(s.get("color_transfer") or ""),
-                                       str(s.get("color_primaries") or "")))
+                                       bool(flags.get("attached_pic")), trc,
+                                       str(s.get("color_primaries") or ""),
+                                       fps=fps, bitrate=bitrate, bit_depth=bit_depth, hdr=hdr))
         except (TypeError, ValueError):
             continue
-    return {"dur": _float(fmt.get("duration")), "start": _float(fmt.get("start_time")),
-            "fmt": str(fmt.get("format_name") or "")[:40], "streams": streams}
+    out: dict = {"dur": _float(fmt.get("duration")), "start": _float(fmt.get("start_time")),
+                 "fmt": str(fmt.get("format_name") or "")[:40], "streams": streams}
+    if fmt_bitrate:
+        out["bitrate"] = fmt_bitrate
+    return out
 
 
 def missing_order(data: bytes | str) -> bool | None:
@@ -1457,6 +1618,10 @@ def parse_ffmpeg_dump(text: str) -> dict | None:
             if duration.group(1) is not None:
                 info["dur"] = int(duration.group(1)) * 3600 + int(duration.group(2)) * 60 + float(duration.group(3))
             info["start"] = _float(duration.group(4))
+            if duration.group(5) is not None:
+                bps = _parse_bitrate(int(duration.group(5)) * 1000)
+                if bps:
+                    info["bitrate"] = bps
             continue
         match = _STREAM.match(line)
         if match:
@@ -1483,11 +1648,16 @@ def parse_ffmpeg_dump(text: str) -> dict | None:
                 word = (found.group(1).strip() if found else "")
                 count = re.match(r"(\d+) channels", word)
                 channels = int(count.group(1)) if count else _CHANNEL_WORDS.get(word, 0)
+            pix_name = pix.group(1) if pix else ""
+            trc_clean = "" if trc in ("unknown", "unspecified", "reserved") else trc
+            bit_depth = _infer_bit_depth(pix_name, profile if kind == "video" else "") if kind == "video" else 0
+            hdr = _hdr_label({"trc": trc_clean}) if kind == "video" else ""
             current = _stream_row(int(match.group(1)), kind, match.group(4),
-                                  profile if kind != "subtitle" else "", pix.group(1) if pix else "",
+                                  profile if kind != "subtitle" else "", pix_name,
                                   int(size.group(1)) if size else 0, int(size.group(2)) if size else 0, channels,
                                   match.group(2) or "", "", "(default)" in rest, "(forced)" in rest,
-                                  "(attached pic)" in rest, trc if kind == "video" else "", prim if kind == "video" else "")
+                                  "(attached pic)" in rest, trc if kind == "video" else "", prim if kind == "video" else "",
+                                  bit_depth=bit_depth, hdr=hdr)
             info["streams"].append(current)
             continue
         title = re.match(r"^\s+title\s*:\s*(.+)$", line)
@@ -1575,6 +1745,8 @@ def audio_tracks(media: dict | None) -> list[dict]:
                 "channels": int(s.get("ch") or 0),
                 "def": bool(s.get("def")),
             }
+            if s.get("bitrate"):
+                row["bitrate"] = int(s["bitrate"])
             row["label"] = audio_label(row)
             rows.append(row)
     return rows
@@ -1829,6 +2001,12 @@ class Library:
         # 剧集的版本（libversions.py）：管理员手动调整的（条目 → 版本、版本的名字）。自动的按文件夹算，不存。
         self.versions = libversions.Store(self.dir / "library-versions.json")
         self.art_dir = self.dir / "library-art"
+        # 拖动预览缩略图缓存、自定义上传的海报/背景图、废纸篓目录（测试可替换 trash_dir）。
+        self.preview_dir = self.dir / "library-cache" / "seek-preview"
+        self._preview_sem = threading.BoundedSemaphore(2)
+        self.custom_art_dir = self.dir / "library-custom-art"
+        self.custom_art_file = self.dir / "library-custom-art.json"
+        self.trash_dir = Path.home() / ".Trash"
         self.log = log
         self.clock = clock
         self.background = background
@@ -2409,6 +2587,7 @@ class Library:
         items = items[:VIEW_MAX]
         movies, videos, shows = [], [], {}
         entries = self.meta.all()
+        custom_art = self._load_custom_art()
         cached = self.full.fractions()
         vstore = self.versions.load()
         for item in items:
@@ -2434,6 +2613,13 @@ class Library:
                 show["pending"] = show.get("pending", True) and bool(item.get("pending"))
                 continue
             entry = self._dress(card, item, entries.get("m" + item["id"]))
+            custom_p = self._custom_art_url(card["key"], "poster", custom_art)
+            custom_b = self._custom_art_url(card["key"], "backdrop", custom_art)
+            if custom_p:
+                card["art"] = custom_p
+            card["backdrop"] = custom_b
+            card["custom_poster"] = bool(custom_p)
+            card["custom_backdrop"] = bool(custom_b)
             if item["kind"] == "movie" or (entry or {}).get("state") == "matched":
                 card["category"] = self._infer_category("movie", entry, card["folder"])
                 movies.append(card)
@@ -2461,7 +2647,7 @@ class Library:
             numbers = sorted(show["seasons"])
             show["seasons"] = len(numbers)
             if len(numbers) > 1:
-                show["season_rows"] = [self._season_row(key, n, show["episodes"], entries) for n in numbers]
+                show["season_rows"] = [self._season_row(key, n, show["episodes"], entries, custom_art) for n in numbers]
                 now = (recent or {}).get(key)
                 if now in numbers:
                     show["now_season"] = now
@@ -2485,8 +2671,15 @@ class Library:
             show["category"] = self._infer_category("show", cat_entry, show["folder"])
             del show["nfo"]
             seen = next((r for r in show.get("season_rows", []) if r["n"] == show.get("now_season") and r["art"]), None)
-            if seen is not None:
+            custom_p = self._custom_art_url(show["key"], "poster", custom_art)
+            custom_b = self._custom_art_url(show["key"], "backdrop", custom_art)
+            if custom_p:
+                show["art"] = custom_p
+            if seen is not None and (not custom_p or seen.get("custom_poster")):
                 show["art"] = seen["art"]             # 卡片：最近在看的那一季的海报
+            show["backdrop"] = custom_b
+            show["custom_poster"] = bool(custom_p)
+            show["custom_backdrop"] = bool(custom_b)
             show_rows.append(show)
         # 新加进来的在前（剧按最新加进来的那一集），一样新的按名字。
         movies.sort(key=lambda c: (-(c["added"] or 0), c["title"].casefold()))
@@ -2527,8 +2720,9 @@ class Library:
             folded.append(first)
         return folded
 
-    def _season_row(self, key: str, n: int, episodes: list[dict], entries: dict) -> dict:
-        """详情页上的一季：{n, key, count, title, year, art, meta}；对上了豆瓣的用那一季的名字、年份、海报。"""
+    def _season_row(self, key: str, n: int, episodes: list[dict], entries: dict,
+                    custom_art: dict | None = None) -> dict:
+        """详情页上的一季：{n, key, count, title, year, art, backdrop, custom_poster, custom_backdrop, meta}；对上了豆瓣的用那一季的名字、年份、海报。"""
         skey = f"s{key}-{n}"
         entry = entries.get(skey)
         row = {"n": n, "key": skey, "count": self.logical_count([c for c in episodes if (c["season"] or 1) == n]), "title": "",
@@ -2537,6 +2731,13 @@ class Library:
             row.update(title=entry.get("title") or "", year=entry.get("year"))
             if entry.get("poster") or entry.get("img"):
                 row["art"] = self._meta_art_url(skey, entry)
+        custom_p = self._custom_art_url(skey, "poster", custom_art)
+        custom_b = self._custom_art_url(skey, "backdrop", custom_art)
+        if custom_p:
+            row["art"] = custom_p
+        row["backdrop"] = custom_b
+        row["custom_poster"] = bool(custom_p)
+        row["custom_backdrop"] = bool(custom_b)
         return row
 
     def recent(self, limit: int = RECENT_MAX) -> list[dict]:
@@ -2596,12 +2797,12 @@ class Library:
         return "m" + item["id"]
 
     def shown(self, item: dict) -> dict:
-        """首页、播放器里用的名字（剧名或片名，对上豆瓣的用豆瓣的）和海报。"""
+        """首页、播放器里用的名字（剧名或片名，对上豆瓣的用豆瓣的）和海报（自定义上传的最高优先）。"""
         episode = item.get("kind") == "episode"
         key = self.meta_key(item)
         entry = self.meta.get(key)
         name = (item.get("show") if episode else item.get("title")) or ""
-        art = f"api/library/art/{item['id']}" if item.get("poster") else ""
+        art = self._custom_art_url(key, "poster") or (f"api/library/art/{item['id']}" if item.get("poster") else "")
         if entry and entry.get("state") == "matched":
             if not item.get("nfo_show" if episode else "nfo"):
                 name = entry.get("title") or name
@@ -2610,20 +2811,29 @@ class Library:
         return {"name": name, "art": art}
 
     def history_art(self, item: dict, episodes: list[dict] | None = None) -> str:
-        """片库的播放历史上一行的图：这一集（这部片子）自己的海报；剧集先用这一集的封面（旁边的图片或截的一帧，
-        librarythumb.py），没有时是那一季对上豆瓣的海报，再没有是页面上剧的卡片用的（各集里第一张本地海报，没有时剧对上
+        """片库的播放历史上一行的图：自定义上传的海报最高优先；剧集先用那一季的自定义海报，再看这一集自己的海报/分集封面
+        （librarythumb.py），没有时是那一季对上豆瓣的海报，再没有是页面上剧的卡片用的（各集里第一张本地海报，没有时剧对上
         豆瓣的海报，shown）。episodes：这部剧排好的各集（episodes_of，一次请求里同一部剧只排一次）。"""
-        if item.get("poster"):
-            return f"api/library/art/{item['id']}"
+        mkey = self.meta_key(item)
         if item.get("kind") != "episode":
-            return self.shown(item)["art"]
+            return self._custom_art_url(mkey, "poster") or (
+                f"api/library/art/{item['id']}" if item.get("poster") else self.shown(item)["art"]
+            )
+        skey = f"{mkey}-{int(item.get('season') or 1)}"
+        custom_s = self._custom_art_url(skey, "poster")
+        if custom_s:
+            return custom_s
+        custom_show = self._custom_art_url(mkey, "poster")
+        if item.get("poster"):
+            return custom_show or f"api/library/art/{item['id']}"
         own = self.thumbs.url(item)
         if own:
             return own
-        key = f"{self.meta_key(item)}-{int(item.get('season') or 1)}"
-        entry = self.meta.get(key)
+        if custom_show:
+            return custom_show
+        entry = self.meta.get(skey)
         if entry and entry.get("state") == "matched" and (entry.get("poster") or entry.get("img")):
-            return self._meta_art_url(key, entry)
+            return self._meta_art_url(skey, entry)
         found = next((ep for ep in (self.episodes_of(item) if episodes is None else episodes) if ep.get("poster")), None)
         return f"api/library/art/{found['id']}" if found is not None else self.shown(item)["art"]
 
@@ -4863,6 +5073,494 @@ class Library:
             except OSError:
                 pass
 
+    # ---- 自定义海报 / 背景图（#15） ----
+
+    def _load_custom_art(self) -> dict[str, dict[str, str]]:
+        with _LOCK:
+            try:
+                data = json.loads(self.custom_art_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return {}
+        if not isinstance(data, dict):
+            return {}
+        cleaned: dict[str, dict[str, str]] = {}
+        for key, slots in data.items():
+            if not isinstance(key, str) or not _META_KEY.match(key) or not isinstance(slots, dict):
+                continue
+            row: dict[str, str] = {}
+            for slot in CUSTOM_ART_SLOTS:
+                name = slots.get(slot)
+                if isinstance(name, str) and _CUSTOM_ART_NAME.match(name):
+                    row[slot] = name
+            if row:
+                cleaned[key] = row
+        return cleaned
+
+    def _save_custom_art(self, data: dict[str, dict[str, str]]) -> None:
+        self._write(self.custom_art_file, data)
+
+    def _custom_art_url(self, key: str, slot: str, mapping: dict | None = None) -> str:
+        if slot not in CUSTOM_ART_SLOTS or not key:
+            return ""
+        table = self._load_custom_art() if mapping is None else mapping
+        name = (table.get(key) or {}).get(slot) or ""
+        if not name or not _CUSTOM_ART_NAME.match(name):
+            return ""
+        path = self.custom_art_dir / name
+        return f"api/library/custom-art/{name}" if path.is_file() else ""
+
+    def set_custom_art(self, body: dict) -> tuple[int, dict]:
+        """POST /api/admin/library/artwork {key, slot: poster|backdrop, data: base64|data:...}。"""
+        if not isinstance(body, dict):
+            return 400, {"ok": False, "error": "请求格式不对"}
+        key = body.get("key")
+        slot = body.get("slot")
+        raw_data = body.get("data")
+        if not isinstance(key, str) or not _META_KEY.match(key):
+            return 400, {"ok": False, "error": "无效的片库条目"}
+        if slot not in CUSTOM_ART_SLOTS:
+            return 400, {"ok": False, "error": "只能上传海报（poster）或背景图（backdrop）"}
+        if not isinstance(raw_data, str) or not raw_data.strip():
+            return 400, {"ok": False, "error": "缺少图片数据"}
+        text = raw_data.strip()
+        if text.lower().startswith("data:"):
+            prefix = _CUSTOM_DATA_URL.match(text)
+            if prefix is None:
+                return 400, {"ok": False, "error": "仅支持 JPG、PNG 或 WebP 图片"}
+            text = text[prefix.end():]
+        compact = "".join(text.split())
+        if not compact:
+            return 400, {"ok": False, "error": "缺少图片数据"}
+        try:
+            raw = base64.b64decode(compact, validate=True)
+        except (binascii.Error, ValueError):
+            return 400, {"ok": False, "error": "图片编码无效"}
+        if not 0 < len(raw) <= CUSTOM_ART_MAX_BYTES:
+            return 400, {"ok": False, "error": "图片大小须在 6 MB 以内"}
+        ext = libmeta.image_kind(raw)
+        if ext not in ("jpg", "png", "webp"):
+            return 400, {"ok": False, "error": "仅支持 JPG、PNG 或 WebP 图片"}
+        digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+        stamp = int(self.clock())
+        with _LOCK:
+            mapping = self._load_custom_art()
+            old_name = (mapping.get(key) or {}).get(slot) or ""
+            name = f"custom-{digest}-{slot}-{stamp}.{ext}"
+            if name == old_name:
+                stamp += 1
+                name = f"custom-{digest}-{slot}-{stamp}.{ext}"
+            try:
+                self.custom_art_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                os.chmod(self.custom_art_dir, 0o700)
+                dest = self.custom_art_dir / name
+                tmp = self.custom_art_dir / f".{name}.tmp"
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(raw)
+                os.chmod(tmp, 0o600)
+                os.replace(tmp, dest)
+                mapping.setdefault(key, {})[slot] = name
+                self._save_custom_art(mapping)
+            except OSError:
+                return 500, {"ok": False, "error": "保存图片失败"}
+        if old_name and old_name != name and _CUSTOM_ART_NAME.match(old_name):
+            try:
+                (self.custom_art_dir / old_name).unlink()
+            except OSError:
+                pass
+        return 200, {"ok": True, "key": key, "slot": slot, "url": f"api/library/custom-art/{name}"}
+
+    def delete_custom_art(self, body: dict) -> tuple[int, dict]:
+        """POST /api/admin/library/artwork/delete {key, slot: poster|backdrop|all}。"""
+        if not isinstance(body, dict):
+            return 400, {"ok": False, "error": "请求格式不对"}
+        key = body.get("key")
+        slot = body.get("slot")
+        if not isinstance(key, str) or not _META_KEY.match(key):
+            return 400, {"ok": False, "error": "无效的片库条目"}
+        if slot not in ("poster", "backdrop", "all"):
+            return 400, {"ok": False, "error": "参数错误"}
+        removed: list[str] = []
+        with _LOCK:
+            mapping = self._load_custom_art()
+            entry = mapping.get(key)
+            if entry:
+                targets = CUSTOM_ART_SLOTS if slot == "all" else (slot,)
+                for s in targets:
+                    old = entry.pop(s, None)
+                    if old and _CUSTOM_ART_NAME.match(old):
+                        removed.append(old)
+                if not entry:
+                    mapping.pop(key, None)
+                try:
+                    self._save_custom_art(mapping)
+                except OSError:
+                    return 500, {"ok": False, "error": "保存失败"}
+        root = os.path.realpath(self.custom_art_dir)
+        for name in removed:
+            target = os.path.realpath(self.custom_art_dir / name)
+            if _inside(root, target):
+                try:
+                    os.unlink(target)
+                except OSError:
+                    pass
+        return 200, {"ok": True}
+
+    def serve_custom_art(self, handler, name: str) -> None:
+        """GET /api/library/custom-art/<name>：发送自定义上传的海报 / 背景图（nosniff、强缓存）。"""
+        miss = {"Cache-Control": "private, max-age=60"}
+        if not _CUSTOM_ART_NAME.match(name or ""):
+            handler._send(404, b"", "text/plain; charset=utf-8", miss)
+            return
+        root = os.path.realpath(self.custom_art_dir)
+        resolved = os.path.realpath(self.custom_art_dir / name)
+        if not _inside(root, resolved) or not os.path.isfile(resolved):
+            handler._send(404, b"", "text/plain; charset=utf-8", miss)
+            return
+        try:
+            data = Path(resolved).read_bytes()
+        except OSError:
+            handler._send(404, b"", "text/plain; charset=utf-8", miss)
+            return
+        kind = IMAGE_TYPES.get("." + name.rsplit(".", 1)[1], "application/octet-stream")
+        handler._send(200, data, kind, {
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=31536000, immutable",
+        })
+
+    # ---- 拖动预览缩略图（#4） ----
+
+    def _prune_preview(self) -> None:
+        if not self.preview_dir.is_dir():
+            return
+        files = []
+        for path in self.preview_dir.glob("*.jpg"):
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            files.append((info.st_mtime, info.st_size, path))
+        total = sum(size for _, size, _ in files)
+        for _, size, path in sorted(files):
+            if total <= PREVIEW_CACHE_MAX:
+                break
+            try:
+                path.unlink()
+                total -= size
+            except OSError:
+                pass
+
+    def serve_preview(self, handler, iid: str, raw_t: str | None) -> None:
+        """GET /api/library/preview/<id>?t=<秒>：按时间分桶缓存的拖动预览缩略图（JPEG 240px 宽）。"""
+        miss = {"Cache-Control": "private, max-age=60"}
+        if raw_t is None or raw_t == "":
+            handler._send(400, "缺少时间参数 t".encode("utf-8"), "text/plain; charset=utf-8", miss)
+            return
+        try:
+            t_val = float(raw_t)
+        except (TypeError, ValueError):
+            handler._send(400, "时间参数 t 无效".encode("utf-8"), "text/plain; charset=utf-8", miss)
+            return
+        if not math.isfinite(t_val) or t_val < 0.0:
+            handler._send(400, "时间参数 t 无效".encode("utf-8"), "text/plain; charset=utf-8", miss)
+            return
+        item = self.item(iid)
+        if item is None:
+            handler._send(404, b"", "text/plain; charset=utf-8", miss)
+            return
+        media = item.get("media") if isinstance(item.get("media"), dict) else None
+        duration = float((media or {}).get("dur") or 0.0)
+        bucket = preview_bucket(t_val, duration)
+        cache_path = self.preview_dir / f"{iid}-{int(item.get('size') or 0)}-{int(item.get('mtime') or 0)}-{bucket}.jpg"
+        try:
+            if cache_path.is_file():
+                data = cache_path.read_bytes()
+                if data.startswith(b"\xff\xd8\xff") and 0 < len(data) <= PREVIEW_MAX_BYTES:
+                    handler._send(200, data, "image/jpeg", {"Cache-Control": "private, max-age=86400"})
+                    return
+        except OSError:
+            pass
+        if not self.ffmpeg or self.secret is None or self.port is None:
+            handler._send(404, b"", "text/plain; charset=utf-8", miss)
+            return
+        if not self._preview_sem.acquire(timeout=0.15):
+            handler._send(503, "预览请求过多，请稍后再试".encode("utf-8"), "text/plain; charset=utf-8",
+                          {"Retry-After": "1"})
+            return
+        try:
+            # 拿到信号量后再查一次缓存，避免重复提取同一桶。
+            try:
+                if cache_path.is_file():
+                    data = cache_path.read_bytes()
+                    if data.startswith(b"\xff\xd8\xff") and 0 < len(data) <= PREVIEW_MAX_BYTES:
+                        handler._send(200, data, "image/jpeg", {"Cache-Control": "private, max-age=86400"})
+                        return
+            except OSError:
+                pass
+            from ..proxyenv import loopback_bypass
+            video = first_video(media)
+            stream = video.get("i") if video is not None else None
+            tonemap = tonemap_for(self.ffmpeg, video, hwaccel="") if is_hdr(video) else ""
+            raw_url = self.raw_url(iid, thumb=True)
+            vf = ("setpts=PTS-STARTPTS,"
+                  + (tonemap_vf(tonemap, "scale=240:-2:flags=bilinear", "w=240:h=-2")
+                     if tonemap else "scale=240:-2:flags=bilinear,format=yuv420p")
+                  + ",format=yuvj420p")
+            args = [
+                self.ffmpeg, "-hide_banner", "-nostdin", "-nostats", "-loglevel", "error",
+                *tonemap_input(tonemap),
+                "-protocol_whitelist", "http,tcp", "-threads", "1",
+                "-skip_frame", "nokey", "-noaccurate_seek",
+                "-ss", f"{max(0.0, float(bucket)):.3f}", "-t", "0.5",
+                "-i", raw_url,
+                "-map", f"0:{stream}" if stream is not None else "0:V:0",
+                "-an", "-sn", "-dn", "-frames:v", "1",
+                "-vf", vf,
+                "-c:v", "mjpeg", "-q:v", "6", "-f", "image2pipe", "-",
+            ]
+            try:
+                done = subprocess.run(args, timeout=8.0, env=loopback_bypass(os.environ), capture_output=True)
+            except (OSError, subprocess.SubprocessError):
+                handler._send(404, b"", "text/plain; charset=utf-8", miss)
+                return
+            data = done.stdout if done.returncode == 0 else b""
+            if not (isinstance(data, bytes) and data.startswith(b"\xff\xd8\xff") and 0 < len(data) <= PREVIEW_MAX_BYTES):
+                handler._send(404, b"", "text/plain; charset=utf-8", miss)
+                return
+            try:
+                self.preview_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                os.chmod(self.preview_dir, 0o700)
+                tmp = cache_path.with_name(f".{cache_path.name}.{secrets.token_hex(4)}.tmp")
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                os.chmod(tmp, 0o600)
+                os.replace(tmp, cache_path)
+                self._prune_preview()
+            except OSError:
+                pass
+            handler._send(200, data, "image/jpeg", {"Cache-Control": "private, max-age=86400"})
+        finally:
+            self._preview_sem.release()
+
+    # ---- 媒体技术详情、重复检测与安全清理（#14） ----
+
+    def details_view(self, iid: str) -> dict | None:
+        """GET /api/library/details/<id>：单个视频的完整技术详情。"""
+        item = self.item(iid)
+        if item is None:
+            return None
+        media = self.media_of(iid)
+        if media is None and isinstance(item.get("media"), dict):
+            media = item.get("media")
+        src = next((s for s in self._load_sources() if s["id"] == item["source"]), None)
+        src_name = (src or {}).get("name") or ""
+        src_kind = (src or {}).get("kind") or ""
+        size = int(item.get("size") or 0)
+        mtime = int(item.get("mtime") or 0)
+        duration = float((media or {}).get("dur") or 0.0)
+        raw_bitrate = _parse_bitrate((media or {}).get("bitrate"))
+        if raw_bitrate > 0:
+            bitrate, bitrate_estimated = raw_bitrate, False
+        elif size > 0 and duration > 0.0:
+            bitrate, bitrate_estimated = int(size * 8 / duration), True
+        else:
+            bitrate, bitrate_estimated = 0, False
+        v = first_video(media) or {}
+        v_w = int(v.get("w") or 0)
+        v_h = int(v.get("h") or 0)
+        v_pix = v.get("pix") or ""
+        v_prof = v.get("p") or ""
+        video_info = {
+            "codec": v.get("c") or "",
+            "profile": v_prof,
+            "width": v_w,
+            "height": v_h,
+            "resolution": resolution_label(v_h),
+            "fps": float(v.get("fps") or 0.0) if v.get("fps") else 0.0,
+            "bit_depth": int(v.get("bit_depth") or 0) or _infer_bit_depth(v_pix, v_prof),
+            "hdr": _hdr_label(v),
+            "pix_fmt": v_pix,
+            "color_transfer": v.get("trc") or "",
+            "bitrate": int(v.get("bitrate") or 0),
+        }
+        shown_name = self.shown(item)["name"]
+        episode = item.get("kind") == "episode"
+        return {
+            "ok": True,
+            "id": iid,
+            "kind": item["kind"],
+            "title": (item.get("title") or "") if episode else (shown_name or item.get("title") or ""),
+            "show": (shown_name or item.get("show") or "") if episode else (item.get("show") or ""),
+            "season": item.get("season"),
+            "episode": item.get("episode"),
+            "file": item["path"].rpartition("/")[2],
+            "path": item["path"],
+            "folder": item["path"].rpartition("/")[0],
+            "source": src_name,
+            "source_id": item.get("source") or "",
+            "source_kind": src_kind,
+            "size": size,
+            "mtime": mtime,
+            "ext": (item.get("ext") or "").lstrip("."),
+            "duration": duration,
+            "bitrate": bitrate,
+            "bitrate_estimated": bitrate_estimated,
+            "playable": self.playable(item),
+            "video": video_info,
+            "audios": audio_tracks(media),
+            "subtitles": subtitle_tracks(item, media),
+        }
+
+    def duplicates(self, is_admin: bool = False) -> dict:
+        """GET /api/library/duplicates：按片名/豆瓣TMDB/剧集季集/大小+标题检测重复文件并推荐保留质量最高的一份。"""
+        sources = {s["id"]: s for s in self._load_sources()}
+        meta_entries = self.meta.all()
+        buckets: dict[tuple, list[dict]] = {}
+        for item in self.items():
+            kind = item.get("kind")
+            key: tuple | None = None
+            if kind == "movie":
+                meta = meta_entries.get(self.meta_key(item))
+                if meta and meta.get("state") == "matched" and meta.get("id"):
+                    key = ("meta", str(meta.get("src") or "douban"), str(meta["id"]))
+                else:
+                    nt = libmeta.norm(item.get("title") or "")
+                    if nt:
+                        key = ("movie", nt, int(item.get("year") or 0))
+            elif kind == "episode":
+                if item.get("episode") is not None:
+                    key = ("ep", self.show_key(item.get("show") or ""), int(item.get("season") or 1), int(item["episode"]))
+            elif kind == "video":
+                nt = libmeta.norm(item.get("title") or "")
+                size = int(item.get("size") or 0)
+                if size > 0 and nt:
+                    key = ("vid", size, nt)
+            if key is not None:
+                buckets.setdefault(key, []).append(item)
+
+        groups = []
+        for key, items in buckets.items():
+            if len(items) < 2:
+                continue
+            scored = []
+            for item in items:
+                playable = self.playable(item)
+                v = first_video(item.get("media")) or {}
+                height = int(v.get("h") or 0)
+                size = int(item.get("size") or 0)
+                mtime = int(item.get("mtime") or 0)
+                rank = (1 if playable else 0, height, size, mtime)
+                scored.append((rank, item, playable, height, size, mtime))
+            scored.sort(key=lambda x: x[0], reverse=True)
+            entries = []
+            for idx, (_rank, item, playable, height, size, mtime) in enumerate(scored):
+                src = sources.get(item.get("source") or "") or {}
+                src_kind = src.get("kind") or ""
+                entries.append({
+                    "id": item["id"],
+                    "kind": item["kind"],
+                    "title": item.get("title") or "",
+                    "show": item.get("show") or "",
+                    "season": item.get("season"),
+                    "episode": item.get("episode"),
+                    "file": item["path"].rpartition("/")[2],
+                    "folder": item["path"].rpartition("/")[0],
+                    "path": item["path"],
+                    "source": src.get("name") or "",
+                    "source_id": item.get("source") or "",
+                    "source_kind": src_kind,
+                    "size": size,
+                    "mtime": mtime,
+                    "ext": (item.get("ext") or "").lstrip("."),
+                    "resolution": resolution_label(height),
+                    "playable": playable,
+                    "can_trash": src_kind == "local",
+                    "recommended_keep": idx == 0,
+                })
+            lead = scored[0][1]
+            lead_shown = self.shown(lead)["name"]
+            group_title = (lead_shown or lead.get("show") or lead.get("title") or "") if lead["kind"] == "episode" \
+                else (lead_shown or lead.get("title") or "")
+            extra_count = len(entries) - 1
+            reclaimable = sum(e["size"] for e in entries if not e["recommended_keep"])
+            groups.append({
+                "key": ":".join(str(p) for p in key),
+                "kind": lead["kind"],
+                "title": group_title,
+                "year": lead.get("year"),
+                "season": lead.get("season") if lead["kind"] == "episode" else None,
+                "episode": lead.get("episode") if lead["kind"] == "episode" else None,
+                "items": entries,
+                "extra_count": extra_count,
+                "reclaimable_bytes": reclaimable,
+            })
+        groups.sort(key=lambda g: (-g["reclaimable_bytes"], -g["extra_count"], (g["title"] or "").casefold()))
+        return {
+            "ok": True,
+            "admin": bool(is_admin),
+            "groups": groups,
+            "total_groups": len(groups),
+            "total_extra_files": sum(g["extra_count"] for g in groups),
+            "reclaimable_bytes": sum(g["reclaimable_bytes"] for g in groups),
+        }
+
+    def trash_file(self, iid) -> tuple[int, dict]:
+        """POST /api/admin/library/trash-file {id}：把本机来源的重复文件安全移入废纸篓并从索引移除。"""
+        if not isinstance(iid, str) or not _ID.match(iid):
+            return 400, {"ok": False, "error": "请求格式不对"}
+        with _LOCK:
+            item = self._items.get(iid)
+            if item is None:
+                return 404, {"ok": False, "error": "片库里没有这个视频（可能刚重新扫描过）"}
+            item = dict(item)
+            src = next((s for s in self._load_sources() if s["id"] == item["source"]), None)
+            if src is None:
+                return 404, {"ok": False, "error": "没有这个来源"}
+            if src.get("kind") != "local":
+                return 400, {"ok": False, "error": "仅支持将本机文件夹中的重复文件移到废纸篓；网盘文件请到网盘端清理"}
+            folder = LocalFolder(src.get("path") or "")
+            real_path = folder.path_of(item["path"])
+            if real_path is None:
+                return 400, {"ok": False, "error": "文件路径不在本机片库目录内，或文件已不存在"}
+            size = int(item.get("size") or 0)
+            try:
+                self.trash_dir.mkdir(parents=True, exist_ok=True)
+                base_name = os.path.basename(real_path)
+                stem, ext = os.path.splitext(base_name)
+                dest = self.trash_dir / base_name
+                n = 1
+                while dest.exists() or dest.is_symlink():
+                    dest = self.trash_dir / f"{stem} ({n}){ext}"
+                    n += 1
+                shutil.move(real_path, str(dest))
+            except OSError as error:
+                return 500, {"ok": False, "error": f"没能移到废纸篓：{type(error).__name__}"}
+            self._items.pop(iid, None)
+            self._save_index()
+        # Best-effort cleanup of caches related to the trashed item
+        try:
+            self.cache.drop(iid)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.full.drop(iid)
+        except Exception:  # noqa: BLE001
+            pass
+        for pattern, directory in ((f"{iid}-*.jpg", self.preview_dir), (f"{iid}-*.jpg", self.thumbs.root)):
+            if directory.is_dir():
+                for cached in directory.glob(pattern):
+                    try:
+                        cached.unlink()
+                    except OSError:
+                        pass
+        try:
+            self.thumbs.prune()
+        except Exception:  # noqa: BLE001
+            pass
+        self.log(f"片库：已将「{dest.name}」移到废纸篓")
+        return 200, {"ok": True, "id": iid, "trashed": True, "freed_bytes": size, "trash_name": dest.name}
+
     # ---- 播到小电视（第三步） ----
 
     def tv_command(self, iid: str, offset: float) -> list[str] | None:
@@ -5257,6 +5955,9 @@ def tv_episode(relay, video) -> dict:
 _FILE = re.compile(r"^/api/library/file/([0-9a-f]{16})$")
 _ART = re.compile(r"^/api/library/art/([0-9a-f]{16})$")
 _EP_THUMB = re.compile(r"^/api/library/thumb/([0-9a-f]{16})$")
+_PREVIEW = re.compile(r"^/api/library/preview/([0-9a-f]{16})$")
+_DETAILS = re.compile(r"^/api/library/details/([0-9a-f]{16})$")
+_CUSTOM_ART = re.compile(r"^/api/library/custom-art/(custom-[0-9a-f]{12}-(?:poster|backdrop)-\d{1,12}\.(?:jpg|png|webp))$")
 _SUBS = re.compile(r"^/api/library/subs/([0-9a-f]{16})/(\d{1,3})\.vtt$")
 _RAW = re.compile(r"^/api/library/raw/([0-9a-f]{16})$")
 _META_ART = re.compile(r"^/api/library/meta-art/((?:s[0-9a-f]{12}(?:-\d{1,2})?|m[0-9a-f]{16}))$")
@@ -5338,6 +6039,25 @@ def get(handler, relay, caller, path: str) -> bool:
         return True
     if path == "/api/library/history":
         handler._json(history(relay, caller))
+        return True
+    if path == "/api/library/duplicates":
+        handler._json(library.duplicates(is_admin=(caller.role == "admin")))
+        return True
+    match = _DETAILS.match(path)
+    if match:
+        detail = wired(relay).details_view(match.group(1))
+        if detail is None:
+            handler._json({"ok": False, "error": "没有这个视频"}, 404)
+        else:
+            handler._json(detail)
+        return True
+    match = _PREVIEW.match(path)
+    if match:
+        wired(relay).serve_preview(handler, match.group(1), handler._query().get("t"))
+        return True
+    match = _CUSTOM_ART.match(path)
+    if match:
+        library.serve_custom_art(handler, match.group(1))
         return True
     match = _FILE.match(path)
     if match:
