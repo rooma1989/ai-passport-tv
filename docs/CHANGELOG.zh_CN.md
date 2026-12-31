@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.5.4
+
+- **本地直播轻录 DVR Lite**（`server/relay/dvr.py`、`server/relay/web.py`、`console.*`、`tests/test_relay_dvr_clock.py`）。新增基于本地 `ffmpeg` 列表参数的直播录制管理（无 `shell=True`、目录 `0o700`、索引与成片 `0o600`、最多 2 路并发、单次 1–240 分钟、磁盘剩余低于 2 GB 拒绝起录、保留最近 48 条）；`/api/dvr/start` 严格从频道表解析流地址（拒绝裸 URL/路径），成片支持 Range 200/206/416 播放；播放器新增「录制 (DVR)」按钮与「我的录播」面板。
+- **家庭共享片单（隐私保险箱隔离）**（`server/relay/playlists.py`、`console.js`、`tests/test_relay_m6_social_stats.py`）。播放列表新增 `shared` 开关与 `GET /api/playlists/shared`，跨用户汇总时严格排除任何家庭成员保险箱（即使处于锁定状态）隐藏的条目哈希。
+- **片库短评与月度观影报告长图**（`server/relay/libtags.py`、`server/relay/watchstats.py`、`console-libtools.js`、`console.js`）。`lib-tags.json` 扩展 `review`（最多 300 字）并在片库详情提供编辑保存；观影统计支持 `?month=YYYY-MM`（含跨年 12→1 月边界），统计页新增 `#stMonthPick` 月份选择与对应标题/文件名的月报 PNG 导出。
+- **ESP32 像素时钟看板模式**（`server/relay/companion.py`、`console-companion.js`、`console.css`、`tests/console_combo19_test.mjs`）。伴侣模式新增 `clock`（像素/霓虹/复古/极简 4 种风格、12/24 小时制、秒数/日期/正在播放/城市配置），提供实时预览并在离开页面时自动清理定时器。
+
 ## v0.5.3
 
 - **纯音频 / 播客模式**（`server/relay/assets/console.*`、`tests/console_combo18_test.mjs`）。在 `#pcFx` 视听菜单与 `⌘K` 面板新增「纯音频 / 播客模式」，显示毛玻璃封面与黑胶动画覆盖层 `#pcAudioCover`（节能模式自动关闭模糊与旋转，零默认 `<video>` 变换），记忆于 `localStorage["rootv.audioOnly"]`。

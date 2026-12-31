@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.5.4
+
+- **Local DVR Lite live recording** (`server/relay/dvr.py`, `server/relay/web.py`, `console.*`, `tests/test_relay_dvr_clock.py`). Added a local `ffmpeg` live recorder using safe list arguments (no `shell=True`, `0o700` dir, `0o600` index/recordings, max 2 concurrent, 1–240 min duration, 2 GB free-disk floor, retains latest 48). `/api/dvr/start` strictly resolves stream URLs from the channel table (rejecting raw URLs/paths); recordings support owner-isolated Range 200/206/416 streaming.
+- **Family shared playlists with vault isolation** (`server/relay/playlists.py`, `console.js`, `tests/test_relay_m6_social_stats.py`). Added a `shared` flag on playlists and `GET /api/playlists/shared`, strictly stripping items matching any family member's Privacy Vault hidden hashes (even while vaults remain locked).
+- **Library short reviews & monthly watch-report PNG** (`server/relay/libtags.py`, `server/relay/watchstats.py`, `console-libtools.js`, `console.js`). Extended `lib-tags.json` with `review` (max 300 chars) and inline editing inside library detail; added `?month=YYYY-MM` filtering to `/api/stats/watch` (including Dec→Jan boundaries) with a month selector (`#stMonthPick`) and monthly PNG report export.
+- **ESP32 pixel clock dashboard mode** (`server/relay/companion.py`, `console-companion.js`, `console.css`, `tests/console_combo19_test.mjs`). Added `clock` mode (`pixel`, `neon`, `retro`, `minimal` styles, 12/24h, seconds/date/now-playing/city options) with a live preview that cleans up its timer on exit.
+
 ## v0.5.3
 
 - **Audio / podcast-only mode** (`server/relay/assets/console.*`, `tests/console_combo18_test.mjs`). Added a toggle inside the `#pcFx` menu and `Cmd+K` palette showing a frosted vinyl artwork overlay (`#pcAudioCover`, disabling blur/animation in power-save mode, zero default `<video>` transforms), persisted in `localStorage["rootv.audioOnly"]`.
