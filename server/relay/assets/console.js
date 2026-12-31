@@ -3658,8 +3658,20 @@ function loadShowPrefs() {
 let showPrefs = loadShowPrefs();
 function saveShowPref(w, patch) {
   const key = watchPrefKey(w);
-  if (!key) return;
-  showPrefs = prefPut(showPrefs, key, patch, Date.now());
+  if (!key || !patch || typeof patch !== "object") return;
+  const clean = Object.assign({}, patch);
+  if (Object.prototype.hasOwnProperty.call(clean, "rate") || Object.prototype.hasOwnProperty.call(clean, "audio")) {
+    const norm = normalizeShowPref(clean);
+    if (Object.prototype.hasOwnProperty.call(clean, "rate")) {
+      if (norm.rate != null) clean.rate = norm.rate;
+      else delete clean.rate;
+    }
+    if (Object.prototype.hasOwnProperty.call(clean, "audio")) {
+      if (norm.audio) clean.audio = norm.audio;
+      else delete clean.audio;
+    }
+  }
+  showPrefs = prefPut(showPrefs, key, clean, Date.now(), 60);
   lsSet("rootv.showPrefs", JSON.stringify(showPrefs));
 }
 function showIntroSec(w) {
@@ -3714,8 +3726,9 @@ function checkAutoSkip() {
   }
 }
 function savedRate(w) {
-  const per = Number(prefGet(showPrefs, watchPrefKey(w || watching), "rate"));
-  if (RATES.includes(per)) return per;
+  const key = watchPrefKey(w || watching);
+  const norm = normalizeShowPref(key ? showPrefs[key] : null);
+  if (norm.rate != null) return norm.rate;
   const r = Number(lsGet("rootv.rate", "1"));
   return RATES.includes(r) ? r : 1;
 }
@@ -5646,11 +5659,12 @@ function pickAudio(n) {
   if (n === watching.audio || watching.busy) return;
   const track = watching.audios.find((t) => t.n === n);
   if (!track) return;
-  saveShowPref(watching, { audio: n });
+  const audioPref = String(track.lang || track.label || track.title || "").trim().slice(0, 64);
+  if (audioPref) saveShowPref(watching, { audio: audioPref });
   const at = Math.round(pcPos() * 10) / 10;
   switching(watching.name || watching.channel, "正在切换音轨：" + (track.label || ("音轨 " + (n + 1))) + "…");
   startDirect(Object.assign({}, watching.again, { audio: n, start: at, why: "audio" }),
-              { group: watching.group, seek: true, again: true, hls: watching.hls });
+              { group: watching.group, seek: true, again: true, hls: watching.hls, why: "audio" });
 }
 function formatSubsOffset(sec) {
   const n = Math.round((Number(sec) || 0) * 10) / 10;
@@ -6583,6 +6597,198 @@ function healthLevelLabel(level) {
   return "未知";
 }
 // ---- 组合12纯函数到此 ----
+
+// ---- 组合13纯函数（tests/console_combo13_test.mjs 截出这一段单独测）----
+function parseJumpTimestamp(text, duration) {
+  if (typeof text !== "string" && typeof text !== "number") return null;
+  const s = String(text).replace(/：/g, ":").trim();
+  if (!s) return null;
+  let sec = NaN;
+  if (/^\d+(?:\.\d+)?$/.test(s)) {
+    sec = Number(s);
+  } else if (/^\d+:\d{1,2}(?:\.\d+)?$/.test(s)) {
+    const parts = s.split(":").map(Number);
+    if (parts.some((n) => !Number.isFinite(n) || n < 0) || parts[1] >= 60) return null;
+    sec = parts[0] * 60 + parts[1];
+  } else if (/^\d+:\d{1,2}:\d{1,2}(?:\.\d+)?$/.test(s)) {
+    const parts = s.split(":").map(Number);
+    if (parts.some((n) => !Number.isFinite(n) || n < 0) || parts[1] >= 60 || parts[2] >= 60) return null;
+    sec = parts[0] * 3600 + parts[1] * 60 + parts[2];
+  } else {
+    return null;
+  }
+  if (!Number.isFinite(sec) || sec < 0) return null;
+  const dur = Number(duration);
+  if (Number.isFinite(dur) && dur > 0 && sec > dur) sec = dur;
+  return sec;
+}
+function normalizeShowPref(raw) {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const rate = typeof src.rate === "number" && Number.isFinite(src.rate)
+    ? Math.min(3, Math.max(0.5, src.rate))
+    : null;
+  const a = typeof src.audio === "string" ? src.audio.trim() : "";
+  const audio = a && a.length <= 64 ? a : "";
+  return { rate, audio };
+}
+function matchPreferredAudioTrack(tracks, pref) {
+  if (!Array.isArray(tracks) || !tracks.length) return -1;
+  const want = typeof pref === "string" ? pref.trim().toLowerCase() : "";
+  if (!want) return -1;
+  const fieldsOf = (t) => [t && t.label, t && t.lang, t && t.title]
+    .map((x) => (typeof x === "string" ? x.trim().toLowerCase() : ""))
+    .filter(Boolean);
+  for (let i = 0; i < tracks.length; i++) {
+    if (fieldsOf(tracks[i]).some((f) => f === want)) return i;
+  }
+  for (let i = 0; i < tracks.length; i++) {
+    if (fieldsOf(tracks[i]).some((f) => f.includes(want))) return i;
+  }
+  return -1;
+}
+function isSubtitleFilename(name) {
+  if (typeof name !== "string") return false;
+  return /\.(srt|ass|ssa|vtt)$/i.test(name.trim());
+}
+// ---- 组合13纯函数到此 ----
+
+// ---- Combo 13 运行时：单剧偏好键、拖放字幕挂载、跳转时间浮层、剪贴板链接监听 ----
+function showPrefKey(w) { return watchPrefKey(w); }
+function openPcJumpPop() {
+  const pop = $("pcJumpPop"), inp = $("pcJumpInput");
+  if (!pop || !inp) return;
+  if (!watching || watching.kind !== "video" || !watching.seekable) {
+    toast("当前没有可跳转的视频");
+    return;
+  }
+  closeMenu();
+  if (!$("pcKeys").hidden) pcKeysToggle(false);
+  pop.hidden = false;
+  inp.value = "";
+  const cur = clock(pcPos());
+  inp.placeholder = "跳到时间（当前 " + cur + "）";
+  pcActive();
+  setTimeout(() => { try { inp.focus(); } catch (_) {} }, 10);
+}
+function closePcJumpPop(restoreFocus) {
+  const pop = $("pcJumpPop"), inp = $("pcJumpInput");
+  if (!pop || pop.hidden) return;
+  pop.hidden = true;
+  if (inp) inp.value = "";
+  if (restoreFocus && $("pcBox")) $("pcBox").focus({ preventScroll: true });
+}
+(function wirePcCombo13() {
+  const timeEl = $("pcTime"), pop = $("pcJumpPop"), inp = $("pcJumpInput"), box = $("pcBox"), hint = $("pcDropHint");
+  if (timeEl) {
+    timeEl.title = "点击或按 G 跳转到指定时间";
+    timeEl.addEventListener("click", (e) => {
+      if (!watching || watching.kind !== "video" || !watching.seekable) return;
+      e.stopPropagation();
+      if (pop && !pop.hidden) closePcJumpPop(true);
+      else openPcJumpPop();
+    });
+  }
+  if (pop && inp) {
+    pop.addEventListener("submit", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!watching || !watching.seekable) { closePcJumpPop(false); return; }
+      const sec = parseJumpTimestamp(inp.value, watching.duration || 0);
+      if (sec === null) {
+        toast("请输入有效时间，如 90、12:30 或 1:05:00", true);
+        inp.focus();
+        inp.select();
+        return;
+      }
+      closePcJumpPop(true);
+      pcSeek(sec, true);
+      pcOsd("fwd", "已跳到 " + clock(sec));
+    });
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closePcJumpPop(true);
+      }
+    });
+    document.addEventListener("click", (e) => {
+      if (!pop.hidden && !pop.contains(e.target) && (!timeEl || !timeEl.contains(e.target))) {
+        closePcJumpPop(false);
+      }
+    });
+  }
+  if (box && hint) {
+    let pcDragDepth = 0;
+    const hasFiles = (e) => !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files"));
+    box.addEventListener("dragenter", (e) => {
+      if (!watching || watching.kind !== "video" || !hasFiles(e)) return;
+      e.preventDefault();
+      pcDragDepth += 1;
+      hint.hidden = false;
+    });
+    box.addEventListener("dragover", (e) => {
+      if (!watching || watching.kind !== "video" || !hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      hint.hidden = false;
+    });
+    box.addEventListener("dragleave", (e) => {
+      if (pcDragDepth <= 0) return;
+      pcDragDepth -= 1;
+      if (pcDragDepth === 0) hint.hidden = true;
+    });
+    box.addEventListener("drop", (e) => {
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (!files || !files.length) {
+        pcDragDepth = 0;
+        hint.hidden = true;
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      pcDragDepth = 0;
+      hint.hidden = true;
+      if (!watching || watching.kind !== "video") return;
+      const file = files[0];
+      if (isSubtitleFilename(file.name)) {
+        if (e.shiftKey) importLocalSubtitle2(file);
+        else importLocalSubtitle(file);
+      } else {
+        toast("请拖入 .srt / .ass / .ssa / .vtt 字幕文件", true);
+      }
+    });
+  }
+})();
+window.addEventListener("rootv-open-url", (e) => {
+  const raw = e && e.detail && (typeof e.detail === "string" ? e.detail : e.detail.url);
+  const url = String(raw || "").trim();
+  if (!url) return;
+  if (/(^|\/\/|\.)(bilibili\.com|b23\.tv|youtube\.com|youtu\.be)(\/|$|\?|#)/i.test(url)) {
+    location.hash = "#/search";
+    const fill = () => {
+      const inp = $("bsQuery");
+      if (inp) {
+        inp.value = url;
+        inp.focus();
+      }
+      if (typeof renderLinkHit === "function" && !renderLinkHit() && typeof bsSearch === "function") {
+        bsSearch(true);
+      }
+    };
+    setTimeout(fill, 80);
+  } else {
+    location.hash = "#/lib/web";
+    const fill = () => {
+      const inp = $("webUrl");
+      if (inp) {
+        inp.value = url;
+        inp.focus();
+      }
+      if (typeof webLookup === "function") webLookup(url);
+    };
+    setTimeout(fill, 80);
+  }
+});
 
 // ---- Combo 12 运行时：画面变换、字幕配色/底框、macOS 防休眠桥 ----
 const SUB_COLORS = [["white", "白"], ["yellow", "暖黄"], ["cyan", "冰蓝"]];
@@ -8056,13 +8262,13 @@ async function controlDlna(action) {
 //   "player" 画面或进度条，"page" 页面上别的地方。
 // 回答动作的名字，不归播放器时 null。动作能不能做（有没有字幕、下一集、画中画）由调用的地方再看。
 const PC_KEY_ONCE = new Set(["play", "mute", "full", "pip", "subs", "parts", "big", "next", "prev", "help", "shot", "rateUp", "rateDown",
-  "bookmark", "abA", "abB", "abClear", "frameBack", "frameFwd",
+  "bookmark", "abA", "abB", "abClear", "frameBack", "frameFwd", "jump",
   "pct0", "pct1", "pct2", "pct3", "pct4", "pct5", "pct6", "pct7", "pct8", "pct9"]);
 // 帮助里的那张表（「快捷键」）：键、做什么。
 const PC_KEY_HELP = [
   ["空格 / K", "暂停 / 继续"], ["← / →", "后退 / 前进 5 秒"], ["J / L", "后退 / 前进 10 秒"], ["↑ / ↓", "音量"],
   ["M", "静音"], ["F", "全屏"], ["Esc", "退出全屏 / 缩小"], ["P", "画中画"], ["C", "字幕"],
-  ["E", "选集"], ["T", "大窗 / 侧栏"], ["S", "截图"], ["B", "添加书签"],
+  ["E", "选集"], ["T", "大窗 / 侧栏"], ["S", "截图"], ["B", "添加书签"], ["G", "跳转到指定时间"],
   ["[ / ] / \\", "复读起点 / 终点 / 清除"], [", / .", "逐帧后退 / 前进"],
   ["N / Shift+N", "下一集 / 上一集"], ["< / >", "速度"], ["0–9", "跳到 0%–90%"], ["?", "这张表"],
 ];
@@ -8091,6 +8297,7 @@ function pcKeyAction(c) {
   if (k === "t" && !c.shift) return "big";
   if (k === "s") return "shot";
   if (k === "b") return "bookmark";
+  if (k === "g") return c.seekable ? "jump" : null;
   if (key === "[") return c.seekable ? "abA" : null;
   if (key === "]") return c.seekable ? "abB" : null;
   if (key === "\\") return "abClear";
@@ -8129,6 +8336,7 @@ function pcCan(act) {
   if (act === "parts") return !$("pcPartsBtn").hidden;
   if (act === "big") return !isM() && !pcIsFull() && !macPipOn;
   if (act === "bookmark") return !!(watching && pcMediaKey());
+  if (act === "jump") return !!(watching && watching.seekable && watching.kind === "video");
   if (act === "abA" || act === "abB" || act === "frameBack" || act === "frameFwd") return !!(watching && watching.seekable);
   if (act === "abClear") return !!(watching && (pcAb.a != null || pcAb.b != null));
   // 剧集、分 P 的：只在集里换（第一集再往前不跳到上一台）；没有选集的直播台、视频是上一台 / 下一台。
@@ -8151,6 +8359,7 @@ function pcKeyRun(act) {
   else if (act === "big") pcSetBig(!$("pcwin").classList.contains("big"));
   else if (act === "shot") pcTakeScreenshot();
   else if (act === "bookmark") openAddBookmarkModal();
+  else if (act === "jump") openPcJumpPop();
   else if (act === "abA") pcSetAbA();
   else if (act === "abB") pcSetAbB();
   else if (act === "abClear") pcClearAb();
@@ -8252,6 +8461,7 @@ addEventListener("keydown", (event) => {
   if (!act) return;
   const eat = () => { event.preventDefault(); event.stopPropagation(); pcActive(); };
   if (act === "esc") {
+    if ($("pcJumpPop") && !$("pcJumpPop").hidden) { eat(); closePcJumpPop(true); return; }
     if (!$("pcKeys").hidden) { eat(); pcKeysToggle(false); return; }
     if (!$("pcMenu").hidden) { eat(); closeMenu(); return; }
     if (!$("pcParts").hidden) { eat(); closeParts(); return; }
@@ -8456,6 +8666,26 @@ function openDirect(answer, ctx) {
   pcActive();
   if (!same) player.start();
   if (!same) subsStart(!!(ctx.seek || ctx.reconnect));
+  if (!same && !ctx.seek && !ctx.reconnect && !ctx.autoAudio && (!ctx.again || ctx.why !== "audio") && Array.isArray(watching.audios) && watching.audios.length > 1) {
+    const pKey = showPrefKey(watching);
+    const savedPref = normalizeShowPref(pKey ? showPrefs[pKey] : null);
+    if (savedPref.audio) {
+      const idx = matchPreferredAudioTrack(watching.audios, savedPref.audio);
+      const wantTrack = idx >= 0 ? watching.audios[idx] : null;
+      if (wantTrack && typeof wantTrack.n === "number" && wantTrack.n !== watching.audio) {
+        const curSid = watching.sid;
+        const targetN = wantTrack.n;
+        const targetLabel = wantTrack.label || wantTrack.lang || wantTrack.title || ("音轨 " + (targetN + 1));
+        setTimeout(() => {
+          if (!watching || watching.sid !== curSid || watching.busy || watching.audio === targetN) return;
+          toast("已自动切到偏好音轨：" + targetLabel);
+          pcOsd("vol", "偏好音轨：" + targetLabel);
+          startDirect(Object.assign({}, watching.again, { audio: targetN, start: Math.round(pcPos() * 10) / 10, why: "audio" }),
+                      { group: watching.group, seek: true, again: true, hls: watching.hls, why: "audio", autoAudio: true });
+        }, 120);
+      }
+    }
+  }
   setTimeout(() => loadHome(true), 4000);
 }
 
@@ -8482,6 +8712,8 @@ function stopWatch() {
   hideUpNext();
   closeParts();
   closeMenu();
+  closePcJumpPop(false);
+  if ($("pcDropHint")) $("pcDropHint").hidden = true;
   if (pcMacFull) {
     pcExitMacFull(false);
   } else if (pcIsFull()) {
@@ -16315,7 +16547,7 @@ function plReorderKeys(items, index, delta) {
   keys[next] = tmp;
   return keys;
 }
-const plState = { list: [], loaded: false, busy: false, at: 0, error: "", activeId: "", creating: false, editing: false, pickItem: null };
+const plState = { list: [], loaded: false, busy: false, at: 0, error: "", activeId: "", creating: false, importing: false, editing: false, pickItem: null };
 async function loadPlaylists(force) {
   if (plState.busy) return;
   if (!force && plState.loaded && Date.now() - plState.at < 8000) {
@@ -16419,6 +16651,8 @@ function renderPlaylists() {
       </div>
       <div class="inline">
         ${items.length ? `<button type="button" class="btn pri sm" data-pl-playall="1">${ic("play", 15)}全部连播</button>` : ""}
+        <button type="button" class="ghost sm" data-pl-export="json" data-pl-id="${esc(active.id)}">导出 JSON</button>
+        <button type="button" class="ghost sm" data-pl-export="m3u" data-pl-id="${esc(active.id)}">导出 M3U</button>
         <button type="button" class="ghost sm" data-pl-edit="${plState.editing ? "0" : "1"}">编辑</button>
         <button type="button" class="ghost sm red" data-pl-del="${esc(active.id)}">删除片单</button>
       </div>
@@ -16430,6 +16664,13 @@ function renderPlaylists() {
     <textarea name="desc" class="field" maxlength="200" rows="2" placeholder="简介（可选）"></textarea>
     <div class="inline"><button type="submit" class="btn pri sm">创建</button><button type="button" class="ghost sm" data-pl-create="0">取消</button></div>
   </form>` : "";
+  const importForm = plState.importing ? `<form class="pl-import-box" id="plImportForm" autocomplete="off">
+    <div class="pl-import-head"><b>导入片单（JSON / M3U）</b><span class="hint">自动识别格式，支持选择文件或粘贴内容</span></div>
+    <input type="file" id="plImportFile" accept=".json,.m3u,.m3u8">
+    <input type="text" name="name" id="plImportName" class="field" maxlength="60" placeholder="片单名称（可选，留空使用文件内名称）">
+    <textarea name="content" id="plImportContent" class="field" rows="6" placeholder="粘贴 JSON 或 M3U / M3U8 内容…"></textarea>
+    <div class="inline"><button type="submit" class="btn pri sm">开始导入</button><button type="button" class="ghost sm" data-pl-import="0">取消</button></div>
+  </form>` : "";
   const cards = plState.list.length ? `<div class="pl-grid">${plState.list.map((p) => {
     const sub = [p.count + " 条", p.updated_at ? ago(p.updated_at) : ""].filter(Boolean).join(" · ");
     return `<button type="button" class="pl-card" data-pl-open="${esc(p.id)}">${plCoverHTML(p.covers)}<b>${esc(p.name)}</b><small>${esc(p.desc || sub)}</small></button>`;
@@ -16438,9 +16679,10 @@ function renderPlaylists() {
     <div class="pl-head-l"><h2>我的片单</h2><span class="hint">${plState.list.length} 个片单</span></div>
     <div class="inline">
       <button type="button" class="btn pri sm" data-pl-create="${plState.creating ? "0" : "1"}">${ic("plus", 15)}新建片单</button>
+      <button type="button" class="ghost sm" data-pl-import="${plState.importing ? "0" : "1"}">导入片单</button>
       <button type="button" class="ghost sm" data-pl-refresh="1">刷新</button>
     </div>
-  </div>${createForm}${cards}`;
+  </div>${createForm}${importForm}${cards}`;
 }
 function openPlaylistPicker(item) {
   if (!item) return;
@@ -16475,11 +16717,23 @@ if ($("plBox")) {
     if (!t) return;
     const ds = t.dataset;
     if (ds.plRefresh) { loadPlaylists(true); return; }
-    if (ds.plCreate !== undefined) { plState.creating = ds.plCreate === "1"; renderPlaylists(); return; }
+    if (ds.plCreate !== undefined) { plState.creating = ds.plCreate === "1"; if (plState.creating) plState.importing = false; renderPlaylists(); return; }
+    if (ds.plImport !== undefined) { plState.importing = ds.plImport === "1"; if (plState.importing) plState.creating = false; renderPlaylists(); return; }
     if (ds.plOpen) { plState.activeId = ds.plOpen; plState.editing = false; renderPlaylists(); return; }
     if (ds.plBack) { plState.activeId = ""; plState.editing = false; renderPlaylists(); return; }
     if (ds.plEdit !== undefined) { plState.editing = ds.plEdit === "1"; renderPlaylists(); return; }
     const active = plState.list.find((p) => p.id === plState.activeId);
+    if (ds.plExport && active) {
+      const fmt = ds.plExport === "m3u" ? "m3u" : "json";
+      const a = document.createElement("a");
+      a.href = `api/playlists/export?id=${encodeURIComponent(active.id)}&format=${fmt}`;
+      a.download = `${String(active.name || active.id).replace(/[\\/:*?"<>|]/g, "_")}.${fmt}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      toast(fmt === "m3u" ? "正在导出 M3U 片单…" : "正在导出 JSON 片单…");
+      return;
+    }
     if (ds.plDel) {
       if (t.dataset.sure !== "1") {
         t.dataset.sure = "1"; t.textContent = "确定删除？";
@@ -16529,9 +16783,52 @@ if ($("plBox")) {
       } catch (_) { toast("网络不通", true); }
     }
   });
+  $("plBox").addEventListener("change", async (event) => {
+    const inp = event.target;
+    if (!inp || inp.id !== "plImportFile") return;
+    const file = inp.files && inp.files[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const area = $("plImportContent");
+      if (area) area.value = text;
+      const nameInp = $("plImportName");
+      if (nameInp && !nameInp.value.trim()) {
+        nameInp.value = String(file.name || "").replace(/\.(json|m3u8?)$/i, "").slice(0, 60);
+      }
+    } catch (_) {
+      toast("读取片单文件失败", true);
+    }
+  });
   $("plBox").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.target, fd = new FormData(form);
+    if (form.id === "plImportForm") {
+      const content = String(fd.get("content") || "");
+      const name = String(fd.get("name") || "").trim();
+      if (!content.trim()) { toast("请先选择文件或粘贴片单内容", true); return; }
+      const submitBtn = form.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const ans = await call("POST", "api/playlists/import", { format: "auto", content, name });
+        if (ans && ans.ok) {
+          plState.importing = false;
+          if (ans.playlist) plReplaceLocal(ans.playlist);
+          const count = Number(ans.imported || 0);
+          const skipped = Number(ans.skipped || 0);
+          toast("已导入「" + (ans.playlist ? ans.playlist.name : "片单") + "」（" + count + " 条" + (skipped ? "，跳过 " + skipped + " 条" : "") + "）");
+          await loadPlaylists(true);
+          renderPlaylists();
+        } else {
+          toast((ans && ans.error) || "导入失败", true);
+          if (submitBtn) submitBtn.disabled = false;
+        }
+      } catch (_) {
+        toast("网络不通", true);
+        if (submitBtn) submitBtn.disabled = false;
+      }
+      return;
+    }
     const name = String(fd.get("name") || "").trim(), desc = String(fd.get("desc") || "").trim();
     if (!name) return;
     if (form.id === "plCreateForm") {
@@ -22307,7 +22604,33 @@ function cmdkBuildItems() {
   push({ group: "快捷操作", icon: "moon", title: "关闭播放器定时休眠", subtitle: "取消当前的定时休眠或播完本集", keywords: "sleep timer off cancel 关闭 取消 定时 休眠", run: () => { clearPcSleepTimer(true); toast("已关闭定时休眠"); } });
   if (!guest) {
     push({ group: "快捷操作", icon: "chart", title: "导出观影报告", subtitle: "前往观影统计查看并导出报告", keywords: "stats report export 统计 报告 导出", run: () => { location.hash = "#/lib/stats"; } });
+    push({
+      group: "快捷操作",
+      icon: "list",
+      title: "导入片单（JSON / M3U）",
+      subtitle: "前往片单页导入或粘贴 JSON / M3U 播放列表",
+      keywords: "playlist import json m3u m3u8 导入 片单 播放列表",
+      run: () => {
+        plState.activeId = "";
+        plState.creating = false;
+        plState.importing = true;
+        location.hash = "#/lib/playlists";
+        setTimeout(() => {
+          renderPlaylists();
+          const area = $("plImportContent");
+          if (area) area.focus();
+        }, 120);
+      },
+    });
   }
+  push({
+    group: "快捷操作",
+    icon: "play",
+    title: "跳转到指定时间（G）",
+    subtitle: "输入秒数、MM:SS 或 HH:MM:SS 快速跳转",
+    keywords: "jump seek time goto 跳转 时间 进度 G",
+    run: () => openPcJumpPop(),
+  });
   push({
     group: "快捷操作",
     icon: "shield",

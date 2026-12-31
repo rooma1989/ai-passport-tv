@@ -1233,7 +1233,8 @@ html.rootv-player-fullscreen #pcwin .pcbox.aspect-219 video { object-fit: cover 
                     background: rgba(255,255,255,.12); color: #f5f5f7; font: 15px/1.4 var(--sans); cursor: pointer; z-index: 2; }
 #pcwin .pcpipnote:hover { background: rgba(255,255,255,.2); }
 #pcwin .pcpipnote[hidden] { display: none; }
-#pcwin .pctime { min-width: 0; margin: 0 8px; overflow: hidden; text-overflow: ellipsis; font: 500 13px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; color: rgba(245,245,247,.92); }
+#pcwin .pctime { min-width: 0; margin: 0 8px; overflow: hidden; text-overflow: ellipsis; font: 500 13px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; color: rgba(245,245,247,.92); cursor: pointer; border-radius: 6px; padding: 2px 5px; transition: background var(--t-fast); }
+#pcwin .pctime:hover { background: rgba(255,255,255,.14); }
 #pcwin .pclive { margin: 0 6px; padding: 1px 8px; border-radius: 6px; background: var(--live); color: #fff; font: 700 12px/20px var(--sans); }
 #pcwin #pcVol { width: 76px; accent-color: #f5f5f7; margin: 0 6px 0 0; }
 #pcwin .pcbanner { position: absolute; z-index: 3; left: 12px; top: 12px; transition: top var(--t-fade) var(--ease); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); padding: 6px 6px 6px 12px; border-radius: 12px;
@@ -3382,6 +3383,103 @@ body:has(:-webkit-full-screen) #scrollTopBtn { display: none !important; }
 :root[data-theme=light] .health-tag.ok { color: #047857; background: rgba(16, 185, 129, .14); }
 :root[data-theme=light] .health-tag.warn { color: #b45309; background: rgba(245, 158, 11, .16); }
 :root[data-theme=light] .health-tag.bad { color: #b91c1c; background: rgba(239, 68, 68, .14); }
+
+/* ---- Combo 13：拖放挂载字幕、跳转时间浮层、片单导入面板 ---- */
+#pcwin .pc-drop-hint {
+  position: absolute;
+  inset: 14px;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  text-align: center;
+  border-radius: 16px;
+  border: 2px dashed rgba(255, 138, 43, .9);
+  background: rgba(18, 18, 22, .78);
+  color: #fff;
+  font: 600 16px/1.4 var(--sans);
+  letter-spacing: .01em;
+  pointer-events: none;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
+}
+#pcwin .pc-drop-hint[hidden] { display: none; }
+
+#pcwin .pc-jump-pop {
+  position: absolute;
+  left: 16px;
+  bottom: calc(var(--pcctl-h, 72px) + 10px);
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-radius: 999px;
+  background: rgba(20, 20, 24, .92);
+  border: 1px solid rgba(255, 255, 255, .16);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .46);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+#pcwin .pc-jump-pop[hidden] { display: none; }
+#pcwin .pc-jump-pop input {
+  width: 220px;
+  max-width: 56vw;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #f5f5f7;
+  font: 500 13.5px var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+#pcwin .pc-jump-pop input::placeholder {
+  color: rgba(235, 235, 245, .52);
+  font-family: var(--sans);
+}
+:root[data-theme=light] #pcwin .pc-drop-hint {
+  background: rgba(255, 248, 240, .92);
+  color: #1c1917;
+  border-color: rgba(234, 88, 12, .85);
+}
+:root[data-theme=light] #pcwin .pc-jump-pop {
+  background: rgba(255, 255, 255, .94);
+  border-color: rgba(0, 0, 0, .12);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .16);
+}
+:root[data-theme=light] #pcwin .pc-jump-pop input {
+  color: #141416;
+}
+:root[data-theme=light] #pcwin .pc-jump-pop input::placeholder {
+  color: rgba(20, 20, 22, .48);
+}
+
+.pl-import-box {
+  margin: 0 0 16px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--glass-bg);
+  border: 1px solid var(--mat-line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 640px;
+}
+.pl-import-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.pl-import-head b { font-size: 14.5px; color: var(--label); }
+.pl-import-box input[type="text"],
+.pl-import-box textarea { width: 100%; }
+.pl-import-box textarea { font-family: var(--mono); font-size: 12.5px; line-height: 1.45; }
+.pl-import-box input[type="file"] { font-size: 12.5px; color: var(--label-2); }
+:root[data-theme=light] .pl-import-box {
+  background: rgba(255, 255, 255, .88);
+  border-color: rgba(0, 0, 0, .10);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .05);
+}
 
 
 
