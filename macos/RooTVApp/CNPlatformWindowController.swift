@@ -53,6 +53,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
     private let nextEpButton = NSButton(title: "下一集", target: nil, action: nil)
     private let danmakuButton = NSButton(title: "弹幕", target: nil, action: nil)
     private let speedButton = NSButton(title: "1×", target: nil, action: nil)
+    private let volumeSlider = NSSlider(value: 1.0, minValue: 0.0, maxValue: 1.0, target: nil, action: nil)
     private let pinButton = NSButton(title: "置顶", target: nil, action: nil)
     private let pipButton = NSButton(title: "画中画", target: nil, action: nil)
     private let theaterButton = NSButton(title: "完整网页", target: nil, action: nil)
@@ -79,6 +80,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
     private var isAutoRetrying: Bool = false
     private var hasWarmedCookieStore: Bool = false
     private var preferredPlaybackRate: Double = 1.0
+    private var lastVolumeSliderChangeAt: CFAbsoluteTime = 0
     private var baseStatusText: String = ""
     private var statusResetWorkItem: DispatchWorkItem?
     private var watchdogWorkItem: DispatchWorkItem?
@@ -389,6 +391,30 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
           return false;
         }
       };
+      function kickVideoLayer(v) {
+        if (!v || !v.style) return;
+        try {
+          var prevWillChange = v.style.willChange;
+          var prevOpacity = v.style.opacity;
+          v.style.willChange = "transform, opacity";
+          v.style.opacity = "0.999";
+          void v.offsetHeight;
+          requestAnimationFrame(function() {
+            try {
+              v.style.opacity = prevOpacity;
+              v.style.willChange = prevWillChange;
+              void v.offsetHeight;
+            } catch (_) {}
+          });
+        } catch (_) {}
+      }
+      window.__rootvCNKickVideoRepaint = function() {
+        var videos = document.querySelectorAll("video");
+        for (var i = 0; i < videos.length; i++) {
+          kickVideoLayer(videos[i]);
+        }
+        try { window.dispatchEvent(new Event("resize")); } catch (_) {}
+      };
       window.__rootvCNStopTimers = function() {
         if (telTimer) { clearTimeout(telTimer); telTimer = 0; }
         if (window.__rootvCNTelemetryInterval) {
@@ -398,6 +424,14 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         if (window.__rootvTheaterTimer) {
           clearInterval(window.__rootvTheaterTimer);
           window.__rootvTheaterTimer = 0;
+        }
+        if (window.__rootvTheaterObserverTimer) {
+          clearTimeout(window.__rootvTheaterObserverTimer);
+          window.__rootvTheaterObserverTimer = 0;
+        }
+        if (window.__rootvTheaterObserver) {
+          try { window.__rootvTheaterObserver.disconnect(); } catch (_) {}
+          window.__rootvTheaterObserver = null;
         }
       };
       var isHttpPage = (location.protocol === "http:" || location.protocol === "https:");
@@ -416,6 +450,15 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
           }, true);
         })(telEvents[ti]);
       }
+      document.addEventListener("webkitendfullscreen", function(e) {
+        if (e && e.target && e.target.tagName === "VIDEO") {
+          var targetVideo = e.target;
+          kickVideoLayer(targetVideo);
+          setTimeout(function() { kickVideoLayer(targetVideo); }, 80);
+        } else {
+          window.__rootvCNKickVideoRepaint();
+        }
+      }, true);
       try {
         Object.defineProperty(document, "pictureInPictureEnabled", {
           configurable: true,
@@ -681,6 +724,15 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         speedButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         speedButton.translatesAutoresizingMaskIntoConstraints = false
 
+        volumeSlider.controlSize = .mini
+        volumeSlider.isContinuous = true
+        volumeSlider.target = self
+        volumeSlider.action = #selector(handleVolumeSliderChanged(_:))
+        volumeSlider.toolTip = "调节网页音量"
+        volumeSlider.setContentHuggingPriority(.required, for: .horizontal)
+        volumeSlider.setContentCompressionResistancePriority(.required, for: .horizontal)
+        volumeSlider.translatesAutoresizingMaskIntoConstraints = false
+
         pinButton.bezelStyle = .rounded
         pinButton.font = .systemFont(ofSize: 12, weight: .medium)
         pinButton.target = self
@@ -753,7 +805,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         contentView.addSubview(webView)
         contentView.addSubview(pipOverlayBar)
 
-        for v in [backButton, forwardButton, reloadButton, siteBadge, titleLabel, statusLabel, nextEpButton, danmakuButton, speedButton, pinButton, pipButton, theaterButton, favButton, syncButton] {
+        for v in [backButton, forwardButton, reloadButton, siteBadge, titleLabel, statusLabel, nextEpButton, danmakuButton, speedButton, volumeSlider, pinButton, pipButton, theaterButton, favButton, syncButton] {
             bar.addSubview(v)
         }
 
@@ -838,7 +890,11 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             pinButton.trailingAnchor.constraint(equalTo: pipButton.leadingAnchor, constant: -8),
             pinButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
 
-            speedButton.trailingAnchor.constraint(equalTo: pinButton.leadingAnchor, constant: -6),
+            volumeSlider.trailingAnchor.constraint(equalTo: pinButton.leadingAnchor, constant: -8),
+            volumeSlider.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            volumeSlider.widthAnchor.constraint(equalToConstant: 64),
+
+            speedButton.trailingAnchor.constraint(equalTo: volumeSlider.leadingAnchor, constant: -6),
             speedButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
 
             danmakuButton.trailingAnchor.constraint(equalTo: speedButton.leadingAnchor, constant: -6),
@@ -1042,6 +1098,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         nextEpButton.isHidden = !showQuick
         danmakuButton.isHidden = !showQuick
         speedButton.isHidden = !showQuick
+        volumeSlider.isHidden = !showQuick
         if showQuick {
             statusTrailingToPinConstraint?.isActive = false
             statusTrailingToQuickConstraint?.isActive = true
@@ -1405,6 +1462,8 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         (function() {
           var SITE = "\(siteLiteral)";
           if (window.__rootvTheaterTimer) { clearInterval(window.__rootvTheaterTimer); window.__rootvTheaterTimer = 0; }
+          if (window.__rootvTheaterObserverTimer) { clearTimeout(window.__rootvTheaterObserverTimer); window.__rootvTheaterObserverTimer = 0; }
+          if (window.__rootvTheaterObserver) { try { window.__rootvTheaterObserver.disconnect(); } catch (_) {} window.__rootvTheaterObserver = null; }
           var style = document.getElementById("rootv-theater-css");
           if (!style) {
             style = document.createElement("style");
@@ -1412,7 +1471,6 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             style.textContent =
               "html, body { background: #000 !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; }" +
               ".rootv-theater-player { position: fixed !important; inset: 0 !important; left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; z-index: 2147483000 !important; margin: 0 !important; padding: 0 !important; background: #000 !important; }" +
-              ".rootv-theater-player video { transform: translateZ(0); -webkit-backface-visibility: hidden; backface-visibility: hidden; }" +
               ".rootv-theater-ancestor { transform: none !important; filter: none !important; contain: none !important; overflow: visible !important; z-index: auto !important; }" +
               ".rootv-theater-hide { visibility: hidden !important; pointer-events: none !important; }" +
               "[class*='download-app']:not([class*='login']):not([class*='passport']):not([class*='auth']):not([class*='captcha']):not([class*='qrcode'])," +
@@ -1474,6 +1532,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
           function apply() {
             var p = findPlayer();
             if (!p) return false;
+            if (p.classList.contains("rootv-theater-player")) return true;
             clearMarks();
             p.classList.add("rootv-theater-player");
             var anc = p.parentElement;
@@ -1502,6 +1561,25 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
           } else {
             setTimeout(function() { window.dispatchEvent(new Event("resize")); }, 260);
           }
+          if (typeof MutationObserver === "function") {
+            var scheduleApply = function() {
+              if (window.__rootvTheaterObserverTimer) {
+                clearTimeout(window.__rootvTheaterObserverTimer);
+              }
+              window.__rootvTheaterObserverTimer = setTimeout(function() {
+                window.__rootvTheaterObserverTimer = 0;
+                apply();
+              }, 120);
+            };
+            var rootNode = document.body || document.documentElement;
+            if (rootNode) {
+              var mo = new MutationObserver(function() {
+                scheduleApply();
+              });
+              mo.observe(rootNode, { childList: true, subtree: true });
+              window.__rootvTheaterObserver = mo;
+            }
+          }
         })();
         """
         webView.evaluateJavaScript(js, completionHandler: nil)
@@ -1511,6 +1589,8 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         let js = """
         (function() {
           if (window.__rootvTheaterTimer) { clearInterval(window.__rootvTheaterTimer); window.__rootvTheaterTimer = 0; }
+          if (window.__rootvTheaterObserverTimer) { clearTimeout(window.__rootvTheaterObserverTimer); window.__rootvTheaterObserverTimer = 0; }
+          if (window.__rootvTheaterObserver) { try { window.__rootvTheaterObserver.disconnect(); } catch (_) {} window.__rootvTheaterObserver = null; }
           var style = document.getElementById("rootv-theater-css");
           if (style) style.remove();
           var marked = document.querySelectorAll(".rootv-theater-player, .rootv-theater-ancestor, .rootv-theater-hide");
@@ -1640,6 +1720,24 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         showTemporaryStatus("播放倍速 \(Self.formatPlaybackRate(nextRate))")
     }
 
+    @objc private func handleVolumeSliderChanged(_ sender: NSSlider) {
+        let vol = max(0.0, min(1.0, sender.doubleValue))
+        let volLiteral = String(format: "%.3f", vol)
+        lastVolumeSliderChangeAt = CFAbsoluteTimeGetCurrent()
+        let js = """
+        (function() {
+          var media = document.querySelectorAll('video,audio');
+          for (var i = 0; i < media.length; i++) {
+            try {
+              media[i].volume = \(volLiteral);
+              if (\(volLiteral) > 0 && media[i].muted) media[i].muted = false;
+            } catch (_) {}
+          }
+        })();
+        """
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     @objc private func handleTheaterToggle() {
         theaterMode.toggle()
         setBaseStatus(theaterMode ? "纯净剧场模式 · 支持 VIP 1080P/4K" : "完整网页模式 · 可查看评论/登录")
@@ -1699,6 +1797,9 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             let duration = Self.doubleValue(body["duration"]) ?? 0.0
             let volume = max(0.0, min(100.0, Self.doubleValue(body["volume"]) ?? 100.0))
             let muted = (body["muted"] as? Bool) ?? false
+            if CFAbsoluteTimeGetCurrent() - lastVolumeSliderChangeAt > 0.6 {
+                volumeSlider.doubleValue = muted ? 0.0 : (volume / 100.0)
+            }
             let rawRate = Self.doubleValue(body["rate"])
             let rate = max(0.5, min(2.0, rawRate ?? 1.0))
             if rawRate != nil {
@@ -1819,6 +1920,16 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             }
         }
         syncFullscreenStateToJS(false)
+        webView.evaluateJavaScript(
+            "window.__rootvCNKickVideoRepaint && window.__rootvCNKickVideoRepaint();",
+            completionHandler: nil
+        )
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            self?.webView.evaluateJavaScript(
+                "window.__rootvCNKickVideoRepaint && window.__rootvCNKickVideoRepaint();",
+                completionHandler: nil
+            )
+        }
     }
 
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {

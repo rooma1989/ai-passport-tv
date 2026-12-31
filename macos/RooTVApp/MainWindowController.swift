@@ -33,6 +33,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     private var pendingRoute: String?
     private var pendingCommandPalette = false
     private var pendingOpenUrl: String?
+    private var pendingLocalFiles: [String] = []
     private var currentConsoleURL: URL?
     private var sniffWindowController: WebSniffWindowController?
     private var cnWindowController: CNPlatformWindowController?
@@ -41,6 +42,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     private var savedPrePipFrame: NSRect?
     private var savedPrePipMinSize = NSSize(width: 820, height: 560)
     private var savedPipFrame: NSRect?
+    private struct MiniModeSavedState {
+        let frame: NSRect
+        let level: NSWindow.Level
+        let collectionBehavior: NSWindow.CollectionBehavior
+        let contentAspectRatio: NSSize
+        let resizeIncrements: NSSize
+        let minSize: NSSize
+    }
+    private var isMiniModeActive = false
+    private var pendingMiniMode = false
+    private var savedMiniState: MiniModeSavedState?
+    private var isSnappingMiniWindow = false
+    private var miniSnapWorkItem: DispatchWorkItem?
 
     var onOpenPhoneQR: (() -> Void)?
     var onRequestReloadOrReconnect: (() -> Void)?
@@ -48,6 +62,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     var onSetLaunchMode: ((String) -> Void)?
     var onNowPlayingChanged: ((NowPlayingInfo) -> Void)?
     var onNotify: ((_ id: String, _ title: String, _ body: String, _ route: String) -> Void)?
+    var onPomodoroTick: ((Bool, String) -> Void)?
     private var lastBuiltInNowPlaying: NowPlayingInfo?
     private var currentLaunchMode: String = "native"
     private var playbackSleepActivity: NSObjectProtocol?
@@ -201,6 +216,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     }
 
     deinit {
+        miniSnapWorkItem?.cancel()
         setPlaybackPreventSleep(false)
     }
 
@@ -252,8 +268,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         updateFullScreenClass(false)
         if let aspect = pendingPipAspect {
             pendingPipAspect = nil
+            pendingMiniMode = false
             setNativePip(true, aspect: aspect)
+        } else if pendingMiniMode {
+            pendingMiniMode = false
+            setMiniFloatingMode(true)
         }
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard isMiniModeActive, !isSnappingMiniWindow else { return }
+        scheduleMiniCornerSnap(delay: 0.12)
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard isMiniModeActive, !isSnappingMiniWindow else { return }
+        miniSnapWorkItem?.cancel()
+        miniSnapWorkItem = nil
+        snapMiniWindowToNearestCorner()
     }
 
     private func updateFullScreenClass(_ isFullScreen: Bool) {
@@ -272,11 +304,148 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         )
     }
 
+    private func updateMiniModeClass(_ enabled: Bool) {
+        let value = enabled ? "true" : "false"
+        webView.evaluateJavaScript(
+            "if(document.documentElement){document.documentElement.classList.toggle('rootv-macos-mini', \(value));}window.dispatchEvent(new CustomEvent('rootv-mini-mode',{detail:{enabled:\(value)}}));",
+            completionHandler: nil
+        )
+    }
+
+    func toggleMiniFloatingMode() {
+        setMiniFloatingMode(!isMiniModeActive)
+    }
+
+    private func setMiniFloatingMode(_ enabled: Bool, animate: Bool = true) {
+        guard let win = window else { return }
+        if enabled {
+            if isMiniModeActive { return }
+            if isPipActive {
+                setNativePip(false, aspect: 16.0 / 9.0, animate: false)
+            }
+            if win.styleMask.contains(.fullScreen) {
+                pendingMiniMode = true
+                win.toggleFullScreen(nil)
+                return
+            }
+            savedMiniState = MiniModeSavedState(
+                frame: win.frame,
+                level: win.level,
+                collectionBehavior: win.collectionBehavior,
+                contentAspectRatio: win.contentAspectRatio,
+                resizeIncrements: win.resizeIncrements,
+                minSize: win.minSize
+            )
+            let screenFrame = (win.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let miniW: CGFloat = 420.0
+            let miniH: CGFloat = 236.0
+            let margin: CGFloat = 16.0
+            let targetFrame = NSRect(
+                x: screenFrame.maxX - miniW - margin,
+                y: screenFrame.minY + margin,
+                width: miniW,
+                height: miniH
+            )
+            win.minSize = NSSize(width: 280, height: 158)
+            win.level = .floating
+            win.collectionBehavior.insert(.canJoinAllSpaces)
+            win.contentAspectRatio = NSSize(width: 16, height: 9)
+            isMiniModeActive = true
+            isSnappingMiniWindow = true
+            updateMiniModeClass(true)
+            win.setFrame(targetFrame, display: true, animate: animate)
+            showWindow(nil)
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.isSnappingMiniWindow = false
+            }
+        } else {
+            pendingMiniMode = false
+            miniSnapWorkItem?.cancel()
+            miniSnapWorkItem = nil
+            if !isMiniModeActive { return }
+            isMiniModeActive = false
+            isSnappingMiniWindow = false
+            if let saved = savedMiniState {
+                savedMiniState = nil
+                win.level = saved.level
+                win.collectionBehavior = saved.collectionBehavior
+                if saved.contentAspectRatio.width > 0 && saved.contentAspectRatio.height > 0 {
+                    win.contentAspectRatio = saved.contentAspectRatio
+                } else {
+                    win.resizeIncrements = (saved.resizeIncrements.width > 0 && saved.resizeIncrements.height > 0)
+                        ? saved.resizeIncrements
+                        : NSSize(width: 1, height: 1)
+                }
+                win.minSize = saved.minSize
+                win.setFrame(saved.frame, display: true, animate: animate)
+            } else {
+                win.level = .normal
+                win.collectionBehavior.remove(.canJoinAllSpaces)
+                win.resizeIncrements = NSSize(width: 1, height: 1)
+                win.minSize = NSSize(width: 820, height: 560)
+            }
+            updateMiniModeClass(false)
+        }
+    }
+
+    private func scheduleMiniCornerSnap(delay: TimeInterval) {
+        miniSnapWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.isMiniModeActive, !self.isSnappingMiniWindow else { return }
+            if NSEvent.pressedMouseButtons != 0 {
+                self.scheduleMiniCornerSnap(delay: 0.08)
+                return
+            }
+            self.miniSnapWorkItem = nil
+            self.snapMiniWindowToNearestCorner()
+        }
+        miniSnapWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func snapMiniWindowToNearestCorner() {
+        guard isMiniModeActive, !isSnappingMiniWindow, let win = window else { return }
+        guard let screenFrame = (win.screen ?? NSScreen.main)?.visibleFrame else { return }
+        let margin: CGFloat = 16.0
+        let threshold: CGFloat = 36.0
+        var frame = win.frame
+        let corners: [NSPoint] = [
+            NSPoint(x: screenFrame.minX + margin, y: screenFrame.minY + margin),
+            NSPoint(x: screenFrame.maxX - frame.width - margin, y: screenFrame.minY + margin),
+            NSPoint(x: screenFrame.minX + margin, y: screenFrame.maxY - frame.height - margin),
+            NSPoint(x: screenFrame.maxX - frame.width - margin, y: screenFrame.maxY - frame.height - margin),
+        ]
+        var bestCorner: NSPoint?
+        var bestDist = threshold + 0.001
+        for corner in corners {
+            let dist = hypot(frame.origin.x - corner.x, frame.origin.y - corner.y)
+            if dist <= threshold && dist < bestDist {
+                bestDist = dist
+                bestCorner = corner
+            }
+        }
+        guard let targetOrigin = bestCorner else { return }
+        if abs(frame.origin.x - targetOrigin.x) < 0.5 && abs(frame.origin.y - targetOrigin.y) < 0.5 {
+            return
+        }
+        frame.origin = targetOrigin
+        isSnappingMiniWindow = true
+        win.setFrame(frame, display: true, animate: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.isSnappingMiniWindow = false
+        }
+    }
+
     private func setNativePip(_ on: Bool, aspect: Double, animate: Bool = true) {
         guard let win = window else { return }
         let safeAspect = max(0.4, min(3.0, aspect))
         if on {
             if isPipActive { return }
+            if isMiniModeActive {
+                setMiniFloatingMode(false, animate: false)
+            }
             if win.styleMask.contains(.fullScreen) {
                 pendingPipAspect = safeAspect
                 win.toggleFullScreen(nil)
@@ -468,6 +637,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             let want = (body["on"] as? Bool) ?? !isPipActive
             let aspect = max(0.4, min(3.0, (body["aspect"] as? Double) ?? (16.0 / 9.0)))
             setNativePip(want, aspect: aspect)
+        case "toggleMiniMode":
+            if Thread.isMainThread {
+                toggleMiniFloatingMode()
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.toggleMiniFloatingMode()
+                }
+            }
+        case "pomodoroTick":
+            let running = (body["running"] as? Bool) ?? false
+            let label = (body["label"] as? String) ?? ""
+            if Thread.isMainThread {
+                onPomodoroTick?(running, label)
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onPomodoroTick?(running, label)
+                }
+            }
         case "theme":
             let theme = body["theme"] as? String ?? "dark"
             if theme == "light" {
@@ -706,6 +893,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             return
         }
         let js = "window.dispatchEvent(new CustomEvent('rootv-open-url',{detail:\(jsonText)}));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func openLocalFile(_ url: URL) {
+        guard url.isFileURL else { return }
+        let path = url.path
+        guard !path.isEmpty else { return }
+        if !isConsoleLoaded || !hasFinishedConsoleLoad || webView.isLoading {
+            pendingLocalFiles.append(path)
+            return
+        }
+        dispatchOpenLocalFile(path)
+    }
+
+    private func dispatchOpenLocalFile(_ path: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: ["path": path], options: []),
+              let jsonText = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let js = "window.dispatchEvent(new CustomEvent('rootv-open-local-file',{detail:\(jsonText)}));"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
@@ -1108,6 +1315,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         if let win = window {
             updateFullScreenClass(win.styleMask.contains(.fullScreen))
         }
+        updateMiniModeClass(isMiniModeActive)
         syncLaunchMode(currentLaunchMode)
         if hasLoadedConsole {
             hasFinishedConsoleLoad = true
@@ -1122,6 +1330,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             if let openUrl = pendingOpenUrl, !openUrl.isEmpty {
                 pendingOpenUrl = nil
                 dispatchOpenExternalMediaURL(openUrl)
+            }
+            if !pendingLocalFiles.isEmpty {
+                let files = pendingLocalFiles
+                pendingLocalFiles.removeAll()
+                for filePath in files {
+                    dispatchOpenLocalFile(filePath)
+                }
             }
         }
     }

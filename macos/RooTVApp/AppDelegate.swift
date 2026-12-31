@@ -98,6 +98,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         self.mainWindowController.onNotify = { [weak self] id, title, body, route in
             self?.postLocalNotification(id: id, title: title, body: body, route: route)
         }
+        self.mainWindowController.onPomodoroTick = { [weak self] running, label in
+            self?.updatePomodoroStatusTitle(running: running, label: label)
+        }
         self.mainWindowController.syncLaunchMode(self.savedLaunchMode.rawValue)
         self.coreManager.onUnexpectedExit = { [weak self] code in
             guard let self = self, !self.isQuitting else { return }
@@ -153,14 +156,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return true
     }
 
+    @MainActor
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
-            guard let route = Self.parseDeepLinkRoute(url) else { continue }
-            mainWindowController.showAndFocus()
-            if !mainWindowController.isConsoleLoaded {
-                attemptLoadConsoleLink()
+            if url.isFileURL {
+                mainWindowController.showAndFocus()
+                if !mainWindowController.isConsoleLoaded {
+                    attemptLoadConsoleLink()
+                }
+                mainWindowController.openLocalFile(url)
+                continue
             }
-            mainWindowController.navigateToRoute(route)
+            guard url.scheme?.lowercased() == "rootv" else { continue }
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let rawHost = (components?.host ?? "").lowercased()
+            let rawPath = (components?.path ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+            let combined = rawPath.isEmpty ? rawHost : (rawHost.isEmpty ? rawPath : "\(rawHost)/\(rawPath)")
+
+            switch combined {
+            case "play-clipboard":
+                playClipboardURL(nil)
+            case "mini-mode":
+                mainWindowController.showAndFocus()
+                mainWindowController.toggleMiniFloatingMode()
+            case "pomodoro/toggle":
+                mainWindowController.showAndFocus()
+                if !mainWindowController.isConsoleLoaded {
+                    attemptLoadConsoleLink()
+                }
+                mainWindowController.navigateToRoute("#/action/pomodoro-toggle")
+            case "search":
+                let q = (components?.queryItems?.first(where: { $0.name == "q" })?.value ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+#"))
+                guard !q.isEmpty, q.count <= 200,
+                      let encoded = q.addingPercentEncoding(withAllowedCharacters: allowed) else {
+                    continue
+                }
+                mainWindowController.showAndFocus()
+                if !mainWindowController.isConsoleLoaded {
+                    attemptLoadConsoleLink()
+                }
+                mainWindowController.navigateToRoute("#/action/search?q=\(encoded)")
+            default:
+                guard let route = Self.parseDeepLinkRoute(url) else { continue }
+                mainWindowController.showAndFocus()
+                if !mainWindowController.isConsoleLoaded {
+                    attemptLoadConsoleLink()
+                }
+                mainWindowController.navigateToRoute(route)
+            }
         }
     }
 
@@ -362,6 +407,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         remoteMenu.addItem(withTitle: "切换客厅 TV 模式", action: #selector(quickToggleTvMode(_:)), keyEquivalent: "")
         remoteMenu.addItem(withTitle: "锁定私密保险箱", action: #selector(quickLockVault(_:)), keyEquivalent: "")
         remoteMenu.addItem(withTitle: "小电视伴侣 / 番茄钟", action: #selector(quickOpenCompanion(_:)), keyEquivalent: "")
+        let miniModeItem = NSMenuItem(title: "悬浮迷你置顶窗", action: #selector(toggleMiniFloatingWindow(_:)), keyEquivalent: "m")
+        miniModeItem.keyEquivalentModifierMask = [.command, .shift]
+        remoteMenu.addItem(miniModeItem)
         remoteMenu.addItem(.separator())
         let qrItem = NSMenuItem(title: "手机遥控二维码…", action: #selector(openPhoneQR(_:)), keyEquivalent: "R")
         qrItem.keyEquivalentModifierMask = [.command, .shift]
@@ -438,6 +486,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         trayQuickSubmenu.addItem(withTitle: "切换客厅 TV 模式", action: #selector(quickToggleTvMode(_:)), keyEquivalent: "")
         trayQuickSubmenu.addItem(withTitle: "锁定私密保险箱", action: #selector(quickLockVault(_:)), keyEquivalent: "")
         trayQuickSubmenu.addItem(withTitle: "小电视伴侣 / 番茄钟", action: #selector(quickOpenCompanion(_:)), keyEquivalent: "")
+        let trayMiniModeItem = NSMenuItem(title: "悬浮迷你置顶窗", action: #selector(toggleMiniFloatingWindow(_:)), keyEquivalent: "m")
+        trayMiniModeItem.keyEquivalentModifierMask = [.command, .shift]
+        trayQuickSubmenu.addItem(trayMiniModeItem)
         trayQuickItem.submenu = trayQuickSubmenu
         menu.addItem(trayQuickItem)
         idleToggleHintItem.keyEquivalentModifierMask = [.command, .shift]
@@ -525,6 +576,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     private func applyStatusToolTip() {
         statusItem?.button?.toolTip = nowPlayingToolTip ?? statusToolTip
+    }
+
+    private func updatePomodoroStatusTitle(running: Bool, label: String) {
+        guard let button = statusItem?.button else { return }
+        if running {
+            let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let compact = trimmed.count > 24 ? String(trimmed.prefix(24)) : trimmed
+            button.title = compact.isEmpty ? "" : " \(compact)"
+        } else {
+            button.title = ""
+        }
+        applyStatusToolTip()
     }
 
     // MARK: - Native Notifications
@@ -1080,6 +1143,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             attemptLoadConsoleLink()
         }
         mainWindowController.navigateToRoute("#/devices")
+    }
+
+    @MainActor
+    @objc private func toggleMiniFloatingWindow(_ sender: Any?) {
+        mainWindowController.toggleMiniFloatingMode()
     }
 
     @objc private func openPhoneQR(_ sender: Any?) {
