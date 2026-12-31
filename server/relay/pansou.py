@@ -7,14 +7,18 @@ fish2018/pansou API 地址。只在自建 / 电脑客户端提供；云端和访
     POST /api/pansou/config                         管理员修改 {"base_url", "mode": "auto"|"panhub"|"pansou"}
     GET  /api/pansou/square[?category=0&page=1&fresh=1]
                                                     影视广场（分类 + 热搜 + 资源列表，带缓存与冷却）
-    GET  /api/pansou/search?q=<词>[&platform=<p>&fresh=1]
+    GET  /api/pansou/search?q=<词>[&platform=<p>&fresh=1&sort=smart|time|quality&hide_dead=1&prefer=<p>]
                                                     关键词搜网盘资源（自动适配 PanHub / fish2018/pansou）
     POST /api/pansou/resolve                        {"token"} 或 {"url", "passcode"?, "platform"?}
                                                     换取分享链接并由本机 qr.py 生成扫码 SVG
+    POST /api/pansou/check                          {"urls": [...]}（最多 12 条）
+                                                    安全校验已知公网网盘分享链接存活状态
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -33,13 +37,89 @@ MODES = ("auto", "panhub", "pansou")
 SQUARE_TTL_S = 300
 SEARCH_TTL_S = 180
 RESOLVE_TTL_S = 600
+DEAD_TTL_S = 6 * 3600
 FRESH_GAP_S = 10
 TIMEOUT_S = 12
+CHECK_TIMEOUT_S = 4.0
+CHECK_MAX_URLS = 12
+CHECK_WORKERS = 4
+CHECK_MAX_BYTES = 32768
 MAX_BYTES = 2 * 1024 * 1024
 QUERY_MAX = 80
 CACHE_MAX = 120
 SQUARE_PAGE_SIZE = 24
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36"
+
+ALLOWED_CHECK_HOSTS = frozenset({
+    "pan.quark.cn",
+    "pan.baidu.com",
+    "www.alipan.com",
+    "alipan.com",
+    "www.aliyundrive.com",
+    "aliyundrive.com",
+    "drive.uc.cn",
+    "pan.xunlei.com",
+    "115.com",
+    "115cdn.com",
+    "anxia.com",
+    "cloud.189.cn",
+    "123pan.com",
+    "123684.com",
+    "123865.com",
+})
+
+_DEAD_PHRASES = (
+    "分享已失效",
+    "已过期",
+    "分享的文件已经被取消",
+    "页面不存在",
+    "链接失效",
+    "来晚了",
+    "文件不存在",
+    "share not found",
+    "已被删除",
+)
+_CAPTCHA_PHRASES = (
+    "captcha",
+    "cloudflare",
+    "verify you are human",
+    "人机验证",
+)
+_RESOLVE_DEAD_PHRASES = (
+    "失效",
+    "过期",
+    "不存在",
+    "已删除",
+    "已取消",
+    "not found",
+    "expired",
+    "invalid",
+)
+_PLATFORM_PRIORITY = {
+    "quark": 14,
+    "baidu": 12,
+    "aliyun": 10,
+    "uc": 8,
+    "115": 7,
+    "123": 6,
+    "xunlei": 5,
+    "tianyi": 4,
+    "pikpak": 3,
+    "magnet": 1,
+}
+_SORT_MODES = ("smart", "time", "quality")
+_RE_TITLE_NORM = re.compile(r"[\s·:：\-—_（）()《》【】\[\].,，。!！?？]+")
+_RE_4K = re.compile(r"(?<![A-Za-z0-9])(?:4k|2160p)(?![A-Za-z0-9])", re.IGNORECASE)
+_RE_BLURAY = re.compile(r"蓝光")
+_RE_DISC = re.compile(r"原盘")
+_RE_REMUX = re.compile(r"(?<![A-Za-z0-9])remux(?![A-Za-z0-9])", re.IGNORECASE)
+_RE_DOLBY = re.compile(r"杜比")
+_RE_HDR = re.compile(r"(?<![A-Za-z0-9])hdr(?![A-Za-z0-9])", re.IGNORECASE)
+_RE_1080P = re.compile(r"(?<![A-Za-z0-9])1080p(?![A-Za-z0-9])", re.IGNORECASE)
+_RE_BD = re.compile(r"(?<![A-Za-z0-9])bd(?![A-Za-z0-9])", re.IGNORECASE)
+_RE_WEBDL = re.compile(r"(?<![A-Za-z0-9])web[-_ ]?dl(?![A-Za-z0-9])", re.IGNORECASE)
+_RE_720P = re.compile(r"(?<![A-Za-z0-9])720p(?![A-Za-z0-9])", re.IGNORECASE)
+_RE_CAM = re.compile(r"(?<![A-Za-z0-9])(?:tc|ts|cam)(?![A-Za-z0-9])|枪版|抢先版", re.IGNORECASE)
 
 PLATFORM_LABELS = {
     "quark": "夸克网盘",
@@ -330,6 +410,276 @@ def normalize_fish_pansou(data: dict, platform: str = "") -> list[dict]:
     return items
 
 
+def _norm_text(raw: str) -> str:
+    return _RE_TITLE_NORM.sub("", str(raw or "")).lower()
+
+
+def _parse_datetime_ts(raw: str) -> float | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if len(text) >= 10:
+        iso = text.replace("Z", "+00:00")
+        try:
+            dt = datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+        except ValueError:
+            pass
+        prefix = text[:10]
+        try:
+            dt = datetime.strptime(prefix, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def _item_text(item: dict) -> str:
+    parts = [str(item.get("title") or ""), str(item.get("description") or "")]
+    for lk in item.get("links") or []:
+        if isinstance(lk, dict) and lk.get("note"):
+            parts.append(str(lk.get("note") or ""))
+    return " ".join(parts)
+
+
+def _quality_tier(item: dict) -> int:
+    """质量层级：3=4K/HDR/蓝光/原盘/Remux/杜比，2=1080P/BD/WEB-DL，1=720P，0=未知，-1=枪版/TC/TS/CAM。"""
+    text = _item_text(item)
+    if _RE_CAM.search(text):
+        return -1
+    if (_RE_4K.search(text) or _RE_BLURAY.search(text) or _RE_DISC.search(text)
+            or _RE_REMUX.search(text) or _RE_DOLBY.search(text) or _RE_HDR.search(text)):
+        return 3
+    if _RE_1080P.search(text) or _RE_BD.search(text) or _RE_WEBDL.search(text):
+        return 2
+    if _RE_720P.search(text):
+        return 1
+    return 0
+
+
+def _append_tag(tags: list[str], tag: str) -> None:
+    if tag and tag not in tags and len(tags) < 5:
+        tags.append(tag)
+
+
+def score_pansou_item(item: dict, query: str = "", prefer_platform: str = "",
+                      now_ts: float | None = None) -> tuple[int, list[str]]:
+    """对单条网盘资源进行纯函数打分与标签提取，返回 (score, tags)。"""
+    if not isinstance(item, dict):
+        return 0, []
+    text = _item_text(item)
+    score = 0
+    tags: list[str] = []
+
+    # 清晰度 / 画质
+    high_tags: list[str] = []
+    if _RE_4K.search(text):
+        high_tags.append("4K")
+    if _RE_HDR.search(text):
+        high_tags.append("HDR")
+    if _RE_BLURAY.search(text):
+        high_tags.append("蓝光")
+    if _RE_REMUX.search(text):
+        high_tags.append("Remux")
+    if _RE_DISC.search(text):
+        high_tags.append("原盘")
+    if _RE_DOLBY.search(text):
+        high_tags.append("杜比")
+
+    if high_tags:
+        score += 35
+        for tag in high_tags:
+            _append_tag(tags, tag)
+    elif _RE_1080P.search(text) or _RE_BD.search(text) or _RE_WEBDL.search(text):
+        score += 20
+        if _RE_1080P.search(text):
+            _append_tag(tags, "1080P")
+        if _RE_WEBDL.search(text):
+            _append_tag(tags, "WEB-DL")
+        elif _RE_BD.search(text) and not _RE_1080P.search(text):
+            _append_tag(tags, "BD")
+    elif _RE_720P.search(text):
+        score += 8
+        _append_tag(tags, "720P")
+
+    if _RE_CAM.search(text):
+        score -= 25
+        _append_tag(tags, "枪版")
+
+    # 平台偏好
+    plat = _norm_platform(str(item.get("platform") or ""))
+    links = [lk for lk in (item.get("links") or []) if isinstance(lk, dict)]
+    if not plat and links:
+        plat = _norm_platform(str(links[0].get("platform") or ""))
+    pref = _norm_platform(prefer_platform)
+    if pref and plat == pref:
+        score += 28
+    else:
+        score += _PLATFORM_PRIORITY.get(plat, 0)
+
+    # 完整度与可用性
+    if "完结" in text:
+        score += 12
+        _append_tag(tags, "完结")
+    elif "全集" in text or "合集" in text or "更至" in text:
+        score += 12
+        _append_tag(tags, "全集")
+
+    if any(str(lk.get("url") or "").strip() for lk in links):
+        score += 4
+    if any(str(lk.get("passcode") or "").strip() for lk in links):
+        score += 4
+
+    # 关键词匹配
+    q_raw = " ".join(str(query or "").split())
+    if q_raw:
+        norm_title = _norm_text(str(item.get("title") or ""))
+        norm_query = _norm_text(q_raw)
+        if norm_query and norm_query in norm_title:
+            score += 18
+        else:
+            tokens = [_norm_text(tok) for tok in q_raw.split()]
+            tokens = [tok for tok in tokens if tok]
+            if tokens and all(tok in norm_title for tok in tokens):
+                score += 12
+
+    # 新鲜度
+    dt_ts = _parse_datetime_ts(str(item.get("datetime") or ""))
+    if dt_ts is not None:
+        ref = time.time() if now_ts is None else float(now_ts)
+        age_days = (ref - dt_ts) / 86400.0
+        if age_days <= 7.0:
+            score += 12
+        elif age_days <= 30.0:
+            score += 6
+        elif age_days > 180.0:
+            score -= 8
+
+    return int(score), tags[:5]
+
+
+def rank_pansou_items(items: list[dict], query: str = "", sort: str = "smart",
+                      prefer_platform: str = "", dead_keys: set[str] | None = None,
+                      hide_dead: bool = False, now_ts: float | None = None) -> list[dict]:
+    """给资源列表附加 score / tags / dead，并按指定模式排序。"""
+    mode = str(sort or "smart").strip().lower()
+    if mode not in _SORT_MODES:
+        mode = "smart"
+    dead_set = dead_keys or set()
+    ref_ts = time.time() if now_ts is None else float(now_ts)
+    enriched: list[dict] = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        score, tags = score_pansou_item(item, query=query, prefer_platform=prefer_platform, now_ts=ref_ts)
+        tok = str(item.get("token") or "")
+        links = [lk for lk in (item.get("links") or []) if isinstance(lk, dict)]
+        dead = bool((tok and tok in dead_set) or any(str(lk.get("url") or "") in dead_set for lk in links))
+        if hide_dead and dead:
+            continue
+        row = dict(item)
+        row["score"] = score
+        row["tags"] = tags
+        row["dead"] = dead
+        enriched.append(row)
+
+    if mode == "time":
+        enriched.sort(key=lambda x: (str(x.get("datetime") or ""), int(x.get("score") or 0)), reverse=True)
+    elif mode == "quality":
+        enriched.sort(
+            key=lambda x: (_quality_tier(x), int(x.get("score") or 0), str(x.get("datetime") or "")),
+            reverse=True,
+        )
+    else:
+        enriched.sort(
+            key=lambda x: (not bool(x.get("dead")), int(x.get("score") or 0), str(x.get("datetime") or "")),
+            reverse=True,
+        )
+    return enriched
+
+
+def _is_allowed_check_url(raw: str) -> str:
+    text = str(raw or "").strip()
+    if not text or len(text) > 1000 or _CTRL.search(text):
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit(text)
+    except ValueError:
+        return ""
+    if parsed.scheme not in ("http", "https"):
+        return ""
+    if parsed.username is not None or parsed.password is not None:
+        return ""
+    host = (parsed.hostname or "").lower()
+    if host not in ALLOWED_CHECK_HOSTS:
+        return ""
+    try:
+        port = parsed.port
+    except ValueError:
+        return ""
+    if port not in (None, 80, 443):
+        return ""
+    return text
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urllib.parse.urljoin(req.full_url, str(newurl or ""))
+        if not _is_allowed_check_url(resolved):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+def check_share_url(url: str, opener=None, timeout: float = CHECK_TIMEOUT_S) -> str:
+    """严格白名单 SSRF 防护的公网网盘分享链接存活检测，返回 'alive' | 'dead' | 'unknown'。"""
+    safe = _is_allowed_check_url(url)
+    if not safe:
+        return "unknown"
+    client = opener if opener is not None else urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _SafeRedirectHandler(),
+    )
+    req = urllib.request.Request(
+        safe,
+        headers={"User-Agent": UA, "Range": "bytes=0-8191"},
+        method="GET",
+    )
+    status = 0
+    raw = b""
+    try:
+        with client.open(req, timeout=timeout) as resp:
+            status = int(getattr(resp, "status", None) or resp.getcode() or 0)
+            if status in (200, 206, 301, 302, 303, 307, 308):
+                raw = resp.read(CHECK_MAX_BYTES) or b""
+    except urllib.error.HTTPError as err:
+        code = int(getattr(err, "code", 0) or 0)
+        try:
+            err.close()
+        except Exception:  # noqa: BLE001
+            pass
+        if code in (404, 410):
+            return "dead"
+        return "unknown"
+    except (OSError, ValueError, urllib.error.URLError):
+        return "unknown"
+
+    if status in (404, 410):
+        return "dead"
+    if status in (403, 429):
+        return "unknown"
+    if status not in (200, 206, 301, 302, 303, 307, 308):
+        return "unknown"
+
+    text = raw.decode("utf-8", errors="ignore")
+    low = text.lower()
+    if any(p in low for p in _CAPTCHA_PHRASES):
+        return "unknown"
+    if any(p in text or p in low for p in _DEAD_PHRASES):
+        return "dead"
+    return "alive"
+
+
 # ---------------------------------------------------------------- 配置存储（pansou.json）
 
 class ConfigStore:
@@ -417,12 +767,14 @@ def _qr_svg(url: str) -> str:
 
 
 class PanSou:
-    def __init__(self, relay, config_path: Path, fetch_json=None, clock=time.time, monotonic=time.monotonic):
+    def __init__(self, relay, config_path: Path, fetch_json=None, clock=time.time,
+                 monotonic=time.monotonic, check_opener=None):
         self.relay = relay
         self.store = ConfigStore(config_path)
         self.fetch_json = fetch_json or _http_json
         self.clock = clock
         self.monotonic = monotonic
+        self.check_opener = check_opener
         self.lock = threading.RLock()
         self._detected_mode: dict[str, str] = {}
         self._categories: tuple[float, str, list[dict]] | None = None
@@ -430,6 +782,7 @@ class PanSou:
         self._square: dict[tuple[str, int, int], tuple[float, list[dict], bool]] = {}
         self._search: dict[tuple[str, str, str, str], tuple[float, str, list[dict]]] = {}
         self._resolve: dict[tuple[str, str], tuple[float, dict]] = {}
+        self._dead: dict[str, float] = {}
 
     def _clear_cache(self) -> None:
         with self.lock:
@@ -439,6 +792,55 @@ class PanSou:
             self._square.clear()
             self._search.clear()
             self._resolve.clear()
+
+    def _mark_dead(self, key: str) -> None:
+        k = str(key or "").strip()
+        if not k:
+            return
+        with self.lock:
+            self._dead[k] = self.monotonic()
+            _trim_cache(self._dead, CACHE_MAX * 4)
+
+    def _dead_keys(self) -> set[str]:
+        now = self.monotonic()
+        with self.lock:
+            expired = [k for k, ts in self._dead.items() if now - ts >= DEAD_TTL_S]
+            for k in expired:
+                self._dead.pop(k, None)
+            return set(self._dead.keys())
+
+    def _search_response(self, query: str, plat: str, mode: str, base: str,
+                         raw_items: list[dict], sort: str = "smart",
+                         hide_dead: bool = False, prefer: str = "",
+                         cooldown: int = 0) -> dict:
+        norm_sort = str(sort or "smart").strip().lower()
+        if norm_sort not in _SORT_MODES:
+            norm_sort = "smart"
+        hide = bool(hide_dead)
+        dead_keys = self._dead_keys()
+        ranked = rank_pansou_items(
+            raw_items,
+            query=query,
+            sort=norm_sort,
+            prefer_platform=prefer,
+            dead_keys=dead_keys,
+            hide_dead=False,
+            now_ts=self.clock(),
+        )
+        if hide:
+            filtered_dead = sum(1 for item in ranked if item.get("dead"))
+            items = [item for item in ranked if not item.get("dead")]
+        else:
+            filtered_dead = 0
+            items = ranked
+        ans = {
+            "ok": True, "q": query, "platform": plat, "mode": mode,
+            "base_url": base, "items": items, "total": len(items),
+            "sort": norm_sort, "hide_dead": hide, "filtered_dead": filtered_dead,
+        }
+        if cooldown > 0:
+            ans["cooldown"] = cooldown
+        return ans
 
     def _drive_ready(self) -> bool:
         try:
@@ -609,7 +1011,8 @@ class PanSou:
             "items": items, "page": pg, "more": has_more,
         }
 
-    def search(self, q: str, platform: str = "", fresh: bool = False) -> dict:
+    def search(self, q: str, platform: str = "", fresh: bool = False,
+               sort: str = "smart", hide_dead: bool = False, prefer: str = "") -> dict:
         query = " ".join(str(q or "").split())
         if not query:
             return {"ok": False, "error": "请输入要搜索的关键词"}
@@ -628,16 +1031,16 @@ class PanSou:
         if cached is not None:
             age = now - cached[0]
             if fresh and age < FRESH_GAP_S:
-                return {
-                    "ok": True, "q": query, "platform": plat, "mode": cached[1],
-                    "base_url": base, "items": cached[2], "total": len(cached[2]),
-                    "cooldown": max(1, int(FRESH_GAP_S - age)),
-                }
+                return self._search_response(
+                    query, plat, cached[1], base, cached[2],
+                    sort=sort, hide_dead=hide_dead, prefer=prefer,
+                    cooldown=max(1, int(FRESH_GAP_S - age)),
+                )
             if not fresh and age < SEARCH_TTL_S:
-                return {
-                    "ok": True, "q": query, "platform": plat, "mode": cached[1],
-                    "base_url": base, "items": cached[2], "total": len(cached[2]),
-                }
+                return self._search_response(
+                    query, plat, cached[1], base, cached[2],
+                    sort=sort, hide_dead=hide_dead, prefer=prefer,
+                )
 
         def do_panhub() -> tuple[str, list[dict]]:
             params = {"q": query}
@@ -680,10 +1083,10 @@ class PanSou:
             self._detected_mode[base] = used_mode
             self._search[key] = (self.monotonic(), used_mode, items)
             _trim_cache(self._search)
-        return {
-            "ok": True, "q": query, "platform": plat, "mode": used_mode,
-            "base_url": base, "items": items, "total": len(items),
-        }
+        return self._search_response(
+            query, plat, used_mode, base, items,
+            sort=sort, hide_dead=hide_dead, prefer=prefer,
+        )
 
     def resolve(self, body: dict) -> dict:
         if not isinstance(body, dict):
@@ -720,11 +1123,20 @@ class PanSou:
             self.relay.log(f"盘搜换取链接失败：{type(error).__name__}")
             return {"ok": False, "error": "暂时无法从盘搜源获取分享链接（可能触发了站方配额或网络不通）"}
         if not isinstance(ans, dict) or ans.get("code") not in (0, None):
-            msg = _clean(ans.get("msg") or ans.get("message") or "获取分享链接失败", 80) if isinstance(ans, dict) else "获取分享链接失败"
+            raw_msg = str(ans.get("msg") or ans.get("message") or "") if isinstance(ans, dict) else ""
+            msg = _clean(raw_msg or "获取分享链接失败", 80)
+            low_msg = raw_msg.lower()
+            if any(p in raw_msg or p in low_msg for p in _RESOLVE_DEAD_PHRASES):
+                self._mark_dead(token)
+                data_obj = ans.get("data") if isinstance(ans, dict) and isinstance(ans.get("data"), dict) else {}
+                dead_url = safe_share_url(str(data_obj.get("access_url") or data_obj.get("url") or ""))
+                if dead_url:
+                    self._mark_dead(dead_url)
             return {"ok": False, "error": msg}
         data = ans.get("data") if isinstance(ans.get("data"), dict) else {}
         url = safe_share_url(str(data.get("access_url") or data.get("url") or ""))
         if not url:
+            self._mark_dead(token)
             return {"ok": False, "error": "盘搜源没有返回有效的分享链接（可能已失效或需登录源站）"}
         plat = _norm_platform(str(data.get("platform") or "")) or _guess_platform(url)
         result = {
@@ -740,6 +1152,39 @@ class PanSou:
             self._resolve[ck] = (self.monotonic(), result)
             _trim_cache(self._resolve)
         return dict(result)
+
+    def check_urls(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            return {"ok": False, "error": "请求格式不对"}
+        raw_urls = body.get("urls")
+        if not isinstance(raw_urls, list):
+            return {"ok": False, "error": "urls 必须是数组"}
+        urls: list[str] = []
+        seen: set[str] = set()
+        for item in raw_urls:
+            u = str(item or "").strip()
+            if not u or u in seen:
+                continue
+            seen.add(u)
+            urls.append(u)
+            if len(urls) >= CHECK_MAX_URLS:
+                break
+        if not urls:
+            return {"ok": True, "results": {}, "dead_count": 0}
+        results: dict[str, str] = {}
+        workers = min(CHECK_WORKERS, len(urls))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = {u: pool.submit(check_share_url, u, self.check_opener, CHECK_TIMEOUT_S) for u in urls}
+            for u, fut in futs.items():
+                try:
+                    status = fut.result()
+                except Exception:  # noqa: BLE001
+                    status = "unknown"
+                results[u] = status
+                if status == "dead":
+                    self._mark_dead(u)
+        dead_count = sum(1 for s in results.values() if s == "dead")
+        return {"ok": True, "results": results, "dead_count": dead_count}
 
 
 # ---------------------------------------------------------------- web.py 转过来的请求
@@ -777,13 +1222,19 @@ def get(handler, relay, path: str) -> bool:
         pg = int(pg_s) if pg_s.isdigit() and len(pg_s) < 4 else 1
         handler._json(ps.square(category=cat, page=pg, fresh=query.get("fresh") == "1"))
     else:
-        handler._json(ps.search(query.get("q") or "", platform=query.get("platform") or "",
-                                fresh=query.get("fresh") == "1"))
+        handler._json(ps.search(
+            query.get("q") or "",
+            platform=query.get("platform") or "",
+            fresh=query.get("fresh") == "1",
+            sort=query.get("sort") or "smart",
+            hide_dead=query.get("hide_dead") in ("1", "true", "yes"),
+            prefer=query.get("prefer") or "",
+        ))
     return True
 
 
 def post(handler, relay, path: str) -> bool:
-    if path not in (PREFIX + "/config", PREFIX + "/resolve"):
+    if path not in (PREFIX + "/config", PREFIX + "/resolve", PREFIX + "/check"):
         return False
     body = accountfeeds.read_body(handler)
     caller = caller_of(handler, relay)
@@ -796,6 +1247,8 @@ def post(handler, relay, path: str) -> bool:
     if path == PREFIX + "/config":
         status, ans = relay.pansou.set_config(caller, body)
         handler._json(ans, status)
+    elif path == PREFIX + "/check":
+        handler._json(relay.pansou.check_urls(body))
     else:
         handler._json(relay.pansou.resolve(body))
     return True

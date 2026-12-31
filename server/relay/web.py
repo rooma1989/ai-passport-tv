@@ -31,7 +31,7 @@ from ..tenancy.signup import SignUp
 from ..tenancy.tickets import Limited, LoginTickets
 from . import admin, bilisearch, console, epg, events, home, setup, stream, table, voice, voicecmds, \
     vod, watch as watch_pc, wifi as wifi_api, youtube as youtube_links
-from . import accountfeeds, bilidash, bilifav, bililogin, bilivod, cnplat, favorites, follows, pansou, playlists, static, updates, wallpaper, websites, \
+from . import accountfeeds, bilidash, bilifav, bililogin, bilivod, cnplat, dlna, favorites, follows, pansou, playlists, static, updates, wallpaper, watchcal, websites, \
     ytsearch, ytsettings, ytvod
 from . import libbrowse
 from . import library as library_api
@@ -334,6 +334,8 @@ class Relay:
         self.favorites = favorites.attach(self)
         # 自定义播放列表（playlists.py）：只在自建 / 电脑客户端有。
         self.playlists = playlists.attach(self)
+        # DLNA 客厅投屏（dlna.py）：只在自建 / 电脑客户端有。
+        self.dlna = dlna.attach(self)
         # 网盘资源搜索与影视广场（pansou.py：默认 pansou1.com，支持切换 fish2018/pansou API）：只在自建 / 电脑客户端有。
         self.pansou = pansou.attach(self)
         # 优酷与腾讯视频（cnplat.py：统一检索/榜单 + 官方扫码登录持久化 + 原生内嵌播放）：只在自建 / 电脑客户端有。
@@ -3472,13 +3474,16 @@ def _manage_handler(relay: Relay):
                                  or accountfeeds.get(self, relay, path) or follows.get(self, relay, path)
                                  or favorites.get(self, relay, path)
                                  or playlists.get(self, relay, path)
+                                 or dlna.get(self, relay, path)
+                                 or watchcal.get(self, relay, path)
                                  or pansou.get(self, relay, path)
                                  or cnplat.get(self, relay, path)
                                  or wallpaper.get(self, relay, path)):
                 return
             # 在电脑上看的列表和段（watch.py）：只认地址里的令牌，不看登录；没开这个功能时 404。
             # 片库给中转自己的 ffmpeg 的文件（library.raw）：只认本机直接连进来的、带令牌的。
-            if watch_pc.get(self, relay, path) or vod.get(self, relay, path) or library_api.raw(self, relay, path):
+            if watch_pc.get(self, relay, path) or vod.get(self, relay, path) or library_api.raw(self, relay, path) \
+                    or dlna.media(self, relay, path):
                 return
             if relay.tenant:
                 # 扫设备二维码、绑定码、邀请链接：落地页不用登录，页面里的脚本再带着 cookie 问接口。
@@ -3755,6 +3760,7 @@ def _manage_handler(relay: Relay):
                                  or accountfeeds.post(self, relay, path) or follows.post(self, relay, path)
                                  or favorites.post(self, relay, path)
                                  or playlists.post(self, relay, path)
+                                 or dlna.post(self, relay, path)
                                  or pansou.post(self, relay, path)
                                  or cnplat.post(self, relay, path)):
                 return
