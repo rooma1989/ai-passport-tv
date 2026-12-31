@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 OUT_DIR="$REPO_ROOT/build-macos"
-VERSION="0.4.3"
+VERSION="0.4.4"
 ICON_PATH="$REPO_ROOT/packaging/desktop/icons/rootv.icns"
 ARCH=""
 
@@ -54,7 +54,7 @@ fi
 
 NUMERIC_VERSION="${VERSION%%-*}"
 if [[ -z "$NUMERIC_VERSION" ]]; then
-    NUMERIC_VERSION="0.4.3"
+    NUMERIC_VERSION="0.4.4"
 fi
 
 mkdir -p "$OUT_DIR"
@@ -84,6 +84,8 @@ swiftc -O \
     -framework MediaPlayer \
     -framework Carbon \
     -framework UserNotifications \
+    -framework LocalAuthentication \
+    -framework Security \
     -o "$MACOS_DIR/RooTV" \
     "${SWIFT_SOURCES[@]}"
 
@@ -117,6 +119,17 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <string>RooTV</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>io.github.ai-passport-tv.RooTV.url</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>rootv</string>
+            </array>
+        </dict>
+    </array>
     <key>CFBundleShortVersionString</key>
     <string>${NUMERIC_VERSION}</string>
     <key>CFBundleVersion</key>

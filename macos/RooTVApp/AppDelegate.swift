@@ -148,6 +148,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return true
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard let route = Self.parseDeepLinkRoute(url) else { continue }
+            mainWindowController.showAndFocus()
+            if !mainWindowController.isConsoleLoaded {
+                attemptLoadConsoleLink()
+            }
+            mainWindowController.navigateToRoute(route)
+        }
+    }
+
+    private static func parseDeepLinkRoute(_ url: URL) -> String? {
+        guard url.scheme?.lowercased() == "rootv" else { return nil }
+        let host = url.host ?? ""
+        let path = url.path
+        let rawCombined = (host + path).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !rawCombined.isEmpty, rawCombined.count <= 128 else { return nil }
+        guard !rawCombined.contains("..") else { return nil }
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/_-")
+        guard rawCombined.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
+        return "#/" + rawCombined
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if isQuitting {
             return .terminateNow
@@ -788,6 +811,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             win.isVisible && !win.isMiniaturized && win.styleMask.contains(.titled)
         }
         if NSApp.isActive || hasVisibleAppWindow {
+            mainWindowController.notifyBossKeyHide()
+            mainWindowController.pauseCNPlayerIfActive()
             NSApp.hide(nil)
         } else {
             mainWindowController.showAndFocus()

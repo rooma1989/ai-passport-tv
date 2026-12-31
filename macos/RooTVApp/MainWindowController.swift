@@ -1,5 +1,7 @@
 import Cocoa
 import WebKit
+import LocalAuthentication
+import Security
 
 private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     weak var delegate: WKScriptMessageHandler?
@@ -27,6 +29,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
 
     private let webView: WKWebView
     private var hasLoadedConsole = false
+    private var hasFinishedConsoleLoad = false
+    private var pendingRoute: String?
     private var currentConsoleURL: URL?
     private var sniffWindowController: WebSniffWindowController?
     private var cnWindowController: CNPlatformWindowController?
@@ -130,6 +134,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         }
         config.mediaTypesRequiringUserActionForPlayback = []
         config.allowsAirPlayForMediaPlayback = true
+
+        let hasVaultTouchID = Self.canUseVaultBiometrics()
+        let capsScript = WKUserScript(
+            source: "window.__rootvNativeCaps = Object.assign(window.__rootvNativeCaps || {}, { vaultTouchID: \(hasVaultTouchID ? "true" : "false") });",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        config.userContentController.addUserScript(capsScript)
 
         let bridgeScript = WKUserScript(
             source: Self.macOSBridgeScript,
@@ -322,6 +334,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
 
     func showSplash(message: String, detail: String = "") {
         hasLoadedConsole = false
+        hasFinishedConsoleLoad = false
         let escapedMsg = escapeHTML(message)
         let escapedDetail = escapeHTML(detail)
         let html = """
@@ -387,6 +400,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
 
     func loadConsoleURL(_ url: URL) {
         hasLoadedConsole = true
+        hasFinishedConsoleLoad = false
         currentConsoleURL = url
         webView.load(URLRequest(url: url))
     }
@@ -533,6 +547,44 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             let notifBody = (body["body"] as? String) ?? ""
             let route = (body["route"] as? String) ?? "lib/calendar"
             onNotify?(id, title, notifBody, route)
+        case "vaultBiometricEnroll":
+            let account = Self.sanitizeVaultAccount(body["account"])
+            guard let token = body["token"] as? String, !token.isEmpty else {
+                dispatchVaultBioEvent(["action": "enroll", "ok": false, "account": account])
+                return
+            }
+            let ok = Self.saveVaultToken(token, account: account)
+            dispatchVaultBioEvent(["action": "enroll", "ok": ok, "account": account])
+        case "vaultBiometricClear":
+            let account = Self.sanitizeVaultAccount(body["account"])
+            Self.deleteVaultToken(account: account)
+            dispatchVaultBioEvent(["action": "clear", "ok": true, "account": account])
+        case "vaultBiometricUnlock":
+            let account = Self.sanitizeVaultAccount(body["account"])
+            let context = LAContext()
+            var authError: NSError?
+            guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+                let msg = authError?.localizedDescription ?? "此设备暂不支持系统解锁验证"
+                dispatchVaultBioEvent(["action": "unlock", "ok": false, "error": msg, "account": account])
+                return
+            }
+            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "解锁小鼠电视私密片库保险箱") { [weak self] success, error in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    guard success else {
+                        let msg = error?.localizedDescription ?? "验证已取消"
+                        self.dispatchVaultBioEvent(["action": "unlock", "ok": false, "error": msg, "account": account])
+                        return
+                    }
+                    let result = Self.loadVaultToken(account: account)
+                    if let token = result.token, !token.isEmpty {
+                        self.dispatchVaultBioEvent(["action": "unlock", "ok": true, "token": token, "account": account])
+                    } else {
+                        let msg = result.status == errSecItemNotFound ? "未找到已绑定的解锁凭据" : "读取解锁凭据失败"
+                        self.dispatchVaultBioEvent(["action": "unlock", "ok": false, "error": msg, "account": account])
+                    }
+                }
+            }
         default:
             break
         }
@@ -570,7 +622,30 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         )
     }
 
+    func notifyBossKeyHide() {
+        webView.evaluateJavaScript(
+            "window.dispatchEvent(new CustomEvent('rootv-boss-hide'));",
+            completionHandler: nil
+        )
+    }
+
+    func pauseCNPlayerIfActive() {
+        if let cn = cnWindowController, cn.isWindowOpen {
+            cn.execRemoteControl(action: "pause", payload: [:])
+        }
+    }
+
     func navigateToRoute(_ route: String) {
+        let trimmed = route.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if !isConsoleLoaded || !hasFinishedConsoleLoad || webView.isLoading {
+            pendingRoute = trimmed
+            return
+        }
+        dispatchNavigateRoute(trimmed)
+    }
+
+    private func dispatchNavigateRoute(_ route: String) {
         let payload: [String: Any] = ["route": route]
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
               let jsonText = String(data: data, encoding: .utf8) else {
@@ -578,6 +653,76 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         }
         let js = "window.dispatchEvent(new CustomEvent('rootv-navigate',{detail:\(jsonText)}));"
         webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private static let vaultKeychainService = "io.github.ai-passport-tv.RooTV.vault"
+
+    private static func canUseVaultBiometrics() -> Bool {
+        let context = LAContext()
+        return context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+    }
+
+    private static func sanitizeVaultAccount(_ raw: Any?) -> String {
+        guard let text = raw as? String else { return "default" }
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@+-")
+        let filtered = String(text.unicodeScalars.filter { allowed.contains($0) }.prefix(64))
+        return filtered.isEmpty ? "default" : filtered
+    }
+
+    private static func saveVaultToken(_ token: String, account: String) -> Bool {
+        guard let data = token.data(using: .utf8) else { return false }
+        let matchQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: vaultKeychainService,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(matchQuery as CFDictionary)
+        var addQuery = matchQuery
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+    }
+
+    private static func deleteVaultToken(account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: vaultKeychainService,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
+    private static func loadVaultToken(account: String) -> (token: String?, status: OSStatus) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: vaultKeychainService,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess,
+              let data = item as? Data,
+              let token = String(data: data, encoding: .utf8) else {
+            return (nil, status)
+        }
+        return (token, status)
+    }
+
+    private func dispatchVaultBioEvent(_ detail: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: detail, options: []),
+              let jsonText = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let js = "window.dispatchEvent(new CustomEvent('rootv-vault-bio',{detail:\(jsonText)}));"
+        if Thread.isMainThread {
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.webView.evaluateJavaScript(js, completionHandler: nil)
+            }
+        }
     }
 
     func restoreCNWindowFrameIfPip() {
@@ -890,6 +1035,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             updateFullScreenClass(win.styleMask.contains(.fullScreen))
         }
         syncLaunchMode(currentLaunchMode)
+        if hasLoadedConsole {
+            hasFinishedConsoleLoad = true
+            if let route = pendingRoute, !route.isEmpty {
+                pendingRoute = nil
+                dispatchNavigateRoute(route)
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
