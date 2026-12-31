@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var playPauseHotKeyRef: EventHotKeyRef?
     private var bossKeyHotKeyRef: EventHotKeyRef?
     private var wakeObserver: NSObjectProtocol?
+    private var sleepObserver: NSObjectProtocol?
+    private var screenLockObserver: NSObjectProtocol?
 
     private var savedLaunchMode: LaunchMode
     private var sessionLaunchModeOverride: LaunchMode?
@@ -126,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         setupRemoteCommands()
         registerGlobalHotKeys()
         setupWakeObserver()
+        setupPowerAndLockObservers()
         if effectiveLaunchMode == .native {
             mainWindowController.showAndFocus()
         }
@@ -206,7 +209,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             wakeObserver = nil
         }
+        removePowerAndLockObservers()
         NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        removePowerAndLockObservers()
     }
 
     // MARK: - Polling & Console Loading
@@ -808,6 +816,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             guard let self = self, !self.isQuitting else { return }
             self.pollOnce()
             self.mainWindowController.notifySystemWake()
+        }
+    }
+
+    private func setupPowerAndLockObservers() {
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self, !self.isQuitting else { return }
+            self.mainWindowController.notifySystemLock()
+        }
+        screenLockObserver = DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("com.apple.screenIsLocked"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self, !self.isQuitting else { return }
+            self.mainWindowController.notifySystemLock()
+        }
+    }
+
+    private func removePowerAndLockObservers() {
+        if let obs = sleepObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            sleepObserver = nil
+        }
+        if let obs = screenLockObserver {
+            DistributedNotificationCenter.default().removeObserver(obs)
+            screenLockObserver = nil
         }
     }
 

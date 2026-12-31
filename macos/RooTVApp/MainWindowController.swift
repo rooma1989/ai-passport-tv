@@ -630,6 +630,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         )
     }
 
+    func notifySystemLock() {
+        if isConsoleLoaded {
+            webView.evaluateJavaScript(
+                "window.dispatchEvent(new CustomEvent('rootv-system-lock')); window.dispatchEvent(new CustomEvent('rootv-boss-hide'));",
+                completionHandler: nil
+            )
+        }
+        pauseCNPlayerIfActive()
+    }
+
     func pauseCNPlayerIfActive() {
         if let cn = cnWindowController, cn.isWindowOpen {
             cn.execRemoteControl(action: "pause", payload: [:])
