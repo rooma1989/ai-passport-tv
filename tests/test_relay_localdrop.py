@@ -64,7 +64,7 @@ class LocalDropUnitTests(unittest.TestCase):
             self.assertEqual(info["name"], filename)
             self.assertEqual(info["size"], 6)
             self.assertEqual(info["mime"], expected_mime)
-            self.assertEqual(info["url"], f"/api/local/stream/{info['token']}")
+            self.assertEqual(info["url"], f"/tv/api/local/stream/{info['token']}")
             self.assertEqual(info["expires_at"], self.now + localdrop.TTL_SECONDS)
             got = self.store.get(info["token"])
             self.assertIsNotNone(got)
@@ -139,6 +139,10 @@ class LocalDropUnitTests(unittest.TestCase):
                 req("127.0.0.1", _FakeHeaders([("X-Forwarded-For", ""), ("X-Forwarded-For", "9.9.9.9")]))
             )
         )
+        self.assertTrue(localdrop.is_loopback_request(req("127.0.0.1", {"X-Front-Local": "1", "X-Real-IP": "127.0.0.1"})))
+        self.assertFalse(localdrop.is_loopback_request(req("127.0.0.1", {"X-Front-Local": "1", "X-Real-IP": "192.168.1.9"})))
+        self.assertFalse(localdrop.is_loopback_request(req("127.0.0.1", {"X-Front-Local": "1", "X-Forwarded-For": "1.2.3.4"})))
+        self.assertFalse(localdrop.is_loopback_request(req("192.168.1.5", {"X-Front-Local": "1", "X-Real-IP": "127.0.0.1"})))
         self.assertFalse(localdrop.is_loopback_request(req("not-an-ip")))
 
 
@@ -246,7 +250,7 @@ class LocalDropHttpTests(unittest.TestCase):
         self.assertEqual(opened["size"], len(self.payload))
         self.assertEqual(opened["mime"], "video/mp4")
         stream_url = opened["url"]
-        self.assertTrue(stream_url.startswith("/api/local/stream/"))
+        self.assertTrue(stream_url.startswith("/tv/api/local/stream/"))
 
         # Full 200 OK across multiple 64 KB chunks.
         status, hdrs, body = self._req("GET", stream_url)
@@ -258,8 +262,8 @@ class LocalDropHttpTests(unittest.TestCase):
         self.assertEqual(hdrs.get("Cache-Control"), "no-store")
         self.assertEqual(hdrs.get("X-Content-Type-Options"), "nosniff")
 
-        # Also works with /tv prefix stripped by ManageHandler._path().
-        status, _, body = self._req("GET", "/tv" + stream_url, headers={"Range": "bytes=0-15"})
+        # Also works without /tv prefix directly on ManageHandler.
+        status, _, body = self._req("GET", stream_url[3:], headers={"Range": "bytes=0-15"})
         self.assertEqual(status, 206)
         self.assertEqual(body, self.payload[:16])
 

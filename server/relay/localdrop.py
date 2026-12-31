@@ -32,47 +32,58 @@ TTL_SECONDS = 6 * 3600
 CHUNK_SIZE = 65536
 STREAM_PREFIX = "/api/local/stream/"
 
-_PROXY_HEADERS = ("X-Forwarded-For", "X-Real-IP")
-_PROXY_HEADERS_LOWER = frozenset(h.lower() for h in _PROXY_HEADERS)
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
-def _has_proxy_header(headers) -> bool:
+def _header_values(headers, name: str) -> list[str]:
     if not headers:
-        return False
+        return []
+    target = name.lower()
     get_all = getattr(headers, "get_all", None)
     if callable(get_all):
-        for name in _PROXY_HEADERS:
-            values = get_all(name) or ()
-            if any(str(v).strip() for v in values):
-                return True
-        return False
+        return [str(v) for v in (get_all(name) or ()) if v is not None]
     items = getattr(headers, "items", None)
     if callable(items):
-        for k, v in items():
-            if str(k).lower() in _PROXY_HEADERS_LOWER and v is not None and str(v).strip():
-                return True
-    return False
+        return [str(v) for k, v in items() if str(k).lower() == target and v is not None]
+    return []
 
 
-def is_loopback_request(handler) -> bool:
-    """判断请求是否来自本机回环地址且未经代理转发。"""
-    client = getattr(handler, "client_address", None)
-    if not isinstance(client, (tuple, list)) or not client:
+def _is_loopback_ip(raw_ip: str | None) -> bool:
+    if not isinstance(raw_ip, str):
         return False
-    peer = client[0]
-    if not isinstance(peer, str) or not peer:
-        return False
-    if _has_proxy_header(getattr(handler, "headers", None)):
+    cleaned = raw_ip.strip()
+    if not cleaned:
         return False
     try:
-        addr = ipaddress.ip_address(peer)
+        addr = ipaddress.ip_address(cleaned)
     except ValueError:
         return False
     if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
         return addr.ipv4_mapped.is_loopback
     return addr.is_loopback
+
+
+def is_loopback_request(handler) -> bool:
+    """判断请求是否来自本机回环地址。
+
+    - 直连中转端口时：对端必须是回环地址，且不得带 X-Forwarded-For / X-Real-IP。
+    - 经 server/front.py 本机端口转发时：front 会剥离外部伪造头并在确认为本机直连时写入
+      X-Front-Local: 1 与 X-Real-IP，此时仍校验对端与 X-Real-IP 均为回环地址且无 X-Forwarded-For。
+    """
+    client = getattr(handler, "client_address", None)
+    if not isinstance(client, (tuple, list)) or not client:
+        return False
+    if not _is_loopback_ip(client[0]):
+        return False
+    headers = getattr(handler, "headers", None)
+    if any(v.strip() for v in _header_values(headers, "X-Forwarded-For")):
+        return False
+    front_local = [v.strip() for v in _header_values(headers, "X-Front-Local") if v.strip()]
+    real_ips = [v.strip() for v in _header_values(headers, "X-Real-IP") if v.strip()]
+    if front_local == ["1"]:
+        return all(_is_loopback_ip(ip) for ip in real_ips)
+    return not real_ips
 
 
 def _parse_range(header_value: str | None, size: int):
@@ -186,7 +197,7 @@ class LocalDropStore:
             "name": entry["name"],
             "size": entry["size"],
             "mime": entry["mime"],
-            "url": f"{STREAM_PREFIX}{token}",
+            "url": f"/tv{STREAM_PREFIX}{token}",
             "expires_at": entry["expires_at"],
         }
 
