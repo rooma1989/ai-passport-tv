@@ -4251,7 +4251,8 @@ def _manage_handler(relay: Relay):
                 return
             if setup.post(self, relay, path):
                 return
-            if relay.tenant and (console.post(self, relay, path) or admin.post(self, relay, path)
+            if relay.tenant and (console.post(self, relay, path) or library_api.admin_post(self, relay, path)
+                                 or admin.post(self, relay, path)
                                  or ytsettings.post(self, relay, path) or bililogin.post(self, relay, path)
                                  or websites.post(self, relay, path) or updates.post(self, relay, path)
                                  or bilifav.post(self, relay, path)

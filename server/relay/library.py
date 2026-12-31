@@ -72,6 +72,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -922,10 +923,70 @@ def _common_prefix_episodes(rows: list[dict]) -> None:
 # ---------------------------------------------------------------- .nfo
 
 _NFO_ROOTS = {"movie": "movie", "episodedetails": "episode", "tvshow": "show", "musicvideo": "video"}
+_SHOW_ID = re.compile(r"^[0-9a-f]{12}$")
+NFO_GENRES_MAX = 8
+NFO_GENRE_MAX = 40
+NFO_COUNTRY_MAX = 60
+NFO_DIRECTORS_MAX = 4
+NFO_ACTORS_MAX = 8
+NFO_PERSON_MAX = 60
+
+
+def _clean_nfo_text(value, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())[:limit]
+
+
+def _clean_nfo_list(values, item_limit: int, count_limit: int) -> list[str]:
+    if not isinstance(values, (list, tuple)):
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        if isinstance(raw, dict):
+            raw = raw.get("name")
+        cleaned = _clean_nfo_text(raw, item_limit)
+        if not cleaned:
+            continue
+        key = cleaned.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(cleaned)
+        if len(found) >= count_limit:
+            break
+    return found
+
+
+def _parse_nfo_rating(value) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(num) or num < 0.0 or num > 10.0:
+        return None
+    return round(num, 1)
+
+
+def _parse_nfo_year(value) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    text = str(value).strip()
+    if re.fullmatch(r"(19|20)\d{2}", text):
+        return int(text)
+    return None
 
 
 def parse_nfo(data: bytes) -> dict:
-    """Kodi / Jellyfin 的 .nfo（XML）：{kind?, title?, year?, plot?, show?, season?, episode?}；读不了是 {}。
+    """Kodi / Jellyfin 的 .nfo（XML）：{kind?, title?, year?, plot?, show?, season?, episode?,
+    rating?, genres?, country?, directors?, actors?}；读不了是 {}。
     不认带 DOCTYPE / ENTITY 的（防实体展开），XML 后面跟着一行网址的（常见）先截掉。"""
     if not data or len(data) > NFO_MAX:
         return {}
@@ -952,15 +1013,97 @@ def parse_nfo(data: bytes) -> dict:
     year = text("year") or text("premiered")[:4] or text("aired")[:4]
     if re.fullmatch(r"(19|20)\d{2}", year[:4] or ""):
         found["year"] = int(year[:4])
+    rating = _parse_nfo_rating(root.findtext("rating"))
+    if rating is None:
+        nested = root.findall("ratings/rating")
+        ordered = [el for el in nested if el.attrib.get("default", "").casefold() == "true"]
+        ordered += [el for el in nested if el not in ordered]
+        for el in ordered:
+            rating = _parse_nfo_rating(el.findtext("value"))
+            if rating is not None:
+                break
+    if rating is not None:
+        found["rating"] = rating
     plot = (root.findtext("plot") or root.findtext("outline") or "").strip()
     if plot:
         found["plot"] = plot[:PLOT_MAX]
+    genres = _clean_nfo_list([el.text or "" for el in root.findall("genre")], NFO_GENRE_MAX, NFO_GENRES_MAX)
+    if genres:
+        found["genres"] = genres
+    country = text("country")[:NFO_COUNTRY_MAX]
+    if country:
+        found["country"] = country
+    directors = _clean_nfo_list([el.text or "" for el in root.findall("director")], NFO_PERSON_MAX, NFO_DIRECTORS_MAX)
+    if directors:
+        found["directors"] = directors
+    actors = _clean_nfo_list([el.findtext("name") or "" for el in root.findall("actor")], NFO_PERSON_MAX, NFO_ACTORS_MAX)
+    if actors:
+        found["actors"] = actors
     if text("showtitle"):
         found["show"] = text("showtitle")[:TITLE_MAX]
     for tag in ("season", "episode"):
         if text(tag).isdigit():
             found[tag] = int(text(tag))
     return found
+
+
+def _render_nfo(root_tag: str, meta: dict) -> str:
+    root = ET.Element(root_tag)
+    if not isinstance(meta, dict):
+        meta = {}
+    title = _clean_nfo_text(meta.get("title"), TITLE_MAX)
+    if title:
+        ET.SubElement(root, "title").text = title
+    year = _parse_nfo_year(meta.get("year"))
+    if year is not None:
+        ET.SubElement(root, "year").text = str(year)
+    rating = _parse_nfo_rating(meta.get("rating"))
+    if rating is not None:
+        ET.SubElement(root, "rating").text = f"{rating:.1f}"
+    raw_plot = meta.get("plot")
+    plot = raw_plot.strip()[:PLOT_MAX] if isinstance(raw_plot, str) else ""
+    if plot:
+        ET.SubElement(root, "plot").text = plot
+    for genre in _clean_nfo_list(meta.get("genres"), NFO_GENRE_MAX, NFO_GENRES_MAX):
+        ET.SubElement(root, "genre").text = genre
+    country = _clean_nfo_text(meta.get("country"), NFO_COUNTRY_MAX)
+    if not country:
+        countries = _clean_nfo_list(meta.get("countries"), NFO_COUNTRY_MAX, 1)
+        country = countries[0] if countries else ""
+    if country:
+        ET.SubElement(root, "country").text = country
+    for director in _clean_nfo_list(meta.get("directors"), NFO_PERSON_MAX, NFO_DIRECTORS_MAX):
+        ET.SubElement(root, "director").text = director
+    for actor in _clean_nfo_list(meta.get("actors"), NFO_PERSON_MAX, NFO_ACTORS_MAX):
+        actor_el = ET.SubElement(root, "actor")
+        ET.SubElement(actor_el, "name").text = actor
+    ET.indent(root, space="  ")
+    return '<?xml version="1.0" encoding="utf-8" standalone="yes"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
+
+
+def render_movie_nfo(meta: dict) -> str:
+    """渲染 Kodi / Jellyfin 格式的电影 <movie> .nfo XML。"""
+    return _render_nfo("movie", meta)
+
+
+def render_tvshow_nfo(meta: dict) -> str:
+    """渲染 Kodi / Jellyfin 格式的剧集 <tvshow> .nfo XML。"""
+    return _render_nfo("tvshow", meta)
+
+
+def _safe_local_join(root_real: str, parts: list[str]) -> tuple[str | None, str]:
+    """把相对路径各段拼到已 realpath 的本机来源根下，拒绝遍历与任何符号链接。"""
+    cur = root_real
+    for part in parts:
+        if not part or part in (".", "..") or "/" in part or "\\" in part or "\x00" in part:
+            return None, "文件路径不合法"
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            return None, "路径包含符号链接，已拒绝写入"
+    real = os.path.realpath(cur)
+    if not _inside(root_real, real):
+        return None, "文件路径不在本机片库目录内"
+    return real, ""
 
 
 # ---------------------------------------------------------------- 来源
@@ -5761,6 +5904,159 @@ class Library:
         self.log(f"片库：已将「{dest.name}」移到废纸篓")
         return 200, {"ok": True, "id": iid, "trashed": True, "freed_bytes": size, "trash_name": dest.name}
 
+    def export_nfo(self, *, item_id: str | None = None, show_id: str | None = None,
+                   overwrite: bool = False) -> dict:
+        """为本机文件夹片库导出电影 <stem>.nfo 或剧集 tvshow.nfo（原子写入，默认不覆盖）。"""
+        has_item = item_id is not None
+        has_show = show_id is not None
+        if has_item == has_show:
+            return {"ok": False, "error": "请指定要导出的影片或剧集"}
+        if has_item and (not isinstance(item_id, str) or not _ID.match(item_id)):
+            return {"ok": False, "error": "请求格式不对"}
+        if has_show and (not isinstance(show_id, str) or not _SHOW_ID.match(show_id)):
+            return {"ok": False, "error": "请求格式不对"}
+        overwrite = bool(overwrite)
+
+        with _LOCK:
+            sources = self._load_sources()
+            if has_item:
+                found = self._items.get(item_id)
+                if found is None:
+                    return {"ok": False, "error": "片库里没有这个视频"}
+                item = dict(found)
+                if item.get("kind") == "episode":
+                    return {"ok": False, "error": "剧集请使用 show_id 导出 tvshow.nfo"}
+                src = next((s for s in sources if s["id"] == item["source"]), None)
+                if src is None:
+                    return {"ok": False, "error": "没有这个来源"}
+                if src.get("kind") != "local":
+                    return {"ok": False, "error": "仅支持为本机文件夹片库导出 .nfo"}
+                root_real = os.path.realpath(src.get("path") or "")
+                if not root_real or not os.path.isdir(root_real):
+                    return {"ok": False, "error": "本机片库目录不存在"}
+                parts = [p for p in (item.get("path") or "").split("/") if p]
+                if not parts:
+                    return {"ok": False, "error": "文件路径不合法"}
+                video_real, err = _safe_local_join(root_real, parts)
+                if video_real is None or not os.path.isfile(video_real):
+                    return {"ok": False, "error": err or "文件路径不在本机片库目录内，或文件已不存在"}
+                stem, _ext = os.path.splitext(parts[-1])
+                if not stem:
+                    return {"ok": False, "error": "文件路径不合法"}
+                nfo_parts = parts[:-1] + [stem + ".nfo"]
+                rel_name = "/".join(nfo_parts)
+                target_real, err = _safe_local_join(root_real, nfo_parts)
+                if target_real is None:
+                    return {"ok": False, "error": err}
+                mkey = self.meta_key(item)
+                entry = self.meta.get(mkey) or {}
+                matched = entry.get("state") == "matched"
+                meta = {
+                    "title": (item.get("title") or (entry.get("title") if matched else "") or "")
+                    if item.get("nfo")
+                    else ((entry.get("title") if matched else "") or item.get("title") or ""),
+                    "year": item.get("year") or (entry.get("year") if matched else None),
+                    "plot": item.get("plot") or (entry.get("plot") if matched else "") or "",
+                }
+                if matched:
+                    meta.update(
+                        rating=entry.get("rating"),
+                        genres=entry.get("genres") or [],
+                        country=entry.get("country") or "",
+                        countries=entry.get("countries") or [],
+                        directors=entry.get("directors") or [],
+                        actors=entry.get("actors") or [],
+                    )
+                xml_text = render_movie_nfo(meta)
+            else:
+                episodes = [dict(i) for i in self._items.values()
+                            if i.get("kind") == "episode" and self.show_key(i.get("show") or "") == show_id]
+                if not episodes:
+                    return {"ok": False, "error": "片库里没有这部剧"}
+                episodes.sort(key=lambda i: (i.get("season") or 0, i.get("episode") or 0, i["path"]))
+                primary = episodes[0]
+                src = next((s for s in sources if s["id"] == primary["source"]), None)
+                if src is None:
+                    return {"ok": False, "error": "没有这个来源"}
+                if src.get("kind") != "local":
+                    return {"ok": False, "error": "仅支持为本机文件夹片库导出 .nfo"}
+                root_real = os.path.realpath(src.get("path") or "")
+                if not root_real or not os.path.isdir(root_real):
+                    return {"ok": False, "error": "本机片库目录不存在"}
+                ep_parts = [p for p in (primary.get("path") or "").split("/") if p]
+                if not ep_parts:
+                    return {"ok": False, "error": "文件路径不合法"}
+                ep_real, err = _safe_local_join(root_real, ep_parts)
+                if ep_real is None or not os.path.isfile(ep_real):
+                    return {"ok": False, "error": err or "文件路径不在本机片库目录内，或文件已不存在"}
+                show_name = primary.get("show") or ""
+                show_rel = version_folder(primary["path"], show_name)
+                dir_parts = [p for p in show_rel.split("/") if p]
+                dir_real, err = _safe_local_join(root_real, dir_parts)
+                if dir_real is None or not os.path.isdir(dir_real):
+                    return {"ok": False, "error": err or "剧集目录不存在"}
+                nfo_parts = dir_parts + ["tvshow.nfo"]
+                rel_name = "/".join(nfo_parts)
+                target_real, err = _safe_local_join(root_real, nfo_parts)
+                if target_real is None:
+                    return {"ok": False, "error": err}
+                entry = self.meta.get("s" + show_id) or {}
+                matched = entry.get("state") == "matched"
+                ep_years = [int(ep["year"]) for ep in episodes if ep.get("year")]
+                has_nfo_show = any(ep.get("nfo_show") for ep in episodes)
+                local_plot = next((ep.get("plot") for ep in episodes if ep.get("plot")), "")
+                meta = {
+                    "title": (show_name or (entry.get("title") if matched else "") or "")
+                    if has_nfo_show
+                    else ((entry.get("title") if matched else "") or show_name),
+                    "year": (min(ep_years) if ep_years else None) or (entry.get("year") if matched else None),
+                    "plot": (entry.get("plot") if matched else "") or local_plot or "",
+                }
+                if matched:
+                    meta.update(
+                        rating=entry.get("rating"),
+                        genres=entry.get("genres") or [],
+                        country=entry.get("country") or "",
+                        countries=entry.get("countries") or [],
+                        directors=entry.get("directors") or [],
+                        actors=entry.get("actors") or [],
+                    )
+                xml_text = render_tvshow_nfo(meta)
+
+        parent_dir = os.path.dirname(target_real)
+        target_joined = os.path.join(parent_dir, os.path.basename(target_real))
+        if not _inside(root_real, parent_dir) or not os.path.isdir(parent_dir):
+            return {"ok": False, "error": "文件路径不在本机片库目录内"}
+        if os.path.islink(target_joined):
+            return {"ok": False, "error": "目标 .nfo 是符号链接，已拒绝写入"}
+        if os.path.lexists(target_joined) and not overwrite:
+            return {"ok": True, "skipped": True, "path": rel_name, "message": "已存在 .nfo（未覆盖）"}
+
+        tmp_path = ""
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", dir=parent_dir, prefix=".rootv-nfo-", suffix=".tmp", delete=False
+            ) as tmp:
+                tmp_path = tmp.name
+                tmp.write(xml_text.encode("utf-8"))
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.chmod(tmp_path, 0o644)
+            if os.path.islink(target_joined):
+                os.unlink(tmp_path)
+                return {"ok": False, "error": "目标 .nfo 是符号链接，已拒绝写入"}
+            os.replace(tmp_path, target_real)
+            tmp_path = ""
+        except OSError as error:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+            return {"ok": False, "error": f"写入 .nfo 失败：{type(error).__name__}"}
+        self.log(f"片库：已导出 {rel_name}")
+        return {"ok": True, "written": True, "path": rel_name}
+
     # ---- 播到小电视（第三步） ----
 
     def tv_command(self, iid: str, offset: float) -> list[str] | None:
@@ -6298,6 +6594,37 @@ def get(handler, relay, caller, path: str) -> bool:
                                 after if after is not None and math.isfinite(after) else None)
         return True
     handler._not_found()
+    return True
+
+
+def admin_post(handler, relay, path: str) -> bool:
+    """POST /api/admin/library/export-nfo {id?, show_id?, overwrite?}：只给管理员（别人 404，和 admin.py 一样）。"""
+    if path != "/api/admin/library/export-nfo":
+        return False
+    body = handler._body()
+    caller = handler._caller()
+    if caller is None or caller.role != "admin" or caller.user is None:
+        handler._not_found()
+        return True
+    if body is None or not isinstance(body, dict):
+        handler._json({"ok": False, "error": "请求格式不对"}, 400)
+        return True
+    library = getattr(relay, "library", None)
+    if library is None:
+        handler._json({"ok": False, "error": "只有自建和电脑客户端有片库"})
+        return True
+    item_id = body.get("id") if "id" in body else None
+    show_id = body.get("show_id") if "show_id" in body else None
+    overwrite = body.get("overwrite", False)
+    if not isinstance(overwrite, bool):
+        handler._json({"ok": False, "error": "请求格式不对"}, 400)
+        return True
+    answer = library.export_nfo(item_id=item_id, show_id=show_id, overwrite=overwrite)
+    if answer.get("ok") and answer.get("written") and getattr(relay, "accounts", None) is not None:
+        target = str(item_id or show_id or "")[:16]
+        relay.accounts.audit("library.export_nfo", caller.user, handler._ip(), "library",
+                             target, str(answer.get("path") or "")[:40])
+    handler._json(answer)
     return True
 
 
