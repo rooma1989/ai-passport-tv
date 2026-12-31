@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.5.6
+
+- **片库洗版雷达**（`server/relay/libinsights.py`、`console.*`、`tests/test_relay_m8_kiosk_insights.py`）。新增 `GET /api/library/upgrade-radar`，自动扫描评分 ≥ 7.5（或个人 ≥ 4 星）但清晰度低于 1080p 的影片（严格排除隐私保险箱隐藏条目），支持一键「去网盘找 4K」。
+- **导演 / 演员作品集弹窗**（`server/relay/libinsights.py`、`console.*`）。新增 `GET /api/library/person?name=`，将片库与豆瓣详情中的导演和演员转为可点击标签，弹出 `#personSheet` 汇总该影人在片库内的全部作品（严格过滤隐私保险箱隐藏条目）。
+- **直播频道健康度评分、最快响应排序与净化 M3U 导出**（`server/relay/libinsights.py`、`console.*`）。新增 `GET /api/live/health`（0–100 评分、延迟与状态汇总，不泄露流地址）与 `GET /api/live/export-clean.m3u`（剔除失效线路并防护 CRLF/M3U 注入）；直播页支持健康度徽标与「默认 / 最快响应 / 健康度」排序。
+- **局域网访客点播台（Kiosk）**（`server/relay/kiosk.py`、`server/relay/assets/kiosk.html`、`tests/kiosk_page_test.mjs`、`tests/console_combo21_test.mjs`）。新增严格隔离的 6 小时派对访客令牌（不签发 `tvs` cookie、不可访问任何其他接口、强制排除所有用户锁定/未锁定保险箱条目、3 秒限流与 24 条上限）；独立移动端页面 `/tv/kiosk` 支持筛选与「点播 / 想看」，主控制台 `#kioskHostSheet` 支持创建、复制与撤销。
+
 ## v0.5.5
 
 - **「今晚看什么」盲盒选择器**（`server/relay/assets/console.*`、`tests/console_combo20_test.mjs`）。首页与 `⌘K` 命令面板新增 `#tonightSheet` 盲盒弹窗，支持按类型、时长（≤100 分）与未看优先筛选，严格经过隐私保险箱与儿童模式过滤，支持「换一个 / 立即播放 / 加入队列」。

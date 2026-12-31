@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.5.6
+
+- **Library Upgrade Radar** (`server/relay/libinsights.py`, `console.*`, `tests/test_relay_m8_kiosk_insights.py`). Added `GET /api/library/upgrade-radar` surfacing high-rated (`>= 7.5` or user rating `>= 4`) items below 1080p while strictly excluding Privacy Vault hidden items, with one-click PanSou 4K search links.
+- **Director & actor filmography modal** (`server/relay/libinsights.py`, `console.*`). Added `GET /api/library/person?name=` and clickable person chips inside Library and Douban details opening `#personSheet` with all matching movies and shows in the library (vault-filtered).
+- **Live channel health score, fastest sort & clean M3U export** (`server/relay/libinsights.py`, `console.*`). Added `GET /api/live/health` (0–100 score, latency, and status without leaking stream URLs) and `GET /api/live/export-clean.m3u` (filtering dead lines with CRLF/M3U injection sanitization); Live view adds health badges and `default / fastest / health` sorting.
+- **LAN Guest Kiosk party page** (`server/relay/kiosk.py`, `server/relay/assets/kiosk.html`, `tests/kiosk_page_test.mjs`, `tests/console_combo21_test.mjs`). Added strictly isolated 6-hour party guest tokens (never issuing a `tvs` cookie, blocked from all other APIs, excluding all users' Privacy Vault items regardless of lock state, 3s cooldown and 24-request cap). Includes standalone CSP-clean `/tv/kiosk` page and `#kioskHostSheet` host controls for create/copy/revoke.
+
 ## v0.5.5
 
 - **Tonight Picker blind-box selector** (`server/relay/assets/console.*`, `tests/console_combo20_test.mjs`). Added `#tonightSheet` accessible from Home and the `Cmd+K` palette with kind, max-duration, and unwatched filters strictly filtered through Privacy Vault and Kids Mode rules, supporting roll, play, and enqueue actions.
