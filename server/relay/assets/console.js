@@ -157,6 +157,8 @@ const IC = {
   airplay: '<path d="M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><path d="M12 14l5 6H7l5-6z" fill="currentColor" stroke="none"/>',
   bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
   bookmark: '<path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17l-6-4-6 4z"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  unlock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 7.6-1.7"/>',
 };
 const ic = (n, s = 20) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ""}</svg>`;
 function hydrateIcons(root) {
@@ -598,7 +600,10 @@ window.addEventListener("rootv-navigate", (e) => {
   const raw = e && e.detail && e.detail.route ? String(e.detail.route) : "";
   if (!raw) return;
   const clean = raw.replace(/^#?\/?/, "");
-  if (clean) location.hash = "#/" + clean;
+  if (!clean) return;
+  const act = parseActionRoute("#/" + clean);
+  if (act) { runActionRoute(act); return; }
+  location.hash = "#/" + clean;
 });
 
 // ---- 自定义首页布局与频道可见性 (#24) ----
@@ -1034,6 +1039,13 @@ function showApp() {
   schedule(5000);
   startLanAuth();
   scheduleNotifyPoll();
+  if (!isGuest()) {
+    loadVaultStatus(true);
+    loadCompanionState(true);
+    renderShortcutsCard();
+    const initAct = parseActionRoute(location.hash);
+    if (initAct) setTimeout(() => runActionRoute(initAct), 200);
+  }
 }
 
 let shownPath = "";
@@ -1075,6 +1087,13 @@ function renderVideoPlatBar(active) {
 
 function showRoute() {
   if (!me) return;
+  const act = parseActionRoute(location.hash);
+  if (act) {
+    history.replaceState(null, "", "#/home");
+    lastHash = location.hash;
+    setTimeout(() => runActionRoute(act), 40);
+    return;
+  }
   let name = parseRoute();
   if (!TITLES[name]) name = "home";
   name = liteRoute(name, EDITION);
@@ -1135,8 +1154,8 @@ function showRoute() {
   if (name === "home") { renderHome(); loadHome(); loadUpdate(); }
   if (name !== "home" && !$("updBar").hidden) $("updBar").hidden = true;
   if (name === "live" && was !== name) loadEpg();
-  if (name === "devices") loadDevices();
-  if (name === "settings") { if (!isGuest()) loadFeeds(true);
+  if (name === "devices") { loadDevices(); loadCompanionState(false); }
+  if (name === "settings") { renderShortcutsCard(); if (!isGuest()) loadFeeds(true);
     if (!isGuest()) loadSessions(); if (was !== name) ytBrowsers = null; loadYouTube(); loadBili(); renderAbout(); loadUpdate(true); settingsNav(); }
   if (typeof adminRoute === "function") adminRoute(name === "admin" ? routeParts()[1] || "" : null);
   else if (name === "admin") openAdmin();
@@ -6305,6 +6324,104 @@ function watchRuleDueText(lastCheck, intervalHours, nowSec) {
   return `约 ${Math.round(remainH)} 小时后`;
 }
 // ---- 组合8纯函数到此 ----
+
+// ---- 组合9纯函数（tests/console_combo9_test.mjs 截出这一段单独测）----
+function vaultSha256Hex(input) {
+  const s = unescape(encodeURIComponent(String(input == null ? "" : input)));
+  const K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ];
+  const rotr = (n, x) => (x >>> n) | (x << (32 - n));
+  const bytes = [];
+  for (let i = 0; i < s.length; i++) bytes.push(s.charCodeAt(i) & 0xff);
+  const bitLen = bytes.length * 8;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  const hi = Math.floor(bitLen / 0x100000000);
+  const lo = bitLen >>> 0;
+  for (let i = 3; i >= 0; i--) bytes.push((hi >>> (i * 8)) & 0xff);
+  for (let i = 3; i >= 0; i--) bytes.push((lo >>> (i * 8)) & 0xff);
+  let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+  let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+  const w = new Array(64);
+  for (let i = 0; i < bytes.length; i += 64) {
+    for (let j = 0; j < 16; j++) {
+      w[j] = ((bytes[i + j * 4] << 24) | (bytes[i + j * 4 + 1] << 16) | (bytes[i + j * 4 + 2] << 8) | bytes[i + j * 4 + 3]) >>> 0;
+    }
+    for (let j = 16; j < 64; j++) {
+      const s0 = rotr(7, w[j - 15]) ^ rotr(18, w[j - 15]) ^ (w[j - 15] >>> 3);
+      const s1 = rotr(17, w[j - 2]) ^ rotr(19, w[j - 2]) ^ (w[j - 2] >>> 10);
+      w[j] = (w[j - 16] + s0 + w[j - 7] + s1) >>> 0;
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (let j = 0; j < 64; j++) {
+      const S1 = rotr(6, e) ^ rotr(11, e) ^ rotr(25, e);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + K[j] + w[j]) >>> 0;
+      const S0 = rotr(2, a) ^ rotr(13, a) ^ rotr(22, a);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0;
+      d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+  }
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map((v) => v.toString(16).padStart(8, "0")).join("");
+}
+function vaultFilterItems(items, hiddenHashSet, keyFn) {
+  const list = Array.isArray(items) ? items : [];
+  if (!hiddenHashSet || !hiddenHashSet.size) return list;
+  return list.filter((it) => {
+    const k = String(typeof keyFn === "function" ? keyFn(it) : (it && (it.key || it.id)) || "").trim();
+    if (!k) return true;
+    return !hiddenHashSet.has(vaultSha256Hex(k));
+  });
+}
+function partyComputeDrift(hostPos, updatedAt, serverNow, paused, rate, localPos) {
+  const basePos = Math.max(0, Number(hostPos) || 0);
+  const r = Math.min(3, Math.max(0.5, Number(rate) || 1));
+  const elapsed = paused ? 0 : Math.max(0, (Number(serverNow) || 0) - (Number(updatedAt) || 0));
+  const target = basePos + elapsed * r;
+  const local = Math.max(0, Number(localPos) || 0);
+  const drift = target - local;
+  const abs = Math.abs(drift);
+  if (abs > 1.8) return { target, drift, action: "seek", rateAdj: r };
+  if (!paused && abs >= 0.4) return { target, drift, action: "nudge", rateAdj: Math.min(3, Math.max(0.5, +(r + (drift > 0 ? 0.06 : -0.06)).toFixed(2))) };
+  return { target, drift, action: "ok", rateAdj: r };
+}
+function parseActionRoute(hash) {
+  const clean = String(hash || "").replace(/^#?\/?/, "").split("?")[0];
+  if (!clean) return null;
+  const parts = clean.split("/").filter(Boolean);
+  if (parts[0] === "action" && parts[1]) {
+    const name = parts[1].toLowerCase();
+    if (["continue", "tv-mode", "mute-tv", "pause-pc", "vault-lock"].includes(name)) {
+      return { type: "action", name };
+    }
+    return null;
+  }
+  if (parts[0] === "party" && parts[1]) {
+    const code = parts[1].toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (code.length === 6) return { type: "party", code };
+    return null;
+  }
+  return null;
+}
+function formatPomodoroClock(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+// ---- 组合9纯函数到此 ----
 
 // ---- Combo 7 运行时状态与交互：章节/书签、双语副字幕/在线搜字幕、音效 EQ、A-B 复读、逐帧、画面色彩、长按倍速 ----
 const HOLD_RATES = [2, 2.5, 3];
@@ -14087,8 +14204,9 @@ function renderFavs() {
   }
   let body = "";
   if (favs.tab === "local") {
-    body = favs.items.length
-      ? `<div class="wgrid">${favs.items.map(cardFeed).join("")}</div>`
+    const visFavs = vaultFilterList(favs.items || [], (x) => (favCanonical(x) ? favCanonical(x).key : x.id));
+    body = visFavs.length
+      ? `<div class="wgrid">${visFavs.map(cardFeed).join("")}</div>`
       : `<div class="fav-empty"><b>还没有本地收藏</b>播放视频时点右上角星标，或在任意视频卡片上右键 / 点 ⋯ 即可收藏。</div>`;
   } else if (favs.tab === "bilibili") {
     const b = favs.bili;
@@ -16126,7 +16244,7 @@ if ($("plSheetBody")) {
   });
 }
 
-const LIB_TABS = [["local", "我的片库", "lib"], ["pansou", "网盘找片", "search"], ["web", "网址片源", "link"], ["history", "历史", "hist"], ["calendar", "日历", "cal"], ["favs", "收藏", "star"], ["bookmarks", "书签", "bookmark"], ["playlists", "片单", "list"], ["stats", "统计", "chart"], ["douban", "豆瓣", "star"]];
+const LIB_TABS = [["local", "我的片库", "lib"], ["pansou", "网盘找片", "search"], ["web", "网址片源", "link"], ["history", "历史", "hist"], ["calendar", "日历", "cal"], ["favs", "收藏", "star"], ["bookmarks", "书签", "bookmark"], ["playlists", "片单", "list"], ["stats", "统计", "chart"], ["vault", "保险箱", "lock"], ["douban", "豆瓣", "star"]];
 
 // ---- 观影统计与报告导出（#5，#/lib/stats）----
 const STATS_RANGES = [[7, "近 7 天"], [30, "近 30 天"], [90, "近 90 天"], [365, "近一年"], [0, "全部"]];
@@ -16698,6 +16816,7 @@ function libNav() {
   if (cur === "favs") { openFavs(); }
   if (cur === "playlists") { openPlaylists(); }
   if (cur === "stats") { openStats(); }
+  if (cur === "vault") { openVaultTab(); }
   if (cur === "web") { webOpen(); loadWebLib(false); }
   if (cur === "local") {
     renderLib(); loadLib(false); loadDrive();
@@ -18319,11 +18438,11 @@ function libResultsHTML(d, regularShows, pendingCount, unmatchedCount, pendingTo
   const q = lib.q.trim();
   const hit = (t) => libQueryHit(t, lib.q);
   const f = { genre: lib.genre, country: lib.country }, filtered = !!(f.genre || f.country);
-  const movies = lib.view === "shows" ? [] : libSort(libFilter(d.movies.filter((c) => hit(c.title) || hit(c.guess) || hit(c.file)), f), lib.sort);
-  let shows = lib.view === "movies" ? [] : libSort(libFilter(regularShows.filter((s) => hit(s.title) || hit(s.guess) || s.episodes.some((e) => hit(e.title))), f), lib.sort);
+  const movies = lib.view === "shows" ? [] : vaultFilterList(libSort(libFilter(d.movies.filter((c) => hit(c.title) || hit(c.guess) || hit(c.file)), f), lib.sort), (c) => "lib:" + c.id);
+  let shows = lib.view === "movies" ? [] : vaultFilterList(libSort(libFilter(regularShows.filter((s) => hit(s.title) || hit(s.guess) || s.episodes.some((e) => hit(e.title))), f), lib.sort), (s) => "show:" + s.id);
   if (lib.view === "shows" && lib.cat) shows = shows.filter((s) => (s.category || "tv") === lib.cat);
   const showLoose = lib.view === "all" && (!!q || (!d.movies.length && !regularShows.length));
-  const videos = showLoose ? libSort(libFilter(d.videos.filter((c) => hit(c.title) || hit(c.folder) || hit(c.file)), f), lib.sort) : [];
+  const videos = showLoose ? vaultFilterList(libSort(libFilter(d.videos.filter((c) => hit(c.title) || hit(c.folder) || hit(c.file)), f), lib.sort), (c) => "lib:" + c.id) : [];
   let r = "";
   if (movies.length) r += `<section aria-label="电影"><div class="h2"><h2>电影</h2><small>${movies.length}</small></div><div class="pgrid">${movies.map((c) => libCard(c)).join("")}</div></section>`;
   if (shows.length) r += `<section aria-label="剧集"><div class="h2"><h2>剧集</h2><small>${shows.length}</small></div><div class="pgrid">${shows.map(libShowCard).join("")}</div></section>`;
@@ -19662,18 +19781,23 @@ function renderHome() {
   SHELF.creators = { title: "UP 主更新", items: () => homeData.creator_updates, card: cardVideo, link: ["#/up", "UP 主"] };
   SHELF.series = { title: "剧集追更", items: () => homeData.series_updates, card: cardSeries, link: ["#/series", "剧集"], poster: true };
   const shelfMap = {};
-  if (homeData.continue.length) shelfMap.continue = shelf("继续观看", "在哪台上看的都算；电脑上的进度另记", homeData.continue.map(cardContinue).join(""), "", "", "continue");
+  if (homeData.continue.length) {
+    const contVisible = vaultFilterList(homeData.continue, (x) => (x.play && x.play.kind === "library" && x.play.id ? "lib:" + x.play.id : x.id));
+    if (contVisible.length) shelfMap.continue = shelf("继续观看", "在哪台上看的都算；电脑上的进度另记", contVisible.map(cardContinue).join(""), "", "", "continue");
+  }
   const L = homeData.library || {};
-  if (!homeData.guest && L.enabled && (homeData.library_recent || []).length) {
+  const libRecVis = vaultFilterList(homeData.library_recent || [], (x) => "lib:" + x.id);
+  if (!homeData.guest && L.enabled && libRecVis.length) {
     const libTools = `<a class="linkbtn" href="#/movies">电影</a><a class="linkbtn" href="#/series">剧集</a><a class="linkbtn" href="#/anime">动画</a><button type="button" class="linkbtn" data-libquick="folders">按文件夹</button>`;
-    shelfMap.library = shelf("私人片库 · 影视精选", "网盘与本地收录，海报墙点播", homeData.library_recent.map(cardLib).join(""), "#/lib/local", "全部片库", "", "", libTools);
+    shelfMap.library = shelf("私人片库 · 影视精选", "网盘与本地收录，海报墙点播", libRecVis.map(cardLib).join(""), "#/lib/local", "全部片库", "", "", libTools);
   } else if (!homeData.guest && L.enabled && !(homeData.library_recent || []).length) {
     shelfMap.library = shelf("私人片库", "", `<a class="card soon" href="#/lib/local"><span class="art"><span>${ic("lib", 30)}${L.admin ? "添加片库来源" : "还没有片库"}</span></span><span class="t">私人片库</span><span class="s">${L.admin ? "勾选网盘目录或电脑文件夹" : "请管理员添加"}</span></a>`);
   }
   if (homeData.live_now.length) shelfMap.live = shelf("直播 · 正在播", homeData.epg ? "节目信息来自节目单（EPG）" : "", homeData.live_now.map(cardLive).join(""), "", "", "live");
-  if (!homeData.guest && favs.items.length) {
-    SHELF.favs = { title: "我的收藏", items: () => favs.items, card: cardFeed, link: ["#/lib/favs", "全部收藏"] };
-    shelfMap.favs = shelf("我的收藏", favs.items.length + " 个本地收藏", favs.items.slice(0, 16).map(cardFeed).join(""), "#/lib/favs", "全部收藏", "favs");
+  const favsVis = vaultFilterList(favs.items || [], (x) => (favCanonical(x) ? favCanonical(x).key : x.id));
+  if (!homeData.guest && favsVis.length) {
+    SHELF.favs = { title: "我的收藏", items: () => favsVis, card: cardFeed, link: ["#/lib/favs", "全部收藏"] };
+    shelfMap.favs = shelf("我的收藏", favsVis.length + " 个本地收藏", favsVis.slice(0, 16).map(cardFeed).join(""), "#/lib/favs", "全部收藏", "favs");
   }
   if (!homeData.guest && homeData.series_updates.length) shelfMap.series = shelf("剧集追更", "B 站与 YouTube 更新", homeData.series_updates.map(cardSeries).join(""), "#/series", "全部剧集", "series");
   shelfMap.feeds = feedShelves();
@@ -20301,6 +20425,9 @@ function ctxBuildActions(target) {
       const plc = plCanonical(x);
       if (plc) acts.push({ icon: "list", label: "加入片单…", run: () => openPlaylistPicker(plc) });
     }
+    if (fc && !isGuest()) {
+      acts.push({ icon: "lock", label: "移入私密保险箱", run: () => vaultAddItem({ key: fc.key, kind: fc.source || "fav", title: x.title || "", cover: (x.art && x.art.url) || "" }) });
+    }
     return { title: x.title || "", items: acts };
   }
   const libShowCard = target.closest("[data-libshow]");
@@ -20313,6 +20440,9 @@ function ctxBuildActions(target) {
       acts.push({ icon: "search", label: matched ? "修改匹配" : "手动匹配海报", run: () => openLibMatch(s.key) });
       acts.push({ icon: "image", label: "上传海报", run: () => triggerLibArtUpload(s.key, "poster") });
       acts.push({ icon: "image", label: "上传背景", run: () => triggerLibArtUpload(s.key, "backdrop") });
+    }
+    if (s && !isGuest()) {
+      acts.push({ icon: "lock", label: "移入私密保险箱", run: () => vaultAddItem({ key: "show:" + s.id, kind: "show", title: s.title || "", cover: s.art || "" }) });
     }
     return { title: s ? s.title : "", items: acts };
   }
@@ -20338,6 +20468,9 @@ function ctxBuildActions(target) {
       acts.push({ icon: "search", label: matched ? "修改匹配" : "手动匹配海报", run: () => openLibMatch(c.key) });
       acts.push({ icon: "image", label: "上传海报", run: () => triggerLibArtUpload(c.key, "poster") });
       acts.push({ icon: "image", label: "上传背景", run: () => triggerLibArtUpload(c.key, "backdrop") });
+    }
+    if (c && !isGuest()) {
+      acts.push({ icon: "lock", label: "移入私密保险箱", run: () => vaultAddItem({ key: "lib:" + c.id, kind: "library", title: c.title || "", cover: c.art || "" }) });
     }
     return { title: c ? c.title : "", items: acts };
   }
@@ -21048,6 +21181,756 @@ function bindPullToRefresh(scroller, indicator, labelEl, onRefresh, opts) {
     }, 200);
   }, { passive: true });
 }
+
+// ======================================================================= Combo 9 运行时：#9 保险箱 / #10 一起看 / #11 小电视伴侣 / #12 PWA 与快捷指令
+
+// ---- #12 触觉反馈与横屏自动全屏 ----
+function hapticTap(ms = 12) {
+  try {
+    if (isM() && navigator && typeof navigator.vibrate === "function") navigator.vibrate(ms);
+  } catch (_) {}
+}
+function isLandFull() { return lsGet("rootv.landFull", "0") === "1"; }
+function setLandFull(on) {
+  const flag = !!on;
+  lsSet("rootv.landFull", flag ? "1" : "0");
+  const sw = $("landFullSw");
+  if (sw) sw.setAttribute("aria-checked", String(flag));
+}
+setLandFull(isLandFull());
+if ($("landFullSw")) $("landFullSw").onclick = () => {
+  const next = !isLandFull();
+  setLandFull(next);
+  hapticTap(14);
+  toast(next ? "已开启手机横屏自动全屏" : "已关闭手机横屏自动全屏");
+};
+window.addEventListener("orientationchange", () => {
+  if (!isM() || !isLandFull() || !watching) return;
+  const ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  if (Math.abs(Number(ang)) === 90) {
+    const box = $("pcBox") || $("watchVideo");
+    try {
+      if (box && !document.fullscreenElement && box.requestFullscreen) box.requestFullscreen().catch(() => {});
+    } catch (_) {}
+  }
+});
+for (const rid of ["pause", "chUp", "chDown", "back", "fwd", "next", "pcPlay", "pcPartyBtn"]) {
+  const b = $(rid);
+  if (b) b.addEventListener("click", () => hapticTap(10), { passive: true });
+}
+
+const SHORTCUT_DEFS = [
+  { id: "continue", title: "继续观看", desc: "一键续播最近观看的节目", hash: "#/action/continue", url: "rootv://action/continue" },
+  { id: "tv-mode", title: "客厅 TV 模式", desc: "切换 10 英尺大字遥控视图", hash: "#/action/tv-mode", url: "rootv://action/tv-mode" },
+  { id: "mute-tv", title: "小电视静音", desc: "一键静音当前在线小电视", hash: "#/action/mute-tv", url: "rootv://action/mute-tv" },
+  { id: "pause-pc", title: "暂停电脑播放", desc: "快速暂停正在播放的视频", hash: "#/action/pause-pc", url: "rootv://action/pause-pc" },
+  { id: "vault-lock", title: "锁定私密保险箱", desc: "立即锁定全部会话保险箱", hash: "#/action/vault-lock", url: "rootv://action/vault-lock" },
+  { id: "remote", title: "手机遥控面板", desc: "直达遥控与伴侣控制界面", hash: "#/remote", url: "rootv://remote" },
+];
+function copyQuickText(text, label) {
+  hapticTap(10);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast(`已复制${label}`)).catch(() => toast(text));
+  } else {
+    toast(text);
+  }
+}
+function renderShortcutsCard() {
+  const box = $("shortcutsCard");
+  if (!box) return;
+  const base = location.origin + location.pathname;
+  box.innerHTML = SHORTCUT_DEFS.map((s) => {
+    const httpUrl = base + s.hash;
+    return `<div class="sc-row"><div class="sc-tx"><b>${esc(s.title)}</b><small>${esc(s.desc)} · ${esc(s.hash)}</small></div>
+      <div class="sc-acts"><button type="button" class="ghost sm" data-sc-copy="${esc(httpUrl)}" data-sc-lbl="网页链接">复制网页链接</button><button type="button" class="ghost sm" data-sc-copy="${esc(s.url)}" data-sc-lbl="macOS 链接">复制 rootv://</button></div></div>`;
+  }).join("") + `<p class="sc-guide">iOS 快捷指令设置 3 步：① 打开「快捷指令」App 新建快捷指令 → ② 添加操作「打开 URL」并粘贴上方网页链接 → ③ 添加到主屏幕或通过 Siri 呼出。macOS 上可直接使用 <code>rootv://</code> 链接唤起软件。</p>`;
+}
+if ($("shortcutsCard")) {
+  $("shortcutsCard").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-sc-copy]");
+    if (b) copyQuickText(b.dataset.scCopy, b.dataset.scLbl || "链接");
+  });
+}
+async function runActionRoute(act) {
+  if (!act) return;
+  if (act.type === "party") {
+    openPartySheet();
+    setTimeout(() => partyJoin(act.code), 80);
+    return;
+  }
+  if (act.name === "continue") {
+    if (!homeData) await loadHome(true);
+    const list = vaultFilterList((homeData && homeData.continue) || [], (x) => (x.play && x.play.kind === "library" && x.play.id ? "lib:" + x.play.id : x.id));
+    if (list.length && list[0].play) play(list[0].play, null, list[0].title, list[0].art && list[0].art.url);
+    else toast("暂时没有可续播的节目");
+    return;
+  }
+  if (act.name === "tv-mode") {
+    const next = !isTvMode();
+    setTvMode(next);
+    toast(next ? "已开启客厅 TV 模式" : "已退出客厅 TV 模式");
+    return;
+  }
+  if (act.name === "mute-tv") {
+    try {
+      const ans = await call("POST", "api/audio", { mute: true });
+      toast(ans && ans.ok ? "已静音小电视" : (ans && ans.error) || "小电视未在线");
+    } catch (_) { toast("小电视静音失败", true); }
+    return;
+  }
+  if (act.name === "pause-pc") {
+    const v = $("watchVideo");
+    if (v && !v.paused) { v.pause(); toast("已暂停播放"); }
+    else sendPcCmd("pause", {}, "已发送暂停指令");
+    return;
+  }
+  if (act.name === "vault-lock") {
+    await vaultLock(true);
+    return;
+  }
+}
+
+// ---- #9 私密片库保险箱 ----
+const vault = {
+  status: { configured: false, unlocked: false, count: 0, auto_lock_min: 15, biometric_enabled: false, lock_in_sec: 0 },
+  hiddenSet: new Set(),
+  items: [],
+  loaded: false,
+};
+function vaultHasTouchID() {
+  return !!(window.__rootvNativeCaps && window.__rootvNativeCaps.vaultTouchID);
+}
+function vaultFilterList(items, keyFn) {
+  return vaultFilterItems(items, vault.hiddenSet, keyFn);
+}
+async function loadVaultStatus(quiet) {
+  if (isGuest()) return;
+  try {
+    const [st, hh] = await Promise.all([
+      call("GET", "api/vault/status"),
+      call("GET", "api/vault/hidden-hashes"),
+    ]);
+    if (st && st.ok !== false) vault.status = Object.assign({}, vault.status, st);
+    vault.hiddenSet = new Set(Array.isArray(hh && hh.hashes) ? hh.hashes : []);
+    vault.loaded = true;
+    if (vault.status.unlocked) {
+      const li = await call("GET", "api/vault/items");
+      vault.items = Array.isArray(li && li.items) ? li.items : [];
+    } else {
+      vault.items = [];
+    }
+    if (route === "home" && homeData) renderHome();
+    if (route === "lib" && libTab === "local") renderLib();
+    if (route === "lib" && libTab === "favs") renderFavs();
+    if (route === "lib" && libTab === "vault") renderVaultTab();
+  } catch (e) {
+    if (!quiet && !(e instanceof SignedOut)) toast("读取保险箱状态失败", true);
+  }
+}
+function openVaultTab() {
+  renderVaultTab();
+  loadVaultStatus(true);
+}
+function renderVaultTab() {
+  const box = $("vaultBox");
+  if (!box) return;
+  if (isGuest()) { box.innerHTML = `<div class="vault-gate"><b>访客模式无法使用保险箱</b></div>`; return; }
+  const st = vault.status;
+  if (!st.configured) {
+    box.innerHTML = `<div class="vault-gate">${ic("lock", 36)}<b>还没有启用私密片库保险箱</b><p>设置 4–8 位数字 PIN 码后，可将片库影片、剧集或收藏移入保险箱，锁定状态下会自动从首页、片库与收藏中隐藏。</p><button type="button" class="btn pri" data-vault-open="setup">设置 PIN 码启用</button></div>`;
+    return;
+  }
+  const head = `<div class="vault-bar"><div class="vault-bar-title">${ic(st.unlocked ? "unlock" : "lock", 22)}<div><b>私密片库保险箱</b><small>${st.unlocked ? `已解锁 · 共 ${vault.items.length} 项 · ${st.auto_lock_min} 分钟自动上锁` : `已锁定 · ${st.count || 0} 项已隐藏`}</small></div></div>
+    <div class="vault-bar-acts">${st.unlocked
+      ? `<button type="button" class="ghost sm" data-vault-lock="1">立即上锁</button><button type="button" class="ghost sm" data-vault-open="manage">管理设置</button>`
+      : `<button type="button" class="btn pri sm" data-vault-open="unlock">解锁保险箱</button>${vaultHasTouchID() && st.biometric_enabled ? `<button type="button" class="ghost sm" data-vault-bio-unlock="1">Touch ID 解锁</button>` : ""}`
+    }</div></div>`;
+  if (!st.unlocked) {
+    box.innerHTML = head + `<div class="vault-gate">${ic("lock", 36)}<b>内容已加密隐藏</b><p>输入 PIN 码${vaultHasTouchID() && st.biometric_enabled ? "或使用 Touch ID " : ""}解锁后查看并播放私密条目。按 ⌘⇧H 老板键会自动上锁。</p><button type="button" class="btn pri" data-vault-open="unlock">解锁查看</button></div>`;
+    return;
+  }
+  if (!vault.items.length) {
+    box.innerHTML = head + `<div class="vault-gate">${ic("unlock", 36)}<b>保险箱还是空的</b><p>在片库、首页继续观看或收藏的任意卡片上右键选择「移入私密保险箱」。</p></div>`;
+    return;
+  }
+  box.innerHTML = head + `<div class="vault-grid">${vault.items.map((it) => {
+    const thumb = it.cover ? `<img src="${esc(it.cover)}" alt="" loading="lazy">` : ic("lock", 22);
+    return `<div class="vault-card"><div class="vthumb">${thumb}</div><b title="${esc(it.title || it.key)}">${esc(it.title || it.key)}</b>
+      <div class="vault-card-acts"><button type="button" class="btn pri sm" data-vault-play="${esc(it.key)}" data-vault-kind="${esc(it.kind)}" data-vault-title="${esc(it.title || "")}" data-vault-cover="${esc(it.cover || "")}">播放</button><button type="button" class="ghost sm red" data-vault-rm="${esc(it.key)}">移出</button></div></div>`;
+  }).join("")}</div>`;
+}
+function openVaultSheet(mode) {
+  const body = $("vaultSheetBody"), title = $("vaultSheetTitle"), sub = $("vaultSheetSub");
+  if (!body) return;
+  const st = vault.status;
+  if (mode === "setup") {
+    title.textContent = "启用私密保险箱";
+    sub.textContent = "PIN 码使用加盐 PBKDF2-SHA256 哈希保存，不存明文";
+    body.innerHTML = `<form class="vault-form" id="vaultForm" data-mode="setup">
+      <label>设置 4–8 位数字 PIN 码<input type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" name="pin" class="vault-pin-input" required autocomplete="new-password" placeholder="••••"></label>
+      <label>自动锁定时间（分钟）<input type="number" name="auto_lock_min" min="1" max="120" value="${esc(String(st.auto_lock_min || 15))}" class="field"></label>
+      <div class="vault-acts"><button type="submit" class="btn pri">保存并解锁</button></div>
+    </form>`;
+  } else if (mode === "unlock") {
+    title.textContent = "解锁私密保险箱";
+    sub.textContent = "连续输错 5 次将锁定 5 分钟";
+    body.innerHTML = `<form class="vault-form" id="vaultForm" data-mode="unlock">
+      <label>输入 PIN 码<input type="password" inputmode="numeric" maxlength="8" name="pin" class="vault-pin-input" required autocomplete="current-password" placeholder="••••"></label>
+      <div class="vault-acts"><button type="submit" class="btn pri">解锁</button>${vaultHasTouchID() && st.biometric_enabled ? `<button type="button" class="ghost" data-vault-bio-unlock="1">使用 Touch ID 解锁</button>` : ""}</div>
+    </form>`;
+  } else {
+    title.textContent = "管理私密保险箱";
+    sub.textContent = "可修改 PIN、绑定 Touch ID 或停用保险箱";
+    body.innerHTML = `<form class="vault-form" id="vaultForm" data-mode="change">
+      <label>原 PIN 码<input type="password" inputmode="numeric" maxlength="8" name="old_pin" class="vault-pin-input" required placeholder="••••"></label>
+      <label>新 PIN 码（4–8 位数字）<input type="password" inputmode="numeric" maxlength="8" name="pin" class="vault-pin-input" required placeholder="••••"></label>
+      <label>自动锁定时间（分钟）<input type="number" name="auto_lock_min" min="1" max="120" value="${esc(String(st.auto_lock_min || 15))}" class="field"></label>
+      <div class="vault-acts"><button type="submit" class="btn pri">更新 PIN</button>
+        ${vaultHasTouchID() ? `<button type="button" class="ghost" data-vault-bio-enroll="1">${st.biometric_enabled ? "重新绑定 Touch ID" : "绑定 Touch ID"}</button>${st.biometric_enabled ? `<button type="button" class="ghost" data-vault-bio-clear="1">解绑 Touch ID</button>` : ""}` : ""}
+        <button type="button" class="ghost red" data-vault-disable="1">停用保险箱</button>
+      </div>
+    </form>`;
+  }
+  openSheet($("vaultSheet"));
+  const inp = body.querySelector("input");
+  if (inp) setTimeout(() => inp.focus(), 60);
+}
+async function vaultLock(allSessions) {
+  if (isGuest()) return;
+  try {
+    await call("POST", "api/vault/lock", { all: !!allSessions, all_sessions: !!allSessions });
+  } catch (_) {}
+  vault.status.unlocked = false;
+  vault.items = [];
+  await loadVaultStatus(true);
+  if (route === "lib" && libTab === "vault") renderVaultTab();
+  toast("私密保险箱已上锁");
+}
+async function vaultAddItem(item) {
+  if (!vault.loaded) await loadVaultStatus(true);
+  if (!vault.status.configured) { openVaultSheet("setup"); toast("请先设置保险箱 PIN 码"); return; }
+  if (!vault.status.unlocked) { openVaultSheet("unlock"); toast("请先解锁保险箱再移入"); return; }
+  try {
+    const ans = await call("POST", "api/vault/items", Object.assign({ action: "add" }, item));
+    if (!ans || !ans.ok) { toast((ans && ans.error) || "移入失败", true); return; }
+    toast("已移入私密保险箱");
+    await loadVaultStatus(true);
+  } catch (_) { toast("移入保险箱失败", true); }
+}
+async function vaultRemoveItem(key) {
+  try {
+    const ans = await call("POST", "api/vault/items", { action: "remove", key });
+    if (!ans || !ans.ok) { toast((ans && ans.error) || "移出失败", true); return; }
+    toast("已从保险箱移出");
+    await loadVaultStatus(true);
+  } catch (_) { toast("移出失败", true); }
+}
+function postNativeVault(payload) {
+  try {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rootvWindow) {
+      window.webkit.messageHandlers.rootvWindow.postMessage(payload);
+    }
+  } catch (_) {}
+}
+window.addEventListener("rootv-vault-bio", async (e) => {
+  const d = (e && e.detail) || {};
+  if (d.action === "enroll") {
+    toast(d.ok ? "Touch ID 已绑定到本机钥匙串" : "Touch ID 绑定失败", !d.ok);
+    await loadVaultStatus(true);
+  } else if (d.action === "clear") {
+    toast("已解绑本机 Touch ID");
+    await loadVaultStatus(true);
+  } else if (d.action === "unlock") {
+    if (!d.ok || !d.token) { toast(d.error || "Touch ID 验证未通过", true); return; }
+    try {
+      const ans = await call("POST", "api/vault/unlock", { biometric_token: d.token });
+      if (!ans || ans.ok === false) { toast((ans && ans.error) || "解锁失败", true); return; }
+      closeSheets();
+      await loadVaultStatus(true);
+      toast("已通过 Touch ID 解锁");
+    } catch (_) { toast("解锁请求失败", true); }
+  }
+});
+window.addEventListener("rootv-boss-hide", () => {
+  const v = $("watchVideo");
+  if (v && !v.paused) { try { v.pause(); } catch (_) {} }
+  if (vault.status.configured) {
+    vault.status.unlocked = false;
+    vault.items = [];
+    call("POST", "api/vault/lock", { all: true, all_sessions: true }).then(() => loadVaultStatus(true)).catch(() => {});
+  }
+  if (route === "lib" && libTab === "vault") location.hash = "#/home";
+});
+if ($("vaultBox")) {
+  $("vaultBox").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.vaultOpen) openVaultSheet(b.dataset.vaultOpen);
+    else if (b.dataset.vaultLock) vaultLock(false);
+    else if (b.dataset.vaultBioUnlock) postNativeVault({ action: "vaultBiometricUnlock", account: (me && me.name) || "default" });
+    else if (b.dataset.vaultRm) vaultRemoveItem(b.dataset.vaultRm);
+    else if (b.dataset.vaultPlay) {
+      const key = b.dataset.vaultPlay;
+      if (key.startsWith("lib:")) play({ kind: "library", id: key.slice(4), playable: true }, null, b.dataset.vaultTitle, b.dataset.vaultCover);
+      else if (key.startsWith("show:")) { lib.show = key.slice(5); location.hash = "#/lib/local"; }
+      else toast("已解锁，可在原列表播放");
+    }
+  });
+}
+if ($("vaultSheetBody")) {
+  $("vaultSheetBody").addEventListener("submit", async (e) => {
+    const form = e.target.closest("#vaultForm");
+    if (!form) return;
+    e.preventDefault();
+    const fd = new FormData(form);
+    const mode = form.dataset.mode;
+    const pin = String(fd.get("pin") || "").trim();
+    try {
+      let ans;
+      if (mode === "setup") ans = await call("POST", "api/vault/setup", { pin, auto_lock_min: Number(fd.get("auto_lock_min") || 15) });
+      else if (mode === "change") ans = await call("POST", "api/vault/setup", { pin, old_pin: String(fd.get("old_pin") || "").trim(), auto_lock_min: Number(fd.get("auto_lock_min") || 15) });
+      else ans = await call("POST", "api/vault/unlock", { pin });
+      if (!ans || ans.ok === false) { toast((ans && ans.error) || "操作失败", true); return; }
+      closeSheets();
+      await loadVaultStatus(true);
+      toast(mode === "unlock" ? "保险箱已解锁" : "保险箱设置已保存");
+    } catch (_) { toast("网络请求失败", true); }
+  });
+  $("vaultSheetBody").addEventListener("click", async (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const account = (me && me.name) || "default";
+    if (b.dataset.vaultBioUnlock) {
+      postNativeVault({ action: "vaultBiometricUnlock", account });
+    } else if (b.dataset.vaultBioEnroll) {
+      try {
+        const ans = await call("POST", "api/vault/biometric-enroll", {});
+        if (!ans || !ans.token) { toast((ans && ans.error) || "绑定失败，请先解锁", true); return; }
+        postNativeVault({ action: "vaultBiometricEnroll", account, token: ans.token });
+      } catch (_) { toast("绑定请求失败", true); }
+    } else if (b.dataset.vaultBioClear) {
+      await call("POST", "api/vault/biometric-clear", {}).catch(() => {});
+      postNativeVault({ action: "vaultBiometricClear", account });
+    } else if (b.dataset.vaultDisable) {
+      const form = $("vaultForm");
+      const oldPin = form ? String(new FormData(form).get("old_pin") || "").trim() : "";
+      if (!oldPin) { toast("请先在「原 PIN 码」框中输入当前 PIN"); return; }
+      const ans = await call("POST", "api/vault/disable", { pin: oldPin });
+      if (!ans || ans.ok === false) { toast((ans && ans.error) || "停用失败", true); return; }
+      closeSheets();
+      await loadVaultStatus(true);
+      toast("已停用私密保险箱");
+    }
+  });
+}
+
+// ---- #10 局域网「一起看」同步观影房 ----
+const party = {
+  code: "",
+  memberId: "",
+  isHost: false,
+  seq: 0,
+  lastMsg: 0,
+  members: [],
+  messages: [],
+  pollTimer: 0,
+  syncTimer: 0,
+  applyingSync: false,
+  pendingItem: null,
+};
+const PARTY_EMOJIS = ["😂", "🔥", "❤️", "👏", "😱"];
+function partyUpdateBadge() {
+  const b = $("pcPartyBadge");
+  if (!b) return;
+  const n = party.code ? Math.max(1, party.members.length) : 0;
+  b.hidden = n === 0;
+  b.textContent = String(n);
+}
+function partyCurrentItem() {
+  if (!watching) return null;
+  return {
+    key: watching.key || "",
+    kind: watching.kind || "",
+    title: watching.title || watching.name || "",
+    cover: "",
+    url: "",
+    ep: Number(watching.index || 0) || 0,
+    duration: Number(($("watchVideo") && $("watchVideo").duration) || 0) || 0,
+  };
+}
+function partyStopTimers() {
+  clearInterval(party.pollTimer);
+  clearInterval(party.syncTimer);
+  party.pollTimer = 0;
+  party.syncTimer = 0;
+}
+function partyStartTimers() {
+  partyStopTimers();
+  if (!party.code) return;
+  party.pollTimer = setInterval(partyPollTick, 1500);
+  party.syncTimer = setInterval(() => { if (party.isHost && watching) partyPushSync(); }, 2500);
+}
+function partySpawnDanmu(msg) {
+  const host = $("pcPartyDanmu");
+  if (!host || !msg) return;
+  const d = el("div", "danmu-item");
+  const lane = Math.floor(Math.random() * 6);
+  d.style.top = (10 + lane * 11) + "%";
+  d.innerHTML = (msg.emoji ? `<span class="em">${esc(msg.emoji)}</span>` : "") + esc(msg.text || "");
+  host.appendChild(d);
+  setTimeout(() => d.remove(), isPowerSave() ? 2600 : 6600);
+}
+async function partyPushSync() {
+  if (!party.code || !party.isHost || party.applyingSync) return;
+  const v = $("watchVideo");
+  if (!v) return;
+  try {
+    const ans = await call("POST", "api/watchparty/sync", {
+      code: party.code,
+      member_id: party.memberId,
+      position: Number(v.currentTime) || 0,
+      paused: !!v.paused,
+      rate: Number(v.playbackRate) || 1,
+      item: partyCurrentItem(),
+    });
+    if (ans && ans.seq) party.seq = ans.seq;
+  } catch (_) {}
+}
+async function partyPollTick() {
+  if (!party.code) return;
+  try {
+    const q = `code=${encodeURIComponent(party.code)}&member_id=${encodeURIComponent(party.memberId)}&after_seq=${party.seq}&after_msg=${party.lastMsg}`;
+    const ans = await call("GET", "api/watchparty/poll?" + q);
+    if (!ans || !ans.ok) {
+      if (ans && ans.status === 404) { party.code = ""; partyStopTimers(); partyUpdateBadge(); }
+      return;
+    }
+    party.isHost = !!ans.is_host;
+    party.members = Array.isArray(ans.members) ? ans.members : [];
+    partyUpdateBadge();
+    if (Array.isArray(ans.messages) && ans.messages.length) {
+      for (const m of ans.messages) {
+        party.lastMsg = Math.max(party.lastMsg, Number(m.id) || 0);
+        party.messages.push(m);
+        partySpawnDanmu(m);
+      }
+      if (party.messages.length > 60) party.messages = party.messages.slice(-60);
+    }
+    if (!party.isHost && ans.seq > party.seq && ans.state) {
+      party.seq = ans.seq;
+      const st = ans.state;
+      const v = $("watchVideo");
+      if (v && watching) {
+        const res = partyComputeDrift(st.position, st.updated_at, ans.server_time, st.paused, st.rate, v.currentTime);
+        party.applyingSync = true;
+        try {
+          if (st.paused && !v.paused) v.pause();
+          if (!st.paused && v.paused) v.play().catch(() => {});
+          if (res.action === "seek" && Number.isFinite(res.target)) v.currentTime = res.target;
+          if (res.action === "nudge") v.playbackRate = res.rateAdj;
+          else if (Math.abs(v.playbackRate - (st.rate || 1)) > 0.02) v.playbackRate = st.rate || 1;
+        } catch (_) {}
+        setTimeout(() => { party.applyingSync = false; }, 120);
+      }
+      if (st.item && st.item.key && (!watching || watching.key !== st.item.key)) party.pendingItem = st.item;
+    }
+    if (!$("partySheet").hidden) renderPartySheet();
+  } catch (_) {}
+}
+async function partyCreate() {
+  try {
+    const ans = await call("POST", "api/watchparty/create", { nickname: (me && me.name) || "房主", item: partyCurrentItem() });
+    if (!ans || !ans.ok) { toast((ans && ans.error) || "创建房间失败", true); return; }
+    party.code = ans.code;
+    party.memberId = ans.member_id;
+    party.isHost = true;
+    party.seq = 0; party.lastMsg = 0; party.messages = []; party.pendingItem = null;
+    party.members = (ans.room && ans.room.members) || [];
+    partyStartTimers();
+    partyUpdateBadge();
+    renderPartySheet();
+    toast(`已创建观影房 ${party.code}`);
+  } catch (_) { toast("创建房间失败", true); }
+}
+async function partyJoin(codeRaw) {
+  const code = String(codeRaw || "").trim().toUpperCase();
+  if (code.length !== 6) { toast("请输入 6 位房号"); return; }
+  try {
+    const ans = await call("POST", "api/watchparty/join", { code, nickname: (me && me.name) || "观众" });
+    if (!ans || !ans.ok) { toast((ans && ans.error) || "加入房间失败", true); return; }
+    party.code = ans.code;
+    party.memberId = ans.member_id;
+    party.isHost = !!ans.is_host;
+    party.seq = 0; party.lastMsg = 0; party.messages = []; party.pendingItem = null;
+    partyStartTimers();
+    partyPollTick();
+    renderPartySheet();
+    toast(`已加入观影房 ${party.code}`);
+  } catch (_) { toast("加入房间失败", true); }
+}
+async function partyLeave() {
+  if (!party.code) return;
+  const code = party.code, mid = party.memberId;
+  party.code = ""; party.memberId = ""; party.isHost = false; party.members = []; party.messages = []; party.pendingItem = null;
+  partyStopTimers();
+  partyUpdateBadge();
+  call("POST", "api/watchparty/leave", { code, member_id: mid }).catch(() => {});
+  renderPartySheet();
+  toast("已退出观影房");
+}
+async function partySendChat(text, emoji) {
+  if (!party.code) return;
+  try {
+    const ans = await call("POST", "api/watchparty/chat", { code: party.code, member_id: party.memberId, text: text || "", emoji: emoji || "" });
+    if (ans && ans.ok) { partyPollTick(); }
+    else if (ans && ans.error) toast(ans.error, true);
+  } catch (_) {}
+}
+function renderPartySheet() {
+  const body = $("partySheetBody");
+  if (!body) return;
+  if (!party.code) {
+    body.innerHTML = `<div class="party-box">
+      <button type="button" class="btn pri" data-party-create="1">创建观影房（我是房主）</button>
+      <div class="party-join-row"><input id="partyCodeInp" maxlength="6" placeholder="输入 6 位房号" aria-label="房号"><button type="button" class="btn" data-party-join="1">加入房间</button></div>
+      <p class="hint">房主控制播放/暂停/进度/倍速，房内所有设备自动同步偏差，并支持实时弹幕表情互动。</p>
+    </div>`;
+    return;
+  }
+  const shareUrl = location.origin + location.pathname + "#/party/" + party.code;
+  const followHTML = party.pendingItem ? `<div class="party-follow"><span>房主正在播放：<b>${esc(party.pendingItem.title || party.pendingItem.key)}</b></span><button type="button" class="btn pri sm" data-party-follow="1">一键跟随</button></div>` : "";
+  body.innerHTML = `<div class="party-box">
+    <div class="party-code"><div><small>房号</small><br><b>${esc(party.code)}</b></div><div class="vault-acts"><button type="button" class="ghost sm" data-party-copy="${esc(shareUrl)}">复制链接</button><button type="button" class="ghost sm red" data-party-leave="1">退出</button></div></div>
+    ${followHTML}
+    <div class="party-members">${party.members.map((m) => `<span class="party-mem${m.is_host ? " host" : ""}">${esc(m.nickname || "观众")}${m.is_host ? " · 房主" : ""}</span>`).join("")}</div>
+    <div class="party-chat-log">${party.messages.length ? party.messages.map((m) => `<div class="party-msg"><b>${esc(m.nickname || "观众")}</b>${m.emoji ? esc(m.emoji) + " " : ""}${esc(m.text || "")}</div>`).join("") : `<span class="hint">发一条弹幕或点个表情一起吐槽吧</span>`}</div>
+    <div class="party-emojis">${PARTY_EMOJIS.map((em) => `<button type="button" data-party-em="${esc(em)}" aria-label="发送 ${esc(em)}">${esc(em)}</button>`).join("")}</div>
+    <div class="party-chat-row"><input id="partyChatInp" maxlength="120" placeholder="发送弹幕消息…" aria-label="弹幕消息"><button type="button" class="btn sm pri" data-party-send="1">发送</button></div>
+  </div>`;
+}
+function openPartySheet() {
+  renderPartySheet();
+  openSheet($("partySheet"));
+}
+if ($("pcPartyBtn")) $("pcPartyBtn").onclick = openPartySheet;
+if ($("partySheetBody")) {
+  $("partySheetBody").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.partyCreate) partyCreate();
+    else if (b.dataset.partyJoin) partyJoin($("partyCodeInp") && $("partyCodeInp").value);
+    else if (b.dataset.partyLeave) partyLeave();
+    else if (b.dataset.partyCopy) copyQuickText(b.dataset.partyCopy, "观影房链接");
+    else if (b.dataset.partyEm) partySendChat("", b.dataset.partyEm);
+    else if (b.dataset.partySend) {
+      const inp = $("partyChatInp");
+      const txt = inp ? inp.value.trim() : "";
+      if (txt) { inp.value = ""; partySendChat(txt, ""); }
+    } else if (b.dataset.partyFollow && party.pendingItem) {
+      const it = party.pendingItem;
+      party.pendingItem = null;
+      if (it.kind === "library" && String(it.key || "").startsWith("lib:")) play({ kind: "library", id: it.key.slice(4), playable: true }, null, it.title, it.cover);
+      else if (it.url) play({ kind: "cast", url: it.url }, null, it.title, it.cover);
+    }
+  });
+}
+{
+  const wv = $("watchVideo");
+  if (wv) {
+    for (const ev of ["play", "pause", "seeked", "ratechange"]) {
+      wv.addEventListener(ev, () => {
+        if (party.code && party.isHost && !party.applyingSync) partyPushSync();
+        if (comp.state && comp.state.mode === "mirror") compPushMirror();
+      });
+    }
+  }
+}
+
+// ---- #11 ESP32 小电视深度伴侣（桌面联动 / 番茄钟专注 + 纯 Web Audio 白噪音 / 海报相框）----
+const COMP_MODES = [["off", "关闭"], ["mirror", "桌面观影联动"], ["pomodoro", "番茄钟专注"], ["photoframe", "海报数字相框"]];
+const COMP_NOISES = [["off", "静音"], ["rain", "雨声"], ["fireplace", "壁炉"], ["ocean", "海浪"], ["cafe", "咖啡馆"]];
+const comp = { state: null, tickTimer: 0, pfTimer: 0, mirrorAt: 0, noiseCtx: null, noiseStop: null, noiseKind: "off" };
+
+function stopAmbientNoise() {
+  if (comp.noiseStop) { try { comp.noiseStop(); } catch (_) {} comp.noiseStop = null; }
+  comp.noiseKind = "off";
+}
+function startAmbientNoise(kind) {
+  stopAmbientNoise();
+  if (!kind || kind === "off") return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!comp.noiseCtx) comp.noiseCtx = new AC();
+    const ctx = comp.noiseCtx;
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    const bufLen = ctx.sampleRate * 2;
+    const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    let lastOut = 0;
+    for (let i = 0; i < bufLen; i++) {
+      const white = Math.random() * 2 - 1;
+      if (kind === "fireplace" || kind === "ocean") {
+        data[i] = (lastOut + 0.02 * white) / 1.02;
+        lastOut = data[i];
+        data[i] *= 2.8;
+      } else {
+        data[i] = white * 0.45;
+      }
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = kind === "cafe" ? "bandpass" : "lowpass";
+    filter.frequency.value = kind === "rain" ? 1400 : kind === "fireplace" ? 420 : kind === "ocean" ? 360 : 900;
+    const gain = ctx.createGain();
+    gain.gain.value = kind === "ocean" ? 0.14 : 0.1;
+    let lfo = null, lfoGain = null;
+    if (kind === "ocean") {
+      lfo = ctx.createOscillator();
+      lfo.frequency.value = 0.12;
+      lfoGain = ctx.createGain();
+      lfoGain.gain.value = 0.08;
+      lfo.connect(lfoGain).connect(gain.gain);
+      lfo.start();
+    }
+    src.connect(filter).connect(gain).connect(ctx.destination);
+    src.start();
+    comp.noiseKind = kind;
+    comp.noiseStop = () => {
+      try { src.stop(); src.disconnect(); } catch (_) {}
+      try { if (lfo) { lfo.stop(); lfo.disconnect(); } } catch (_) {}
+      try { if (lfoGain) lfoGain.disconnect(); } catch (_) {}
+      try { filter.disconnect(); gain.disconnect(); } catch (_) {}
+    };
+  } catch (_) {}
+}
+async function loadCompanionState(quiet) {
+  if (isGuest()) return;
+  try {
+    const ans = await call("GET", "api/companion/state");
+    if (ans && ans.ok) {
+      comp.state = ans;
+      compSyncTimers();
+      if (route === "devices") renderCompanionCard();
+    }
+  } catch (e) {
+    if (!quiet && !(e instanceof SignedOut)) toast("读取伴侣状态失败", true);
+  }
+}
+function compSyncTimers() {
+  clearInterval(comp.tickTimer);
+  comp.tickTimer = 0;
+  const st = comp.state;
+  if (st && st.mode === "pomodoro" && st.pomodoro && st.pomodoro.running) {
+    if (st.pomodoro.noise && st.pomodoro.noise !== "off" && comp.noiseKind !== st.pomodoro.noise) startAmbientNoise(st.pomodoro.noise);
+    comp.tickTimer = setInterval(() => {
+      const p = comp.state && comp.state.pomodoro;
+      if (!p || !p.running) return;
+      p.remaining_sec = Math.max(0, Math.round((Number(p.ends_at) || 0) - Date.now() / 1000));
+      const elClock = $("compPomoClock");
+      if (elClock) elClock.textContent = formatPomodoroClock(p.remaining_sec);
+      if (p.remaining_sec <= 0) loadCompanionState(true);
+    }, 1000);
+  } else if (comp.noiseKind !== "off") {
+    stopAmbientNoise();
+  }
+}
+function compPushMirror() {
+  const now = Date.now();
+  if (now - comp.mirrorAt < 4000) return;
+  comp.mirrorAt = now;
+  const v = $("watchVideo");
+  call("POST", "api/companion/mode", {
+    mode: "mirror",
+    now_playing: watching ? {
+      title: watching.title || watching.name || "",
+      position: Math.round((v && v.currentTime) || 0),
+      duration: Math.round((v && v.duration) || 0),
+      paused: !!(v && v.paused),
+      updated_at: Math.floor(now / 1000),
+    } : {},
+  }).catch(() => {});
+}
+async function compSetMode(mode) {
+  try {
+    const ans = await call("POST", "api/companion/mode", { mode });
+    if (ans && ans.ok) { comp.state = Object.assign({}, comp.state || {}, ans); compSyncTimers(); renderCompanionCard(); toast("已切换小电视伴侣模式"); }
+  } catch (_) { toast("切换失败", true); }
+}
+async function compPomoAction(action, extra) {
+  try {
+    const ans = await call("POST", "api/companion/pomodoro", Object.assign({ action }, extra || {}));
+    if (ans && ans.ok) {
+      if (comp.state) comp.state.pomodoro = ans.pomodoro || ans;
+      compSyncTimers();
+      renderCompanionCard();
+    }
+  } catch (_) {}
+}
+async function compPfAction(action, extra) {
+  try {
+    const ans = await call("POST", "api/companion/photoframe", Object.assign({ action }, extra || {}));
+    if (ans && ans.ok) { await loadCompanionState(true); }
+  } catch (_) {}
+}
+function renderCompanionCard() {
+  const box = $("companionCard");
+  if (!box) return;
+  if (isGuest()) { box.hidden = true; return; }
+  box.hidden = false;
+  const st = comp.state || { mode: "off", pomodoro: {}, photoframe: {}, mirror: {} };
+  const mode = st.mode || "off";
+  const modesHTML = `<div class="comp-modes" role="group" aria-label="伴侣模式">${COMP_MODES.map(([id, label]) => `<button type="button" data-comp-mode="${id}" aria-pressed="${mode === id}">${label}</button>`).join("")}</div>`;
+  let bodyHTML = `<p class="hint">选择一种伴侣模式，让桌面端与 ESP32 小电视深度联动。</p>`;
+  if (mode === "mirror") {
+    const np = (st.mirror && st.mirror.now_playing) || {};
+    bodyHTML = `<div class="comp-mirror"><b>${esc(np.title || "当前没有正在播放的视频")}</b><small>${np.duration ? `${formatPomodoroClock(np.position)} / ${formatPomodoroClock(np.duration)} · ` : ""}${np.paused ? "已暂停" : np.title ? "正在联动播放" : "开始播放后自动同步进度与状态"}</small></div>`;
+  } else if (mode === "pomodoro") {
+    const p = st.pomodoro || {};
+    const phaseTxt = p.phase === "break" ? "休息时间" : "专注时间";
+    bodyHTML = `<div class="comp-pomo"><div class="comp-clock" id="compPomoClock">${esc(formatPomodoroClock(p.remaining_sec ?? (p.work_min || 25) * 60))}</div>
+      <div class="vault-acts"><span class="lcache-pill on">${phaseTxt} · 已完成 ${p.completed_rounds || 0} 轮</span>
+      <button type="button" class="btn pri sm" data-pomo-act="${p.running ? "pause" : "start"}">${p.running ? "暂停" : "开始专注"}</button>
+      <button type="button" class="ghost sm" data-pomo-act="reset">重置</button>
+      <button type="button" class="ghost sm" data-pomo-act="skip">跳过阶段</button></div></div>
+      <div class="comp-noises" role="group" aria-label="环境白噪音">${COMP_NOISES.map(([id, lbl]) => `<button type="button" data-pomo-noise="${id}" aria-pressed="${(p.noise || "off") === id}">${lbl}</button>`).join("")}</div>`;
+  } else if (mode === "photoframe") {
+    const pf = st.photoframe || {};
+    const cur = pf.current || null;
+    const thumb = cur && cur.poster ? `<img src="${esc(cur.poster)}" alt="">` : ic("image", 24);
+    bodyHTML = `<div class="comp-pf"><div class="comp-pf-thumb">${thumb}</div>
+      <div><b>${esc((cur && cur.title) || "暂无已匹配海报")}</b><p class="hint" style="margin:4px 0 10px">第 ${pf.total ? (pf.index || 0) + 1 : 0} / ${pf.total || 0} 张 · 每 ${pf.interval_sec || 20} 秒轮播</p>
+      <div class="vault-acts"><button type="button" class="ghost sm" data-pf-act="prev">上一张</button><button type="button" class="ghost sm" data-pf-act="next">下一张</button><button type="button" class="btn pri sm" data-pf-full="1"${cur && cur.poster ? "" : " disabled"}>全屏相框</button></div></div></div>`;
+  }
+  box.innerHTML = `<div class="comp-head"><div><h2>ESP32 小电视伴侣</h2><small>桌面联动 · 专注番茄钟与白噪音 · 片库海报相框</small></div>${modesHTML}</div><div class="comp-body">${bodyHTML}</div>`;
+}
+if ($("companionCard")) {
+  $("companionCard").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.compMode) compSetMode(b.dataset.compMode);
+    else if (b.dataset.pomoAct) compPomoAction(b.dataset.pomoAct);
+    else if (b.dataset.pomoNoise) {
+      const noise = b.dataset.pomoNoise;
+      compPomoAction("config", { noise });
+      if (noise === "off") stopAmbientNoise();
+      else startAmbientNoise(noise);
+    } else if (b.dataset.pfAct) compPfAction(b.dataset.pfAct);
+    else if (b.dataset.pfFull) {
+      const pf = (comp.state && comp.state.photoframe) || {};
+      const cur = pf.current;
+      if (cur && cur.poster && $("photoFrameOverlay")) {
+        $("pfFullImg").src = cur.poster;
+        $("pfFullTitle").textContent = cur.title || "";
+        $("pfFullIdx").textContent = `${(pf.index || 0) + 1} / ${pf.total || 1}`;
+        $("photoFrameOverlay").hidden = false;
+      }
+    }
+  });
+}
+if ($("pfCloseBtn")) $("pfCloseBtn").onclick = () => { $("photoFrameOverlay").hidden = true; };
 
 // ======================================================================= 开始
 

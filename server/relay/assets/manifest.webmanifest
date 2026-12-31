@@ -12,5 +12,11 @@
     {"src": "icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
     {"src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
     {"src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+  ],
+  "shortcuts": [
+    {"name": "继续观看", "short_name": "继续观看", "url": "#/action/continue"},
+    {"name": "客厅 TV 模式", "short_name": "TV 模式", "url": "#/action/tv-mode"},
+    {"name": "手机遥控", "short_name": "手机遥控", "url": "#/remote"},
+    {"name": "私人片库", "short_name": "私人片库", "url": "#/lib/local"}
   ]
 }

@@ -240,6 +240,9 @@
         <div class="lpane" data-pane="stats" hidden>
           <div id="statsBox"></div>
         </div>
+        <div class="lpane" data-pane="vault" hidden>
+          <div id="vaultBox"></div>
+        </div>
       </section>
 
       <!-- 搜索：自己的直播台、节目单、片库、订阅（聚合搜索），B 站或 YouTube 搜索 + 粘贴链接即播 -->
@@ -291,6 +294,7 @@
       <section class="page" data-route="devices" aria-label="设备与遥控">
         <header class="ph"><h1 class="lt">设备与遥控</h1><p class="hint" id="devCount"></p></header>
         <div class="devs" id="devCards"></div>
+        <div id="companionCard" class="comp-card noguest" aria-label="ESP32 小电视伴侣"></div>
         <div class="h2" style="margin-bottom:14px"><h2>手机遥控</h2></div>
         <div class="list noguest">
           <button class="li" id="phoneLink1" data-lite-off="phoneLink"><span class="ico" data-ic="remote" data-ics="18"></span><span class="tx">让手机登录<small>手机扫码后就是遥控器，出门在外也能用</small></span><em>›</em></button>
@@ -312,6 +316,7 @@
               <span class="segc" role="group" aria-label="外观"><button data-theme-pick="dark" aria-pressed="true">深色</button><button data-theme-pick="light" aria-pressed="false">浅色</button></span></div>
             <div class="li" id="powerSaveRow"><span class="ico" data-ic="moon" data-ics="18"></span><span class="tx">节能模式<small>关闭毛玻璃模糊、环境光与 3D 动效，降低 MacBook 耗电与发热</small></span><button class="sw" role="switch" aria-checked="false" id="powerSaveSw" aria-label="节能模式"></button></div>
             <div class="li" id="tvModeRow"><span class="ico" data-ic="tv" data-ics="18"></span><span class="tx">客厅 TV 模式<small>10 英尺大字与方向键遥控焦点（快捷键 Shift+T）</small></span><button class="sw" role="switch" aria-checked="false" id="tvModeSw" aria-label="客厅 TV 模式"></button></div>
+            <div class="li" id="landFullRow"><span class="ico" data-ic="full" data-ics="18"></span><span class="tx">手机横屏自动全屏<small>在手机上播放时横屏自动切换全屏体验</small></span><button class="sw" role="switch" aria-checked="false" id="landFullSw" aria-label="手机横屏自动全屏"></button></div>
             <div class="li" id="notifyUpdatesRow"><span class="ico" data-ic="bell" data-ics="18"></span><span class="tx">新剧更新桌面通知<small>发现追更、片库上新或想看到片时发送系统提醒</small></span><button class="sw" role="switch" aria-checked="false" id="notifyUpdatesSw" aria-label="新剧更新桌面通知"></button></div>
             <div class="li" id="homeLayoutRow"><span class="ico" data-ic="sliders" data-ics="18"></span><span class="tx">自定义首页与频道<small>调整首页区块顺序、隐藏不常看的区块或顶栏频道</small></span><button type="button" class="ghost sm" data-home-layout="1">设置</button></div>
             <div class="li" id="launchModeRow" hidden><span class="ico" data-ic="tv" data-ics="18"></span><span class="tx">窗口模式<small>切换默认启动方式，或用 Chrome / Edge 无地址栏独立窗口打开</small></span><span class="inline"><span class="segc" role="group" aria-label="默认启动方式"><button type="button" data-launch-mode="native" aria-pressed="true">原生软件</button><button type="button" data-launch-mode="browser_app" aria-pressed="false">浏览器模式</button></span><button type="button" class="ghost sm" id="openBrowserAppBtn">浏览器窗口打开</button></span></div>
@@ -323,6 +328,10 @@
             <h3>家庭</h3>
             <a class="li" href="#/admin/users" data-lite-off="invites"><span class="ico" data-ic="up" data-ics="18"></span><span class="tx">家人和邀请</span><em>›</em></a>
             <a class="li" href="#/admin"><span class="ico" data-ic="shield" data-ics="18"></span><span class="tx">管理<small data-lite-text="adminSub">用户、设备、频道表、节目单</small></span><em>›</em></a>
+          </div>
+          <div class="list" id="shortcutsList">
+            <h3>iOS 快捷指令与 PWA 快捷入口</h3>
+            <div id="shortcutsCard" class="sc-card"></div>
           </div>
           <div class="list">
             <h3>关于</h3>
@@ -471,6 +480,7 @@
     <div class="pcbox" id="pcBox" tabindex="0" aria-label="画面：空格或 K 暂停，左右键快退快进 5 秒，J L 快退快进 10 秒，上下键音量，M 静音，F 全屏，P 画中画，C 字幕，N 下一集，&lt; &gt; 调速度，数字键跳到几成，问号看全部快捷键">
       <video id="watchVideo" playsinline></video>
       <div class="pcdim" id="pcDim" aria-hidden="true"></div>
+      <div class="pcparty-danmu" id="pcPartyDanmu" aria-hidden="true"></div>
       <div class="pcsub2" id="pcSub2" hidden></div>
       <button type="button" class="pcpipnote" id="pcPipNote" hidden>正在画中画里放 · 点这里放回来</button>
       <!-- 换台时：上一台最后的画面停在这里，盖着「正在切换…」，新的台出画面时收起（console.js 的 switching） -->
@@ -522,6 +532,7 @@
         <button class="iconbtn" id="watchPrevCh" title="上一台（Shift+N）" aria-label="上一台" data-ic="prev" data-ics="16"></button>
         <button class="iconbtn" id="watchNextCh" title="下一台（N）" aria-label="下一台" data-ic="next" data-ics="16"></button>
         <button class="iconbtn" id="pcFavBtn" title="收藏视频" aria-label="收藏视频" aria-pressed="false" data-ic="star" data-ics="16"></button>
+        <button class="iconbtn pcparty-btn" id="pcPartyBtn" title="一起看（同步观影房）" aria-label="一起看" aria-haspopup="dialog"><span data-ic="users" data-ics="16"></span><b class="pcparty-badge" id="pcPartyBadge" hidden>0</b></button>
         <button class="iconbtn" id="pcKeysBtn" title="快捷键（?）" aria-label="快捷键" aria-haspopup="dialog" data-ic="keys" data-ics="16"></button>
         <button class="iconbtn" id="watchBig" title="放大 / 侧栏（T）" aria-label="放大" data-ic="expand" data-ics="16"></button>
         <button class="iconbtn" id="watchClose" title="关闭" aria-label="关闭" data-ic="x" data-ics="16"></button>
@@ -701,6 +712,24 @@
     <div class="grab" aria-hidden="true"></div>
     <div class="shh"><div style="flex:1;min-width:0"><h2 id="subSearchTitle">在线搜索字幕</h2><p class="hint" id="subSearchSub">搜索并挂载主字幕或双语副字幕</p></div><button class="iconbtn" data-close aria-label="关闭" data-ic="x" data-ics="18"></button></div>
     <div class="shb" id="subSearchBody"></div>
+  </div>
+
+  <div id="vaultSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="vaultSheetTitle" hidden>
+    <div class="grab" aria-hidden="true"></div>
+    <div class="shh"><div style="flex:1;min-width:0"><h2 id="vaultSheetTitle">私密片库保险箱</h2><p class="hint" id="vaultSheetSub">PIN 码或 Touch ID 解锁私密内容</p></div><button class="iconbtn" data-close aria-label="关闭" data-ic="x" data-ics="18"></button></div>
+    <div class="shb" id="vaultSheetBody"></div>
+  </div>
+
+  <div id="partySheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="partySheetTitle" hidden>
+    <div class="grab" aria-hidden="true"></div>
+    <div class="shh"><div style="flex:1;min-width:0"><h2 id="partySheetTitle">一起看 · 同步观影房</h2><p class="hint" id="partySheetSub">创建房间或输入 6 位房号，局域网多设备同步播放</p></div><button class="iconbtn" data-close aria-label="关闭" data-ic="x" data-ics="18"></button></div>
+    <div class="shb" id="partySheetBody"></div>
+  </div>
+
+  <div id="photoFrameOverlay" class="pf-overlay" role="dialog" aria-modal="true" aria-label="海报数字相框" hidden>
+    <button type="button" class="iconbtn pf-close" id="pfCloseBtn" aria-label="关闭相框" data-ic="x" data-ics="20"></button>
+    <img id="pfFullImg" alt="">
+    <div class="pf-caption"><b id="pfFullTitle"></b><span id="pfFullIdx"></span></div>
   </div>
 
   <div id="modal" role="dialog" aria-modal="true" hidden></div>
