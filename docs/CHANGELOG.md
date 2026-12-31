@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.5.8
+
+- **Stats for Nerds HUD (`Shift+D`)** (`server/relay/assets/console.*`, `tests/console_combo23_test.mjs`). Added a compact monospace overlay (`#pcStatsHud`) inside the player showing live resolution, buffered duration, dropped/total frames, playback rate, volume, and mode/quality (refreshed every second, power-save aware, toggled via `Shift+D`, `#pcFx`, or `Cmd+K`).
+- **Custom keymap & high-contrast mode** (`server/relay/assets/console.*`). Added `#keyMapSheet` for interactive click-to-rebind shortcut customization and reset (`localStorage["rootv.keyMap"]`), plus a high-contrast accessibility toggle (`rootv.contrast`) strengthening borders, label contrast, and `:focus-visible` outlines in both dark and light themes.
+- **Lazy zero-dependency English i18n bundle** (`server/relay/assets/console-i18n.js`, `server/relay/console.py`, `server/relay/assets/sw.js`, `tests/console_i18n_test.mjs`). Added a 237-entry Chinese-to-English UI dictionary loaded only when switching to English, supporting lossless live `en`/`zh` round-trip toggling via `WeakMap` caching and cached in `sw.js`.
+- **Full-stack E2E smoke test & suite expansion** (`tools/smoke_e2e.py`, `tests/test_smoke_e2e.py`, `tools/run_tests.py`). Added an isolated zero-network 24-check E2E smoke runner spanning M1–M10 endpoints and security guards, added all M2–M10 test modules to `--fast`, and replaced the Webhook placeholder string in `console.html` so full `unittest discover` (3,219 Python tests) and all 54 Node tests pass cleanly.
+
 ## v0.5.7
 
 - **SSRF-safe Webhook alerts** (`server/relay/webhooks.py`, `server/relay/web.py`, `console.*`, `tests/test_relay_m9_webhooks_backup.py`). Added admin-only `secrets/webhooks.json` (`0o700`/`0o600` atomic writes, masked URL display only) enforcing HTTPS and global-IP DNS validation (blocking loopback/private/link-local/mapped IPs, DNS rebinding, and redirects) with `generic / discord / telegram / bark` formatters and a test button.

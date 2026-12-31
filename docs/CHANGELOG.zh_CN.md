@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.5.8
+
+- **视频技术信息面板（`Shift+D`）**（`server/relay/assets/console.*`、`tests/console_combo23_test.mjs`）。在播放器内新增紧凑等宽浮层 `#pcStatsHud`，每秒实时刷新分辨率、缓存秒数、丢帧/总帧、倍速、音量与模式/清晰度；支持 `#pcFx` 与 `⌘K` 面板切换，节能模式自动禁用背景模糊。
+- **自定义快捷键与高对比度无障碍模式**（`server/relay/assets/console.*`）。新增 `#keyMapSheet` 支持交互式按键重绑与一键恢复默认（持久化至 `localStorage["rootv.keyMap"]`）；新增 `高对比度模式` 开关（深浅色均提供高对比边框、文字与 `:focus-visible` 焦点环）。
+- **懒加载零依赖英文语言包**（`server/relay/assets/console-i18n.js`、`server/relay/console.py`、`server/relay/assets/sw.js`、`tests/console_i18n_test.mjs`）。内置 237 条中英 UI 词典并仅在切换为 English 时按需加载，支持无刷新往返恢复简体中文（`WeakMap` 缓存原文，跳过脚本/样式/输入/代码块），并接入 `sw.js` 离线壳缓存。
+- **全链路端到端冒烟脚本与测试集扩充**（`tools/smoke_e2e.py`、`tests/test_smoke_e2e.py`、`tools/run_tests.py`）。新增隔离临时目录的 24 项零外网 E2E 冒烟检查（覆盖 M1–M10 全接口与安全防护），将全部 M2–M10 测试并入 `--fast` 测试集；同时修复 `console.html` 中 Webhook 输入框占位符含 `https://` 触发的零外链断言（全量 3,219 个 Python 用例与 54 个 Node 用例全部通过）。
+
 ## v0.5.7
 
 - **Webhook 告警通知（防 SSRF）**（`server/relay/webhooks.py`、`server/relay/web.py`、`console.*`、`tests/test_relay_m9_webhooks_backup.py`）。新增管理员专属 `secrets/webhooks.json`（`0o700`/`0o600` 原子写入、响应仅回显掩码域名）；强制 HTTPS 与公网 IP 解析校验（拒绝内网/回环/链路本地/IPv4 映射及 DNS 重绑定，禁用重定向），支持 generic / Discord / Telegram / Bark 模板与连通性测试。
