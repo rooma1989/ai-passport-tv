@@ -45,6 +45,7 @@ from . import detail
 from . import health
 from . import pcremote
 from . import platlive
+from . import subtools
 from .resp_cache import ResponseCache
 from .clipper import ClipManager
 from .companion import CompanionStore
@@ -3393,6 +3394,182 @@ def _combo9_unwrap(result) -> tuple[dict, int]:
     return {"ok": True, "data": result}, 200
 
 
+_HANDOFF_MAX_AGE_S = 86400.0
+_HANDOFF_MIN_POS_S = 10.0
+_HANDOFF_UID_RE = re.compile(r"^[A-Za-z0-9_@+-]{1,128}$")
+
+
+def _handoff_sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _handoff_float(value) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    num = float(value)
+    if num != num or num in (float("inf"), float("-inf")):
+        return 0.0
+    return num
+
+
+def _handoff_vault_hidden_hashes(relay: Relay, uid: str) -> set[str]:
+    """读取该用户隐私保险箱中全部隐藏条目的 SHA-256 哈希（锁定状态下仍生效，且不解锁会话）。"""
+    vault = getattr(relay, "vault", None)
+    if vault is None:
+        return set()
+    hidden: set[str] = set()
+    hidden_fn = getattr(vault, "hidden_hashes", None)
+    if callable(hidden_fn):
+        try:
+            raw_hashes = hidden_fn(uid, "__handoff__")
+            if isinstance(raw_hashes, (list, tuple, set)):
+                for h in raw_hashes:
+                    if isinstance(h, str) and len(h) == 64:
+                        hidden.add(h)
+        except (VaultError, ValueError):
+            pass
+    # pcremote 状态中不保留 key，补充比对保险箱文件的 key/title 哈希，防止锁定条目经标题泄漏。
+    vault_root = getattr(vault, "root", None)
+    if vault_root is not None and _HANDOFF_UID_RE.fullmatch(uid):
+        target = Path(vault_root) / f"{uid}.json"
+        try:
+            if target.is_file():
+                raw = json.loads(target.read_text(encoding="utf-8"))
+            else:
+                raw = None
+        except (OSError, ValueError):
+            raw = None
+        if isinstance(raw, dict):
+            raw_items = raw.get("items")
+            if isinstance(raw_items, list):
+                for item in raw_items:
+                    if not isinstance(item, dict):
+                        continue
+                    for field in ("key", "title"):
+                        val = str(item.get(field) or "").strip()
+                        if val:
+                            hidden.add(_handoff_sha256(val))
+    return hidden
+
+
+def _handoff_is_hidden(hidden: set[str], candidates) -> bool:
+    if not hidden:
+        return False
+    for raw in candidates:
+        val = str(raw or "").strip()
+        if val and _handoff_sha256(val) in hidden:
+            return True
+    return False
+
+
+def _handoff_latest(relay: Relay, caller: Caller, current_client: str = "") -> dict | None:
+    uid = _pc_user_key(caller)
+    hidden = _handoff_vault_hidden_hashes(relay, uid)
+    now = float(relay.clock())
+    current = str(current_client or "").strip()
+
+    bridge = getattr(relay, "pc_remote", None)
+    if bridge is not None:
+        status = bridge.status(uid)
+        clients = status.get("clients") if isinstance(status, dict) else None
+        for entry in (clients if isinstance(clients, list) else ()):
+            if not isinstance(entry, dict) or not entry.get("online", True):
+                continue
+            cid = str(entry.get("id") or "").strip()
+            if current and cid == current:
+                continue
+            st = entry.get("state") if isinstance(entry.get("state"), dict) else {}
+            playing = bool(st.get("playing"))
+            title = str(st.get("title") or "").strip()
+            pos = _handoff_float(st.get("position"))
+            if not (playing or (title and pos > 0)):
+                continue
+            channel = str(st.get("channel") or "").strip()
+            site = str(st.get("site") or "").strip()
+            subtitle = str(st.get("subtitle") or "").strip()
+            dur = _handoff_float(st.get("duration"))
+            updated_at = _handoff_float(st.get("updated_at")) or now
+            cand_key = str(st.get("key") or channel or "").strip()
+            if _handoff_is_hidden(hidden, (
+                cand_key,
+                f"lib:{cand_key}" if cand_key and not cand_key.startswith("lib:") else "",
+                cand_key[4:] if cand_key.startswith("lib:") else "",
+                channel,
+                title,
+                f"v:{site}:{cand_key}" if site and cand_key else "",
+            )):
+                continue
+            return {
+                "source": "peer",
+                "client_id": cid,
+                "device_name": str(entry.get("name") or ("手机" if entry.get("kind") == "phone" else "这台电脑")),
+                "title": title,
+                "subtitle": subtitle,
+                "position": round(max(0.0, pos), 1),
+                "duration": round(max(0.0, dur), 1),
+                "key": cand_key,
+                "channel": channel,
+                "site": site,
+                "updated_at": updated_at,
+            }
+
+    progress = getattr(relay, "pc_progress", None)
+    if progress is not None and caller.user is not None:
+        for key, rec in progress.rows(caller.user):
+            if not isinstance(rec, dict):
+                continue
+            updated_at = _handoff_float(rec.get("at") or rec.get("updated_at"))
+            if updated_at <= 0 or (now - updated_at) > _HANDOFF_MAX_AGE_S:
+                continue
+            pos = _handoff_float(rec.get("position"))
+            if pos < _HANDOFF_MIN_POS_S:
+                continue
+            dur = _handoff_float(rec.get("duration"))
+            raw_done = rec.get("done")
+            if raw_done is True:
+                continue
+            done_set = (
+                {str(x) for x in raw_done if isinstance(x, str)}
+                if isinstance(raw_done, (list, tuple, set))
+                else set()
+            )
+            bvid = str(rec.get("bvid") or "").strip()
+            if bvid and bvid in done_set:
+                continue
+            if key.startswith("lib:") and key[4:] in done_set:
+                continue
+            if dur > 0 and pos >= dur - min(home.PROGRESS_END_S, dur * 0.1):
+                continue
+            title = str(rec.get("title") or rec.get("name") or "").strip()
+            channel = str(rec.get("channel") or "").strip()
+            site = str(rec.get("site") or "").strip()
+            subtitle = str(rec.get("subtitle") or rec.get("name") or "").strip()
+            if _handoff_is_hidden(hidden, (
+                key,
+                key[4:] if key.startswith("lib:") else "",
+                channel,
+                title,
+                bvid,
+                f"v:{site}:{bvid}" if site and bvid else "",
+            )):
+                continue
+            return {
+                "source": "progress",
+                "client_id": "",
+                "device_name": str(rec.get("device") or home.PC_NAME),
+                "title": title,
+                "subtitle": subtitle,
+                "position": round(max(0.0, pos), 1),
+                "duration": round(max(0.0, dur), 1),
+                "key": key,
+                "channel": channel,
+                "site": site,
+                "updated_at": updated_at,
+            }
+
+    return None
+
+
 def _companion_library_items(relay: Relay) -> list[dict]:
     library = getattr(relay, "library", None)
     if library is None:
@@ -4132,6 +4309,9 @@ def _manage_handler(relay: Relay):
                     self._json({"ok": True, "items": list(items)})
                 except (VaultError, PermissionError) as error:
                     self._json({"ok": False, "error": str(error) or "保险箱已锁定"}, getattr(error, "status", 403))
+            elif path == "/api/handoff/latest" and not caller.guest:
+                current_client = self._query().get("client") or ""
+                self._json({"ok": True, "handoff": _handoff_latest(relay, caller, current_client)})
             elif path == "/api/watchparty/poll" and relay.watchparty is not None and not caller.guest:
                 q = self._query()
                 code = (q.get("code") or "").strip()
@@ -4617,6 +4797,27 @@ def _manage_handler(relay: Relay):
                     self._json({"ok": False, "error": str(error)}, 400)
                     return
                 self._json(ans)
+                return
+            if path == "/api/subs/transform":
+                if caller.guest:
+                    self._not_found()
+                    return
+                body = self._body(limit=subtools.MAX_SUB_BYTES + 16384)
+                if body is None:
+                    self._json({"ok": False, "error": "请求格式不对"}, 400)
+                    return
+                try:
+                    data = subtools.transform_subtitle(
+                        body.get("content"),
+                        t2s_enabled=bool(body.get("t2s")),
+                        offset_sec=body.get("offset_sec", 0.0),
+                        fmt=body.get("format", "srt"),
+                        filename=body.get("filename", "subtitle"),
+                    )
+                except ValueError as error:
+                    self._json({"ok": False, "error": str(error)}, 400)
+                    return
+                self._json(data)
                 return
             body = self._body()
             if body is None:
