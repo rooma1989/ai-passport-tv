@@ -623,16 +623,39 @@ function applyRemoteTheme(theme) {
   }
 })();
 
+const REMOTE_ETAG_CACHE = new Map();
+function clearRemoteEtagCache() { REMOTE_ETAG_CACHE.clear(); }
 async function call(method, path, body) {
   const options = { method, credentials: "same-origin", headers: {} };
+  const isGet = method === "GET" && body === undefined;
+  if (isGet && REMOTE_ETAG_CACHE.has(path)) {
+    options.headers["If-None-Match"] = REMOTE_ETAG_CACHE.get(path).etag;
+  }
   if (body !== undefined) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
   }
   const response = await fetch(path, options);
   if (response.status === 404) {
+    clearRemoteEtagCache();
     $("gate").className = "gate on";
     throw new Error("登录已失效");
+  }
+  if (isGet && response.status === 304 && REMOTE_ETAG_CACHE.has(path)) {
+    return JSON.parse(REMOTE_ETAG_CACHE.get(path).raw);
+  }
+  if (isGet && response.status === 200) {
+    const etag = response.headers && response.headers.get ? response.headers.get("ETag") : "";
+    if (etag) {
+      const raw = await response.text();
+      if (REMOTE_ETAG_CACHE.has(path)) REMOTE_ETAG_CACHE.delete(path);
+      else if (REMOTE_ETAG_CACHE.size >= 16) {
+        const oldest = REMOTE_ETAG_CACHE.keys().next().value;
+        if (oldest !== undefined) REMOTE_ETAG_CACHE.delete(oldest);
+      }
+      REMOTE_ETAG_CACHE.set(path, { etag, raw });
+      return JSON.parse(raw);
+    }
   }
   return response.json();
 }
@@ -2161,6 +2184,7 @@ $("logoutOthers").onclick = () => busy($("logoutOthers"), async () => {
 $("logout").onclick = () => busy($("logout"), async () => {
   if (!confirm(liteSay("logoutAsk", "退出登录？这台手机上的遥控就打不开了。要再用，得让已登录的手机或电脑「让手机登录」，或用新的邀请链接。"))) return;
   await call("POST", "api/logout", {});
+  clearRemoteEtagCache();
   clearTimeout(timer);
   try { history.replaceState(null, "", location.pathname); } catch (error) {}
   $("gateText").textContent = liteSay("loggedOut", "已经退出登录。要再用遥控，请让已登录的手机或电脑「让手机登录」，或向管理员要一个邀请链接。");

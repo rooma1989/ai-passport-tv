@@ -4267,7 +4267,9 @@ function openFailed() {
   if (!watching) $("pcwin").hidden = true;
 }
 // 不管哪种播放器，出画面了就收起遮罩和封面。
-$("watchVideo").addEventListener("playing", () => { if (watching) { switched(); checkAutoSkip(); } });
+$("watchVideo").addEventListener("playing", () => { if (watching) { switched(); checkAutoSkip(); } notifyMacPlaybackSleep(true); });
+$("watchVideo").addEventListener("pause", () => { notifyMacPlaybackSleep(false); });
+$("watchVideo").addEventListener("ended", () => { notifyMacPlaybackSleep(false); });
 $("watchVideo").addEventListener("canplay", () => {
   if (!watching) return;
   const v = $("watchVideo");
@@ -5045,7 +5047,7 @@ function renderPc() {
   $("pcSubs").classList.toggle("on", subs.n >= 0 || (!!subs.extName && subs.n === -2) || pcSub2.cues.length > 0);
   if ($("pcFx")) {
     $("pcFx").hidden = watching.kind !== "video" && !audioFxEnabled();
-    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(loadVideoFx()) || pcAb.a != null || pcAb.b != null || pcSleep.mode !== "off");
+    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(loadVideoFx()) || pcAb.a != null || pcAb.b != null || pcSleep.mode !== "off" || pcTransform.rot !== 0 || pcTransform.flipH);
   }
   if ($("pcMark")) {
     $("pcMark").hidden = !pcMediaKey();
@@ -5730,6 +5732,39 @@ function buildSubsMenu(menu) {
   }
   menu.appendChild(szRow);
 
+  const curSubStyle = loadSubStyle();
+  const scLbl = el("div"); scLbl.className = "pcmenu-label"; scLbl.textContent = "字幕配色"; menu.appendChild(scLbl);
+  const scRow = el("div"); scRow.className = "pcmenu-row";
+  for (const [id, lbl] of SUB_COLORS) {
+    const b = el("button");
+    b.type = "button";
+    b.textContent = lbl;
+    b.setAttribute("aria-pressed", String(curSubStyle.color === id));
+    b.onclick = () => {
+      const latest = loadSubStyle();
+      applySubStyle(id, latest.bg, true);
+      for (const other of scRow.querySelectorAll("button")) other.setAttribute("aria-pressed", String(other === b));
+    };
+    scRow.appendChild(b);
+  }
+  menu.appendChild(scRow);
+
+  const sbgLbl = el("div"); sbgLbl.className = "pcmenu-label"; sbgLbl.textContent = "底框浓度"; menu.appendChild(sbgLbl);
+  const sbgRow = el("div"); sbgRow.className = "pcmenu-row";
+  for (const [id, lbl] of SUB_BGS) {
+    const b = el("button");
+    b.type = "button";
+    b.textContent = lbl;
+    b.setAttribute("aria-pressed", String(curSubStyle.bg === id));
+    b.onclick = () => {
+      const latest = loadSubStyle();
+      applySubStyle(latest.color, id, true);
+      for (const other of sbgRow.querySelectorAll("button")) other.setAttribute("aria-pressed", String(other === b));
+    };
+    sbgRow.appendChild(b);
+  }
+  menu.appendChild(sbgRow);
+
   const sep4 = el("div"); sep4.className = "pcmenu-sep"; menu.appendChild(sep4);
   const sub2Lbl = el("div"); sub2Lbl.className = "pcmenu-label";
   sub2Lbl.textContent = pcSub2.name ? "双语副字幕（" + pcSub2.name + "）" : "双语副字幕";
@@ -5963,6 +5998,7 @@ function applySubsSize(sz) {
   for (const [id] of SUBS_SIZES) win.classList.toggle("subs-" + id, id === valid);
 }
 applySubsSize(loadSubsSize());
+{ const s = loadSubStyle(); applySubStyle(s.color, s.bg, false); }
 function subsTextTrack() {
   // 只建一次（addTextTrack 建的轨删不掉）：换片、换字幕时清空它的字幕。
   if (!subsTrack) subsTrack = $("watchVideo").addTextTrack("subtitles", "字幕", "zh");
@@ -6527,6 +6563,71 @@ function remoteNormalizeTheme(v) {
 }
 // ---- 组合11纯函数到此 ----
 
+// ---- 组合12纯函数（tests/console_combo12_test.mjs 截出这一段单独测）----
+function buildVideoTransform(rotDeg, flipH) {
+  const deg = ((Math.round((Number(rotDeg) || 0) / 90) * 90) % 360 + 360) % 360;
+  const parts = [];
+  if (deg !== 0) parts.push(`rotate(${deg}deg)`);
+  if (flipH) parts.push("scaleX(-1)");
+  return parts.join(" ");
+}
+function normalizeSubStyle(color, bg) {
+  const c = ["white", "yellow", "cyan"].includes(color) ? color : "white";
+  const b = ["none", "soft", "solid"].includes(bg) ? bg : "soft";
+  return { color: c, bg: b };
+}
+function healthLevelLabel(level) {
+  if (level === "ok") return "正常";
+  if (level === "warn") return "注意";
+  if (level === "bad") return "异常";
+  return "未知";
+}
+// ---- 组合12纯函数到此 ----
+
+// ---- Combo 12 运行时：画面变换、字幕配色/底框、macOS 防休眠桥 ----
+const SUB_COLORS = [["white", "白"], ["yellow", "暖黄"], ["cyan", "冰蓝"]];
+const SUB_BGS = [["none", "透明"], ["soft", "柔和"], ["solid", "浓黑"]];
+const pcTransform = { rot: 0, flipH: false };
+function syncPcFxActive() {
+  if ($("pcFx") && watching) {
+    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(loadVideoFx()) || pcAb.a != null || pcAb.b != null || pcSleep.mode !== "off" || pcTransform.rot !== 0 || pcTransform.flipH);
+  }
+}
+function applyPcTransform() {
+  const v = $("watchVideo");
+  if (v) v.style.transform = buildVideoTransform(pcTransform.rot, pcTransform.flipH);
+  syncPcFxActive();
+}
+function resetPcTransform() {
+  pcTransform.rot = 0;
+  pcTransform.flipH = false;
+  const v = $("watchVideo");
+  if (v) v.style.transform = "";
+  syncPcFxActive();
+}
+function loadSubStyle() {
+  return normalizeSubStyle(lsGet("rootv.subColor", "white"), lsGet("rootv.subBg", "soft"));
+}
+function applySubStyle(color, bg, persist) {
+  const norm = normalizeSubStyle(color, bg);
+  if (persist) {
+    lsSet("rootv.subColor", norm.color);
+    lsSet("rootv.subBg", norm.bg);
+  }
+  const win = $("pcwin");
+  if (!win) return norm;
+  for (const [id] of SUB_COLORS) win.classList.toggle("subc-" + id, id === norm.color);
+  for (const [id] of SUB_BGS) win.classList.toggle("subbg-" + id, id === norm.bg);
+  return norm;
+}
+function notifyMacPlaybackSleep(active) {
+  try {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rootvWindow) {
+      window.webkit.messageHandlers.rootvWindow.postMessage({ action: "playbackSleep", active: !!active });
+    }
+  } catch (_) {}
+}
+
 // ---- Combo 11 运行时：播放器定时休眠 + 渐弱淡出 ----
 const pcSleep = { mode: "off", endsAt: 0, savedVol: null, timer: 0, minutes: 0 };
 function syncPcSleepTag() {
@@ -6538,7 +6639,7 @@ function syncPcSleepTag() {
     tag.textContent = label ? "🌙 " + label : "";
   }
   if ($("pcFx") && watching) {
-    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(loadVideoFx()) || pcAb.a != null || pcAb.b != null || pcSleep.mode !== "off");
+    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(loadVideoFx()) || pcAb.a != null || pcAb.b != null || pcSleep.mode !== "off" || pcTransform.rot !== 0 || pcTransform.flipH);
   }
 }
 function clearPcSleepTimer(restoreVol = true) {
@@ -6658,7 +6759,7 @@ function applyVideoFx(cfg, persist) {
   const v = $("watchVideo");
   if (v) v.style.filter = buildVideoFilter(clean);
   if ($("pcFx") && watching) {
-    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(clean) || pcAb.a != null || pcAb.b != null || pcSleep.mode !== "off");
+    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(clean) || pcAb.a != null || pcAb.b != null || pcSleep.mode !== "off" || pcTransform.rot !== 0 || pcTransform.flipH);
   }
   return clean;
 }
@@ -6784,6 +6885,7 @@ function resetPcCombo7State() {
   pcMarksSig = "";
   pcAb = { a: null, b: null };
   clearSub2();
+  resetPcTransform();
   renderPcMarks();
   renderPcAb();
 }
@@ -7097,6 +7199,36 @@ function buildFxMenu(menu) {
     const next = applyVideoFx(VIDEO_FX_DEFAULT, true);
     syncSliders(next);
   };
+
+  const sepTf = el("div"); sepTf.className = "pcmenu-sep"; menu.appendChild(sepTf);
+  const tfLbl = el("div"); tfLbl.className = "pcmenu-label"; tfLbl.textContent = "画面变换"; menu.appendChild(tfLbl);
+  const tfRow = el("div"); tfRow.className = "pcmenu-row";
+  const rotBtns = [];
+  for (const deg of [0, 90, 180, 270]) {
+    const b = el("button");
+    b.type = "button";
+    b.textContent = deg + "°";
+    b.dataset.rot = String(deg);
+    b.setAttribute("aria-pressed", String(pcTransform.rot === deg));
+    b.onclick = () => {
+      pcTransform.rot = deg;
+      applyPcTransform();
+      for (const other of rotBtns) other.setAttribute("aria-pressed", String(other === b));
+    };
+    rotBtns.push(b);
+    tfRow.appendChild(b);
+  }
+  const flipBtn = el("button");
+  flipBtn.type = "button";
+  flipBtn.textContent = "水平镜像";
+  flipBtn.setAttribute("aria-pressed", String(pcTransform.flipH));
+  flipBtn.onclick = () => {
+    pcTransform.flipH = !pcTransform.flipH;
+    applyPcTransform();
+    flipBtn.setAttribute("aria-pressed", String(pcTransform.flipH));
+  };
+  tfRow.appendChild(flipBtn);
+  menu.appendChild(tfRow);
 
   if (watching && watching.seekable) {
     const sep2 = el("div"); sep2.className = "pcmenu-sep"; menu.appendChild(sep2);
@@ -8360,8 +8492,10 @@ function stopWatch() {
   closeDocPip();
   closeCanvasPip();
   watching = null;
+  notifyMacPlaybackSleep(false);
   clearPcSleepTimer(true);
   resetPcCombo7State();
+  resetPcTransform();
   applyPcBright(1);
   if ($("watchVideo")) $("watchVideo").style.filter = "";
   pushNowPlaying(true);
@@ -22174,6 +22308,21 @@ function cmdkBuildItems() {
   if (!guest) {
     push({ group: "快捷操作", icon: "chart", title: "导出观影报告", subtitle: "前往观影统计查看并导出报告", keywords: "stats report export 统计 报告 导出", run: () => { location.hash = "#/lib/stats"; } });
   }
+  push({
+    group: "快捷操作",
+    icon: "shield",
+    title: "系统健康体检",
+    subtitle: "检查磁盘空间、数据库、备份与片库状态",
+    keywords: "health check 体检 健康 诊断 磁盘 数据库",
+    run: () => {
+      location.hash = "#/settings/general";
+      setTimeout(() => {
+        loadHealthSummary();
+        const row = $("healthRow");
+        if (row) row.scrollIntoView({ behavior: isPowerSave() ? "instant" : "smooth", block: "center" });
+      }, 140);
+    },
+  });
 
   // 快速导航
   const navs = [
@@ -22449,6 +22598,54 @@ window.addEventListener("rootv-system-lock", () => {
     }
   });
 }
+
+// ---- Combo 12: #4 设置页系统健康体检卡片 ----
+let healthBusy = false;
+function renderHealthSummary(payload) {
+  const box = $("healthBox");
+  if (!box) return;
+  box.hidden = false;
+  if (!payload || payload.ok === false) {
+    box.innerHTML = `<div class="health-head"><span class="health-dot bad"></span><b>体检失败</b><small>${esc((payload && payload.error) || "无法读取系统健康状态")}</small></div>`;
+    return;
+  }
+  const rawLevel = payload.level || payload.status || payload.overall || "unknown";
+  const level = (rawLevel === "ok" || rawLevel === "warn" || rawLevel === "bad") ? rawLevel : "unknown";
+  const badge = healthLevelLabel(level);
+  const checkedAt = payload.checked_at || payload.updated_at || "";
+  const checks = Array.isArray(payload.checks) ? payload.checks : [];
+  const headHtml = `<div class="health-head"><span class="health-dot ${esc(level)}"></span><b>总体状态：${esc(badge)}</b>${checkedAt ? `<small>${esc(String(checkedAt))}</small>` : ""}</div>`;
+  const rowsHtml = checks.map((c) => {
+    const cl = (c && (c.level || c.status)) || "unknown";
+    const norm = (cl === "ok" || cl === "warn" || cl === "bad") ? cl : "unknown";
+    const label = (c && (c.label || c.name || c.title || c.id)) || "检查项";
+    const detail = (c && (c.detail || c.message || c.summary || c.value)) || "";
+    return `<div class="health-item"><span class="health-dot ${esc(norm)}"></span><span class="health-name">${esc(String(label))}</span><span class="health-val">${esc(detail ? String(detail) : healthLevelLabel(norm))}</span><span class="health-tag ${esc(norm)}">${esc(healthLevelLabel(norm))}</span></div>`;
+  }).join("");
+  box.innerHTML = headHtml + (rowsHtml ? `<div class="health-list">${rowsHtml}</div>` : `<div class="health-empty">暂无明细检查项</div>`);
+}
+async function loadHealthSummary() {
+  if (healthBusy) return;
+  const btn = $("healthCheckBtn");
+  const box = $("healthBox");
+  healthBusy = true;
+  if (btn) { btn.disabled = true; btn.textContent = "体检中…"; }
+  if (box) {
+    box.hidden = false;
+    box.innerHTML = `<div class="health-head"><span class="health-dot"></span><b>正在检查系统状态…</b></div>`;
+  }
+  try {
+    const res = await call("GET", "api/health/summary");
+    renderHealthSummary(res);
+  } catch (error) {
+    if (error instanceof SignedOut) signedOut();
+    else renderHealthSummary({ ok: false, error: (error && error.message) || "网络不通" });
+  } finally {
+    healthBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = "一键体检"; }
+  }
+}
+if ($("healthCheckBtn")) $("healthCheckBtn").addEventListener("click", () => { loadHealthSummary(); });
 
 // ======================================================================= 开始
 

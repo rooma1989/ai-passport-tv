@@ -3288,6 +3288,101 @@ body:has(:-webkit-full-screen) #scrollTopBtn { display: none !important; }
   backdrop-filter: none;
 }
 
+/* ==== Combo 12: 字幕配色与底框浓度 ==== */
+#pcwin.subc-white video::cue, #pcwin.subc-white #pcSub2 { color: #ffffff; }
+#pcwin.subc-yellow video::cue, #pcwin.subc-yellow #pcSub2 { color: #ffe066; }
+#pcwin.subc-cyan video::cue, #pcwin.subc-cyan #pcSub2 { color: #7dd3fc; }
+#pcwin.subbg-none video::cue, #pcwin.subbg-none #pcSub2 {
+  background: transparent;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, .95), 0 0 2px rgba(0, 0, 0, .95);
+}
+#pcwin.subbg-soft video::cue, #pcwin.subbg-soft #pcSub2 { background: rgba(0, 0, 0, .55); }
+#pcwin.subbg-solid video::cue, #pcwin.subbg-solid #pcSub2 { background: rgba(0, 0, 0, .9); }
+
+/* ==== Combo 12: 设置页系统健康体检卡片 ==== */
+.health-box {
+  margin: 0 14px 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .04);
+  border: 1px solid rgba(255, 255, 255, .09);
+  display: grid;
+  gap: 8px;
+}
+.health-box[hidden] { display: none; }
+.health-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--label, #f5f5f7);
+}
+.health-head small {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--label2, rgba(235, 235, 245, .62));
+}
+.health-list {
+  display: grid;
+  gap: 6px;
+}
+.health-item {
+  display: grid;
+  grid-template-columns: 10px minmax(72px, auto) 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .035);
+  font-size: 12.5px;
+}
+.health-name { font-weight: 600; color: var(--label, #f5f5f7); white-space: nowrap; }
+.health-val { color: var(--label2, rgba(235, 235, 245, .72)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.health-empty { font-size: 12.5px; color: var(--label2, rgba(235, 235, 245, .6)); }
+.health-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(235, 235, 245, .4);
+  flex: none;
+}
+.health-dot.ok { background: #34d399; box-shadow: 0 0 0 3px rgba(52, 211, 153, .16); }
+.health-dot.warn { background: #fbbf24; box-shadow: 0 0 0 3px rgba(251, 191, 36, .16); }
+.health-dot.bad { background: #f87171; box-shadow: 0 0 0 3px rgba(248, 113, 113, .16); }
+.health-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(235, 235, 245, .82);
+  background: rgba(255, 255, 255, .08);
+}
+.health-tag.ok { color: #6ee7b7; background: rgba(52, 211, 153, .14); }
+.health-tag.warn { color: #fcd34d; background: rgba(251, 191, 36, .14); }
+.health-tag.bad { color: #fca5a5; background: rgba(248, 113, 113, .16); }
+
+:root[data-theme=light] .health-box {
+  background: rgba(0, 0, 0, .025);
+  border-color: rgba(0, 0, 0, .08);
+}
+:root[data-theme=light] .health-item {
+  background: rgba(255, 255, 255, .85);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .06);
+}
+:root[data-theme=light] .health-name,
+:root[data-theme=light] .health-head { color: #141416; }
+:root[data-theme=light] .health-val,
+:root[data-theme=light] .health-head small,
+:root[data-theme=light] .health-empty { color: rgba(20, 20, 22, .62); }
+:root[data-theme=light] .health-dot { background: rgba(20, 20, 22, .25); }
+:root[data-theme=light] .health-dot.ok { background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, .16); }
+:root[data-theme=light] .health-dot.warn { background: #d97706; box-shadow: 0 0 0 3px rgba(217, 119, 6, .16); }
+:root[data-theme=light] .health-dot.bad { background: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, .16); }
+:root[data-theme=light] .health-tag { color: rgba(20, 20, 22, .7); background: rgba(0, 0, 0, .06); }
+:root[data-theme=light] .health-tag.ok { color: #047857; background: rgba(16, 185, 129, .14); }
+:root[data-theme=light] .health-tag.warn { color: #b45309; background: rgba(245, 158, 11, .16); }
+:root[data-theme=light] .health-tag.bad { color: #b91c1c; background: rgba(239, 68, 68, .14); }
+
 
 
 
