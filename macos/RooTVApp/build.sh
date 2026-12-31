@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 OUT_DIR="$REPO_ROOT/build-macos"
-VERSION="0.5.6"
+VERSION="0.5.7"
 ICON_PATH="$REPO_ROOT/packaging/desktop/icons/rootv.icns"
 ARCH=""
 
@@ -54,7 +54,7 @@ fi
 
 NUMERIC_VERSION="${VERSION%%-*}"
 if [[ -z "$NUMERIC_VERSION" ]]; then
-    NUMERIC_VERSION="0.5.6"
+    NUMERIC_VERSION="0.5.7"
 fi
 
 mkdir -p "$OUT_DIR"
@@ -74,6 +74,7 @@ SWIFT_SOURCES=(
     "$SCRIPT_DIR/WebSniffWindowController.swift"
     "$SCRIPT_DIR/CNPlatformWindowController.swift"
     "$SCRIPT_DIR/PhoneQRWindowController.swift"
+    "$SCRIPT_DIR/SpotlightIndexer.swift"
 )
 
 echo "Compiling RooTV.app ($ARCH-apple-macosx12.0)..."
@@ -86,6 +87,8 @@ swiftc -O \
     -framework UserNotifications \
     -framework LocalAuthentication \
     -framework Security \
+    -framework CoreSpotlight \
+    -framework UniformTypeIdentifiers \
     -o "$MACOS_DIR/RooTV" \
     "${SWIFT_SOURCES[@]}"
 

@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.5.7
+
+- **Webhook 告警通知（防 SSRF）**（`server/relay/webhooks.py`、`server/relay/web.py`、`console.*`、`tests/test_relay_m9_webhooks_backup.py`）。新增管理员专属 `secrets/webhooks.json`（`0o700`/`0o600` 原子写入、响应仅回显掩码域名）；强制 HTTPS 与公网 IP 解析校验（拒绝内网/回环/链路本地/IPv4 映射及 DNS 重绑定，禁用重定向），支持 generic / Discord / Telegram / Bark 模板与连通性测试。
+- **macOS 全局 `⌘⇧K` 与 CoreSpotlight 索引**（`macos/RooTVApp/SpotlightIndexer.swift`、`AppDelegate.swift`、`MainWindowController.swift`、`build.sh`、`run_macos_app.sh`）。注册系统级 `⌘⇧K` 唤起命令面板；重建片库 Spotlight 索引前先清空旧域并严格排除隐藏/隐私保险箱条目（锁定时与登出时主动清空）。
+- **异地备份归档与差异对比**（`server/selfhost/backup.py`、`server/relay/web.py`、`console.*`）。新增 `diff_against_current()`（仅输出按分组的新增/变更/未变/移除计数，绝不暴露内容）与 `export_offsite()`（原子 `0o600` 写入指定本机/NAS 目录）；管理员接口 `GET /api/admin/backup/diff` 与 `POST /api/admin/backup/offsite` 已接入设置页。
+- **直播 2×2 四分屏（Multiview）**（`server/relay/assets/console.*`、`tests/console_combo22_test.mjs`）。新增 `#multiviewOverlay` 四分屏同看，每个画面独立管理 `api/watch` / `api/watch/stop` 会话、点击切换单路发声（静音其余三路）、双击或按钮放大单画面，且零默认 `<video>` `filter`/`transform`。
+
 ## v0.5.6
 
 - **片库洗版雷达**（`server/relay/libinsights.py`、`console.*`、`tests/test_relay_m8_kiosk_insights.py`）。新增 `GET /api/library/upgrade-radar`，自动扫描评分 ≥ 7.5（或个人 ≥ 4 星）但清晰度低于 1080p 的影片（严格排除隐私保险箱隐藏条目），支持一键「去网盘找 4K」。

@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.5.7
+
+- **SSRF-safe Webhook alerts** (`server/relay/webhooks.py`, `server/relay/web.py`, `console.*`, `tests/test_relay_m9_webhooks_backup.py`). Added admin-only `secrets/webhooks.json` (`0o700`/`0o600` atomic writes, masked URL display only) enforcing HTTPS and global-IP DNS validation (blocking loopback/private/link-local/mapped IPs, DNS rebinding, and redirects) with `generic / discord / telegram / bark` formatters and a test button.
+- **macOS global `Cmd+Shift+K` & CoreSpotlight** (`macos/RooTVApp/SpotlightIndexer.swift`, `AppDelegate.swift`, `MainWindowController.swift`, `build.sh`, `run_macos_app.sh`). Registered a system-wide `Cmd+Shift+K` hotkey to activate and open the command palette; indexes non-vault library items with domain wipe before replacement and strict vault/hidden/Kids Mode exclusion.
+- **Off-site backup archive & diff comparison** (`server/selfhost/backup.py`, `server/relay/web.py`, `console.*`). Added `diff_against_current()` (reporting added/modified/unchanged/removed counts by group with zero file content exposure) and atomic `0o600` `export_offsite()`, wired to admin-only `GET /api/admin/backup/diff` and `POST /api/admin/backup/offsite`.
+- **Live Multiview 2x2 split screen** (`server/relay/assets/console.*`, `tests/console_combo22_test.mjs`). Added `#multiviewOverlay` with four independent `api/watch` / `api/watch/stop` live slots, click-to-focus single-slot audio muting, single-tile zoom on double-click or button, and zero default `<video>` `filter`/`transform`.
+
 ## v0.5.6
 
 - **Library Upgrade Radar** (`server/relay/libinsights.py`, `console.*`, `tests/test_relay_m8_kiosk_insights.py`). Added `GET /api/library/upgrade-radar` surfacing high-rated (`>= 7.5` or user rating `>= 4`) items below 1080p while strictly excluding Privacy Vault hidden items, with one-click PanSou 4K search links.
