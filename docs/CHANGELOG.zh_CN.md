@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.4.1
+
+- **追剧更新日历与 macOS 原生通知**（`server/relay/watchcal.py`、`macos/RooTVApp`、电脑版）。新增纯本地/缓存聚合的追剧日历（`GET /api/updates/calendar`，多集入库按剧按日合并），接入「片库 → 日历」时间线与来源筛选；新增 macOS `UNUserNotificationCenter` 原生通知桥接（浏览器端降级 Web `Notification`），发现新更新推送不重复提醒，点击通知直达对应页面。
+- **盘搜智能排序与安全失效链接过滤**（`server/relay/pansou.py`、电脑版）。新增画质/完整度/平台偏好/新鲜度智能打分与排序（`智能推荐` / `最新发布` / `画质优先`），新增 SSRF 安全的公开网盘分享链接存活检测（`POST /api/pansou/check`，绝不绕过验证码）、6 小时失效缓存过滤及结果卡片标签与状态徽章。
+- **DLNA / AirPlay 客厅投屏**（`server/relay/dlna.py`、`server/relay/web.py`、电脑版）。纯标准库实现局域网 SSDP 发现（严格限制 RFC1918 私网 IPv4 防 SSRF、拒收 XXE）、HMAC-SHA256 签名局域网媒体流代理（`GET /api/dlna/media/<token>`，不泄露 cookie/密钥）与 SOAP 投屏播控；播放器及「播放到」面板同步接入原生 AirPlay 隔空播放按钮（`#pcAirPlay`）。
+- **客厅 10-foot TV 模式**（电脑版）。顶栏菜单、设置与 `Shift+T` 支持一键切换大屏排版（放大字号与间距、高对比暖橙焦点框与浮起放大），内置方向键空间焦点导航（`tvSpatialNext`），无弹层时按 `Esc` 或点击浮标退出。
+
 ## v0.4.0
 
 - **手机播放手势与全局 MediaSession 锁屏播控**（电脑版与手机网页版）。触屏播放支持左 40% 上下滑动调节亮度（采用无交互 `#pcDim` 压暗层避免 Safari 黑屏）、右 40% 上下滑动调节音量、横向滑动快进/快退与实时 OSD，且与长按 2× 倍速零冲突；全面升级 `navigator.mediaSession`，支持封面/标题/来源、进度条状态及播放/暂停/快进/快退/上下集锁屏与耳机控制。

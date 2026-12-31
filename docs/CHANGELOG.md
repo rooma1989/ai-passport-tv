@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.4.1
+
+- **Watch Calendar & macOS native notifications** (`server/relay/watchcal.py`, `macos/RooTVApp`, PC console). Added a zero-outbound local/cached Watch Calendar (`GET /api/updates/calendar`, collapsing multi-episode library additions per show and day) under Library → Calendar with source filters; wired macOS `UNUserNotificationCenter` notifications (with Web `Notification` fallback) for deduplicated update alerts that deep-link into the app on click.
+- **PanSou smart ranking & safe dead-link filtering** (`server/relay/pansou.py`, PC console). Added quality/completeness/platform/freshness scoring (`smart` / `time` / `quality`), SSRF-safe public cloud-drive link liveness checking (`POST /api/pansou/check`, never bypassing CAPTCHAs), a 6-hour dead-link cache with hide-dead toggle, and UI tag/status pills.
+- **DLNA / AirPlay living-room casting** (`server/relay/dlna.py`, `server/relay/web.py`, PC console). Implemented pure-stdlib SSDP renderer discovery (strict RFC1918 IPv4 SSRF guard and XXE-safe XML parsing), HMAC-SHA256 signed LAN media proxy URLs (`GET /api/dlna/media/<token>` with zero cookie leakage), and SOAP transport/volume controls; integrated native AirPlay picker (`#pcAirPlay`) in the player and "Play to" sheet.
+- **Living-room 10-foot TV mode** (PC console). Added a toggleable TV mode (top menu, Settings, `Shift+T`) with enlarged typography, high-contrast orange focus rings, and spatial arrow-key navigation (`tvSpatialNext`), exiting cleanly via `Esc` or the floating exit pill.
+
 ## v0.4.0
 
 - **Mobile playback gestures & global MediaSession controls** (PC & mobile web console). Added touch gestures on the player (left 40% vertical swipe for hardware-safe `#pcDim` brightness overlay, right 40% vertical swipe for volume, horizontal swipe for seek with sticky OSD) without conflicting with hold-2× speed; upgraded `navigator.mediaSession` across all playback with metadata, position state, and lock-screen/headset transport handlers.
