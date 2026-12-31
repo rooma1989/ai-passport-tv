@@ -301,6 +301,8 @@
             <div class="li"><span class="ico" data-ic="tv" data-ics="18"></span><span class="tx">记住「播放到」<small>关掉后每次播放先问播到哪</small></span><button class="sw" role="switch" aria-checked="true" id="rememberSw" aria-label="记住「播放到」"></button></div>
             <div class="li"><span class="ico" data-ic="moon" data-ics="18"></span><span class="tx">外观</span>
               <span class="segc" role="group" aria-label="外观"><button data-theme-pick="dark" aria-pressed="true">深色</button><button data-theme-pick="light" aria-pressed="false">浅色</button></span></div>
+            <div class="li" id="powerSaveRow"><span class="ico" data-ic="moon" data-ics="18"></span><span class="tx">节能模式<small>关闭毛玻璃模糊、环境光与 3D 动效，降低 MacBook 耗电与发热</small></span><button class="sw" role="switch" aria-checked="false" id="powerSaveSw" aria-label="节能模式"></button></div>
+            <div class="li" id="homeLayoutRow"><span class="ico" data-ic="sliders" data-ics="18"></span><span class="tx">自定义首页与频道<small>调整首页区块顺序、隐藏不常看的区块或顶栏频道</small></span><button type="button" class="ghost sm" data-home-layout="1">设置</button></div>
             <div class="li" id="launchModeRow" hidden><span class="ico" data-ic="tv" data-ics="18"></span><span class="tx">窗口模式<small>切换默认启动方式，或用 Chrome / Edge 无地址栏独立窗口打开</small></span><span class="inline"><span class="segc" role="group" aria-label="默认启动方式"><button type="button" data-launch-mode="native" aria-pressed="true">原生软件</button><button type="button" data-launch-mode="browser_app" aria-pressed="false">浏览器模式</button></span><button type="button" class="ghost sm" id="openBrowserAppBtn">浏览器窗口打开</button></span></div>
             <!-- 首页壁纸（server/relay/wallpaper.py）：家庭服务器和电脑客户端才有；记在这个浏览器里，默认开 -->
             <div class="li" id="wallRow" hidden><span class="ico" data-ic="pic" data-ics="18"></span><span class="tx">首页壁纸<small>大图后面随机垫一张 dharmx/walls 的壁纸，图由这台服务器下载</small></span><button class="sw" role="switch" aria-checked="true" id="wallSw" aria-label="首页壁纸"></button></div>
@@ -457,6 +459,7 @@
     <div class="pcmain" id="pcMain">
     <div class="pcbox" id="pcBox" tabindex="0" aria-label="画面：空格或 K 暂停，左右键快退快进 5 秒，J L 快退快进 10 秒，上下键音量，M 静音，F 全屏，P 画中画，C 字幕，N 下一集，&lt; &gt; 调速度，数字键跳到几成，问号看全部快捷键">
       <video id="watchVideo" playsinline></video>
+      <div class="pcdim" id="pcDim" aria-hidden="true"></div>
       <button type="button" class="pcpipnote" id="pcPipNote" hidden>正在画中画里放 · 点这里放回来</button>
       <!-- 换台时：上一台最后的画面停在这里，盖着「正在切换…」，新的台出画面时收起（console.js 的 switching） -->
       <canvas class="pcfreeze" id="pcFreeze" hidden></canvas>
@@ -670,6 +673,12 @@
     <div class="grab" aria-hidden="true"></div>
     <div class="shh"><div style="flex:1;min-width:0"><h2 id="plSheetTitle">加入片单</h2><p class="hint" id="plSheetSub"></p></div><button class="iconbtn" data-close aria-label="关闭" data-ic="x" data-ics="18"></button></div>
     <div class="shb" id="plSheetBody"></div>
+  </div>
+
+  <div id="homeLayoutSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="homeLayoutTitle" hidden>
+    <div class="grab" aria-hidden="true"></div>
+    <div class="shh"><div style="flex:1;min-width:0"><h2 id="homeLayoutTitle">自定义首页与频道</h2><p class="hint">调整首页区块顺序与显示状态，并控制顶部导航栏显示的频道</p></div><button class="iconbtn" data-close aria-label="关闭" data-ic="x" data-ics="18"></button></div>
+    <div class="shb" id="homeLayoutBody"></div>
   </div>
 
   <div id="modal" role="dialog" aria-modal="true" hidden></div>

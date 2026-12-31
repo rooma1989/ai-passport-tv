@@ -420,6 +420,145 @@ function applyTheme(theme) {
 applyTheme(lsGet("rootv.theme", "dark"));
 for (const b of qsa("[data-theme-pick]")) b.onclick = () => { lsSet("rootv.theme", b.dataset.themePick); applyTheme(b.dataset.themePick); };
 
+// ---- MacBook 节能模式 (#25)：关闭毛玻璃模糊、环境光与 3D 动效，降低耗电与发热 ----
+function isPowerSave() { return lsGet("rootv.powerSave", "0") === "1"; }
+function applyPowerSave(on, syncAmb = true) {
+  const flag = !!on;
+  document.documentElement.dataset.powerSave = flag ? "1" : "";
+  const sw = $("powerSaveSw");
+  if (sw) sw.setAttribute("aria-checked", String(flag));
+  lsSet("rootv.powerSave", flag ? "1" : "0");
+  if (flag && typeof tiltEl !== "undefined" && tiltEl) {
+    if (typeof resetTilt === "function") resetTilt(tiltEl);
+    tiltEl = null;
+  }
+  if (syncAmb && typeof pcAmbientSync === "function") pcAmbientSync();
+}
+applyPowerSave(isPowerSave(), false);
+if ($("powerSaveSw")) $("powerSaveSw").onclick = () => applyPowerSave(!isPowerSave());
+
+// ---- 自定义首页布局与频道可见性 (#24) ----
+const HOME_SHELF_DEFS = [
+  ["continue", "继续观看"],
+  ["library", "私人片库 · 影视精选"],
+  ["live", "直播 · 正在播"],
+  ["favs", "我的收藏"],
+  ["series", "剧集追更"],
+  ["feeds", "B 站与 YouTube 推荐"],
+  ["creators", "UP 主更新"],
+  ["wished", "想看的片子到了"],
+  ["weblib", "私人网址片源"],
+];
+const HIDEABLE_CHANNELS = [
+  ["live", "直播"],
+  ["movies", "电影"],
+  ["series", "剧集"],
+  ["anime", "动画"],
+  ["videos", "视频"],
+];
+function normalizeHomeLayout(raw) {
+  const validShelves = HOME_SHELF_DEFS.map(([id]) => id);
+  const validSet = new Set(validShelves);
+  const hideableSet = new Set(HIDEABLE_CHANNELS.map(([id]) => id));
+  const src = raw && typeof raw === "object" ? raw : {};
+  const order = [];
+  for (const id of Array.isArray(src.order) ? src.order : []) {
+    if (validSet.has(id) && !order.includes(id)) order.push(id);
+  }
+  for (const id of validShelves) if (!order.includes(id)) order.push(id);
+  const hiddenShelves = [...new Set((Array.isArray(src.hiddenShelves) ? src.hiddenShelves : []).filter((id) => validSet.has(id)))];
+  const hiddenChannels = [...new Set((Array.isArray(src.hiddenChannels) ? src.hiddenChannels : []).filter((id) => hideableSet.has(id)))];
+  return { order, hiddenShelves, hiddenChannels };
+}
+function moveHomeShelf(order, id, delta) {
+  const arr = Array.isArray(order) ? order.slice() : [];
+  const idx = arr.indexOf(id);
+  const next = idx + delta;
+  if (idx < 0 || next < 0 || next >= arr.length) return arr;
+  const tmp = arr[idx];
+  arr[idx] = arr[next];
+  arr[next] = tmp;
+  return arr;
+}
+function loadHomeLayout() {
+  try {
+    const raw = lsGet("rootv.homeLayout", "");
+    return normalizeHomeLayout(raw ? JSON.parse(raw) : null);
+  } catch (_) {
+    return normalizeHomeLayout(null);
+  }
+}
+let homeLayout = loadHomeLayout();
+function saveHomeLayout(next) {
+  homeLayout = normalizeHomeLayout(next);
+  lsSet("rootv.homeLayout", JSON.stringify(homeLayout));
+  if (me) renderTop();
+  if (route === "home" && homeData) renderHome();
+}
+function renderHomeLayoutSheet() {
+  const body = $("homeLayoutBody");
+  if (!body) return;
+  const shelfNames = new Map(HOME_SHELF_DEFS);
+  const hiddenSh = new Set(homeLayout.hiddenShelves);
+  const hiddenCh = new Set(homeLayout.hiddenChannels);
+  const shelfRows = homeLayout.order.map((id, i) => {
+    const on = !hiddenSh.has(id);
+    const label = shelfNames.get(id) || id;
+    return `<div class="hl-row${on ? "" : " off"}"><span class="hl-name">${esc(label)}</span><div class="hl-acts">`
+      + `<button type="button" class="hl-mv" data-hl-mv="${esc(id)}" data-hl-d="-1" aria-label="上移 ${esc(label)}"${i === 0 ? " disabled" : ""}>↑</button>`
+      + `<button type="button" class="hl-mv" data-hl-mv="${esc(id)}" data-hl-d="1" aria-label="下移 ${esc(label)}"${i === homeLayout.order.length - 1 ? " disabled" : ""}>↓</button>`
+      + `<button type="button" class="sw" role="switch" aria-checked="${on}" data-hl-shelf="${esc(id)}" aria-label="显示 ${esc(label)}"></button>`
+      + `</div></div>`;
+  }).join("");
+  const chRows = HIDEABLE_CHANNELS.map(([id, label]) => {
+    const on = !hiddenCh.has(id);
+    return `<div class="hl-row${on ? "" : " off"}"><span class="hl-name">${esc(label)}</span>`
+      + `<button type="button" class="sw" role="switch" aria-checked="${on}" data-hl-ch="${esc(id)}" aria-label="显示 ${esc(label)} 频道"></button></div>`;
+  }).join("");
+  body.innerHTML = `<div class="hl-sec"><h3>首页区块顺序与显示</h3><div class="hl-list">${shelfRows}</div></div>`
+    + `<div class="hl-sec"><h3>顶栏频道显示</h3><div class="hl-list">${chRows}</div></div>`
+    + `<div class="hl-foot"><button type="button" class="ghost sm" id="homeLayoutReset">恢复默认排版</button></div>`;
+}
+function openHomeLayoutSheet() {
+  renderHomeLayoutSheet();
+  openSheet($("homeLayoutSheet"));
+}
+document.addEventListener("click", (event) => {
+  const t = event.target instanceof Element ? event.target : null;
+  if (!t) return;
+  if (t.closest("[data-home-layout]")) { openHomeLayoutSheet(); return; }
+  const mv = t.closest("[data-hl-mv]");
+  if (mv) {
+    const nextOrder = moveHomeShelf(homeLayout.order, mv.dataset.hlMv, Number(mv.dataset.hlD));
+    saveHomeLayout(Object.assign({}, homeLayout, { order: nextOrder }));
+    renderHomeLayoutSheet();
+    return;
+  }
+  const sh = t.closest("[data-hl-shelf]");
+  if (sh) {
+    const id = sh.dataset.hlShelf;
+    const set = new Set(homeLayout.hiddenShelves);
+    if (set.has(id)) set.delete(id); else set.add(id);
+    saveHomeLayout(Object.assign({}, homeLayout, { hiddenShelves: [...set] }));
+    renderHomeLayoutSheet();
+    return;
+  }
+  const ch = t.closest("[data-hl-ch]");
+  if (ch) {
+    const id = ch.dataset.hlCh;
+    const set = new Set(homeLayout.hiddenChannels);
+    if (set.has(id)) set.delete(id); else set.add(id);
+    saveHomeLayout(Object.assign({}, homeLayout, { hiddenChannels: [...set] }));
+    renderHomeLayoutSheet();
+    return;
+  }
+  if (t.closest("#homeLayoutReset")) {
+    saveHomeLayout(null);
+    renderHomeLayoutSheet();
+    toast("已恢复默认首页排版");
+  }
+});
+
 // ---- 首页壁纸（server/relay/wallpaper.py）：大图后面垫一张 dharmx/walls 仓库里的壁纸，图是中转下载好的，
 // 浏览器只连中转。打开页面后第一次到首页挑一张（GET api/home/wallpaper），之后首页重画、数据刷新都用这一张；
 // 「换一张」再问一次（not=现在这张）。开关在「设置 → 通用 → 外观」，和深色、浅色一样记在这个浏览器里；关了就不问。
@@ -960,7 +1099,7 @@ function renderTop() {
   if (prevCur && prevCur.offsetWidth > 0) lastTabInd = { left: prevCur.offsetLeft, width: prevCur.offsetWidth };
   const cur = tabOf(route);
   const cr = (id) => (cur === id ? 'aria-current="page"' : "");
-  const tabs = liteNav(TOPT, EDITION, "top").filter(([id]) => (!isGuest() || GUEST_ROUTES.includes(id)) && fpTab(id));
+  const tabs = liteNav(TOPT, EDITION, "top").filter(([id]) => (!isGuest() || GUEST_ROUTES.includes(id)) && fpTab(id) && (id === "home" || id === "lib" || !homeLayout.hiddenChannels.includes(id)));
   const initial = me ? [...me.name][0] || "?" : "?";
   const role = me ? (me.role === "admin" ? "管理员" : me.role === "guest" ? "访客 · 只能遥控一台" : "家人") : "";
   $("top").innerHTML = `<div class="tl"><a class="wml" href="#/home" aria-label="${BRAND} ${BRAND_ZH} 首页">${brandIconHTML(36, false)}${wordmarkSVG(24, false)}</a></div>
@@ -1739,7 +1878,7 @@ $("homeHintOk").onclick = () => {
 // ======================================================================= 抽屉、弹窗
 
 let lastFocus = null;
-const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet", "plSheet"];
+const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet", "plSheet", "homeLayoutSheet"];
 function anyOverlay() { return SHEETS.some((id) => !$(id).hidden) || !$("modal").hidden; }
 function openSheet(node) {
   if (!anyOverlay()) lastFocus = document.activeElement;
@@ -4698,6 +4837,7 @@ function renderPc() {
   }
   pcRemotePush(false);
   pushNowPlaying(false);
+  syncMediaSession(false);
 }
 // 暂停着没有：为缓冲停着（WatchPlayer 的 hold）不算暂停——控制条上还是「暂停」键，按一下是用户暂停。
 function pcPaused() { return $("watchVideo").paused && !(watching && watching.player && watching.player.hold); }
@@ -4818,6 +4958,7 @@ function setRate(r) {
   saveShowPref(watching, { rate: r });
   if ($("pcRate")) $("pcRate").textContent = rateLabel(r);
   pcOsd("play", "播放速度 " + rateLabel(r));
+  syncMediaSession(true);
 }
 // 能调速度的：浏览器直接放的点播（VodPlayer、DashPlayer），和这个页面自己看的片库视频（中转不按实时速度读，跑在
 // 播放器前面，2× 也供得上，只要网盘够快）。中转按实时速度转的（B 站经中转的、直播、跟着小电视的）永远 1×：快放
@@ -4989,12 +5130,96 @@ function pipSync() {
   if (cpip.on && "mediaSession" in navigator) navigator.mediaSession.playbackState = paused ? "paused" : "playing";
   cpip.dirty = true;
 }
-function pipSession(on) {
+// ---- 触屏播放手势与 MediaSession 纯函数 (#17) ----
+function mobileGestureKind(dx, dy, startX, width) {
+  const adx = Math.abs(dx), ady = Math.abs(dy);
+  if (adx < 14 && ady < 14) return "";
+  if (adx > ady * 1.25) return "seek";
+  if (ady > adx * 1.25 && width > 0) {
+    if (startX <= width * 0.42) return "brightness";
+    if (startX >= width * 0.58) return "volume";
+  }
+  return "";
+}
+function clampBrightness(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 1;
+  return Math.round(Math.min(1, Math.max(0.3, n)) * 100) / 100;
+}
+function clampVolume(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 1;
+  return Math.round(Math.min(1, Math.max(0, n)) * 100) / 100;
+}
+function mediaSessionPosState(pos, dur, rate) {
+  const d = Number(dur);
+  if (!Number.isFinite(d) || d <= 0) return null;
+  const p = Number.isFinite(Number(pos)) ? Math.min(d, Math.max(0, Number(pos))) : 0;
+  const r = Number.isFinite(Number(rate)) ? Math.min(4, Math.max(0.5, Number(rate))) : 1;
+  return { duration: d, playbackRate: r, position: p };
+}
+
+let msMetaKey = "", msPosAt = 0, msBound = false;
+function syncMediaSession(forcePos) {
   if (!("mediaSession" in navigator)) return;
-  const set = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, fn); } catch (error) { /* 不认这个动作 */ } };
-  set("play", on ? () => { if (pcPaused()) pcTogglePlay(); } : null);
-  set("pause", on ? () => { if (!pcPaused()) pcTogglePlay(); } : null);
-  if (!on) navigator.mediaSession.playbackState = "none";
+  const ms = navigator.mediaSession;
+  const set = (action, fn) => { try { ms.setActionHandler(action, fn); } catch (_) { /* 不认这个动作 */ } };
+  if (!watching) {
+    if (msBound) {
+      for (const a of ["play", "pause", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) set(a, null);
+      msBound = false;
+    }
+    msMetaKey = "";
+    try { ms.playbackState = "none"; } catch (_) {}
+    return;
+  }
+  const v = $("watchVideo");
+  const title = watchHeadline() || watching.title || watching.name || "小鼠电视";
+  const artist = watching.name && watching.name !== title ? watching.name : "小鼠电视";
+  let artUrl = "";
+  const rawArt = typeof sideCurrentArt === "function" ? sideCurrentArt() : (watching.poster || "");
+  if (rawArt) {
+    try { artUrl = new URL(rawArt, location.href).href; } catch (_) { artUrl = ""; }
+  }
+  const key = title + "|" + artist + "|" + artUrl;
+  if (key !== msMetaKey && typeof MediaMetadata === "function") {
+    msMetaKey = key;
+    try {
+      ms.metadata = new MediaMetadata({
+        title,
+        artist,
+        artwork: artUrl ? [{ src: artUrl }] : [],
+      });
+    } catch (_) {}
+  }
+  try { ms.playbackState = pcPaused() ? "paused" : "playing"; } catch (_) {}
+  if (!msBound) {
+    set("play", () => { if (watching && pcPaused()) pcTogglePlay(); });
+    set("pause", () => { if (watching && !pcPaused()) pcTogglePlay(); });
+    set("seekbackward", () => { if (watching && watching.seekable) pcSkip(-10); });
+    set("seekforward", () => { if (watching && watching.seekable) pcSkip(10); });
+    set("seekto", (details) => {
+      if (watching && watching.seekable && details && Number.isFinite(Number(details.seekTime))) {
+        pcSeek(Number(details.seekTime), true);
+      }
+    });
+    set("previoustrack", () => { if (watching && prevPart()) pcPrev(); });
+    set("nexttrack", () => { if (watching) pcNextStep(); });
+    msBound = true;
+  }
+  const now = Date.now();
+  if (forcePos || pcPaused() || now - msPosAt >= 1000) {
+    msPosAt = now;
+    const st = mediaSessionPosState(pcPos(), watching.duration, v ? v.playbackRate : 1);
+    if (st && typeof ms.setPositionState === "function") {
+      try { ms.setPositionState(st); } catch (_) {}
+    }
+  }
+}
+
+function pipSession(on) {
+  if (on || watching) syncMediaSession(true);
+  else syncMediaSession(true);
 }
 async function openCanvasPip(v) {
   if (cpip.opening) return;
@@ -5930,27 +6155,115 @@ function stopHoldSpeed(source) {
 }
 window.addEventListener("blur", () => stopHoldSpeed(""));
 
+// 硬件安全暗屏叠层亮度调节（禁止对 <video> 应用 CSS filter: brightness）
+let pcBright = 1;
+function applyPcBright(val) {
+  pcBright = clampBrightness(val);
+  const dim = $("pcDim");
+  if (dim) dim.style.opacity = (1 - pcBright).toFixed(2);
+}
+const mobGest = { active: false, ptrId: null, startX: 0, startY: 0, rectLeft: 0, width: 0, height: 0, kind: "", startPos: 0, startVol: 1, startBright: 1, seekTarget: null };
+function endMobGest() {
+  if (!mobGest.active) return;
+  const kind = mobGest.kind;
+  const target = mobGest.seekTarget;
+  mobGest.active = false;
+  mobGest.ptrId = null;
+  mobGest.kind = "";
+  mobGest.seekTarget = null;
+  if (!kind) return;
+  holdSpeed.suppressClick = true;
+  clearTimeout(holdSpeed.clickClearTimer);
+  holdSpeed.clickClearTimer = setTimeout(() => { holdSpeed.suppressClick = false; }, 320);
+  pcOsdHide();
+  if (kind === "seek" && target != null && watching) {
+    watching.preview = null;
+    pcSeek(target, true);
+  }
+}
+
 let pcTapShow = false;
 $("pcBox").addEventListener("pointerdown", (event) => { pcTapShow = event.pointerType !== "mouse" && $("pcBox").classList.contains("idle"); }, true);
 $("watchVideo").addEventListener("pointerdown", (event) => {
   if (event.pointerType === "mouse" && event.button !== 0) return;
-  if (event.altKey || event.ctrlKey || event.metaKey || !holdSpeedCanRun()) return;
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
   const v = $("watchVideo"), rect = v.getBoundingClientRect();
+  if (event.pointerType === "touch" && watching && rect.width > 0 && rect.height > 0) {
+    Object.assign(mobGest, {
+      active: true, ptrId: event.pointerId,
+      startX: event.clientX, startY: event.clientY, rectLeft: rect.left,
+      width: rect.width, height: rect.height, kind: "",
+      startPos: pcPos(), startVol: v.muted ? 0 : v.volume,
+      startBright: pcBright, seekTarget: null,
+    });
+  }
+  if (!holdSpeedCanRun()) return;
   if (!rect.width || event.clientX - rect.left < rect.width * 0.6) return;
   clearTimeout(holdSpeed.timer);
   holdSpeed.source = "ptr";
   holdSpeed.ptrId = event.pointerId;
   holdSpeed.timer = setTimeout(() => startHoldSpeed("ptr", event.pointerId), 350);
 });
+$("watchVideo").addEventListener("pointermove", (event) => {
+  if (!mobGest.active || event.pointerId !== mobGest.ptrId || !watching) return;
+  const dx = event.clientX - mobGest.startX;
+  const dy = event.clientY - mobGest.startY;
+  if (Math.hypot(dx, dy) > 10 && holdSpeed.timer) {
+    clearTimeout(holdSpeed.timer);
+    holdSpeed.timer = 0;
+    if (holdSpeed.source === "ptr" && !holdSpeed.active) { holdSpeed.source = ""; holdSpeed.ptrId = null; }
+  }
+  if (!mobGest.kind) {
+    const k = mobileGestureKind(dx, dy, mobGest.startX - mobGest.rectLeft, mobGest.width);
+    if (!k) return;
+    if (k === "seek" && !watching.seekable) return;
+    mobGest.kind = k;
+  }
+  event.preventDefault();
+  const v = $("watchVideo");
+  if (mobGest.kind === "seek") {
+    const dur = watching.duration || 0;
+    const range = Math.min(180, Math.max(60, dur * 0.15));
+    const delta = (dx / Math.max(1, mobGest.width)) * range;
+    let target = Math.max(0, mobGest.startPos + delta);
+    if (dur) target = Math.min(target, Math.max(0, dur - 3));
+    mobGest.seekTarget = target;
+    watching.preview = target;
+    seekPreview(target, true);
+    const diff = Math.round(target - mobGest.startPos);
+    pcOsdSticky(diff >= 0 ? "fwd" : "back", (diff >= 0 ? "快进 +" : "后退 -") + Math.abs(diff) + "s · " + clock(target));
+  } else if (mobGest.kind === "brightness") {
+    const nextB = clampBrightness(mobGest.startBright + (-dy / Math.max(1, mobGest.height * 0.7)) * 0.7);
+    applyPcBright(nextB);
+    pcOsdSticky("sun", "亮度 " + Math.round(nextB * 100) + "%");
+  } else if (mobGest.kind === "volume") {
+    const nextV = clampVolume(mobGest.startVol + (-dy / Math.max(1, mobGest.height * 0.7)));
+    v.volume = nextV;
+    v.muted = nextV === 0;
+    lsSet("rootv.volume", String(nextV));
+    lsSet("rootv.muted", v.muted ? "1" : "0");
+    pcOsdSticky(nextV === 0 ? "mute" : "vol", "音量 " + Math.round(nextV * 100) + "%");
+  }
+}, { passive: false });
+$("watchVideo").addEventListener("touchmove", (event) => {
+  if (mobGest.active && mobGest.kind) event.preventDefault();
+}, { passive: false });
 for (const ev of ["pointerup", "pointercancel", "pointerleave"]) {
   $("watchVideo").addEventListener(ev, (event) => {
+    if (ev !== "pointerleave" && mobGest.active && event.pointerId === mobGest.ptrId) endMobGest();
     if (holdSpeed.source !== "ptr") return;
     if (holdSpeed.ptrId != null && event.pointerId != null && event.pointerId !== holdSpeed.ptrId) return;
     stopHoldSpeed("ptr");
   });
 }
-window.addEventListener("pointerup", () => { if (holdSpeed.source === "ptr") stopHoldSpeed("ptr"); });
-window.addEventListener("pointercancel", () => { if (holdSpeed.source === "ptr") stopHoldSpeed("ptr"); });
+window.addEventListener("pointerup", (event) => {
+  if (mobGest.active && event.pointerId === mobGest.ptrId) endMobGest();
+  if (holdSpeed.source === "ptr") stopHoldSpeed("ptr");
+});
+window.addEventListener("pointercancel", (event) => {
+  if (mobGest.active && event.pointerId === mobGest.ptrId) endMobGest();
+  if (holdSpeed.source === "ptr") stopHoldSpeed("ptr");
+});
 $("watchVideo").addEventListener("click", () => {
   if (holdSpeed.suppressClick) { holdSpeed.suppressClick = false; clearTimeout(holdSpeed.clickClearTimer); return; }
   if (pcTapShow) { pcTapShow = false; pcActive(); return; }
@@ -5971,7 +6284,7 @@ window.addEventListener("rootv-fullscreen", (event) => {
   v.volume = isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1;
   v.muted = lsGet("rootv.muted", "0") === "1";
 }
-for (const ev of ["play", "pause", "volumechange", "progress", "seeked", "ratechange", "durationchange"]) $("watchVideo").addEventListener(ev, () => { renderPc(); if (ev === "play" || ev === "pause") { pcNudgeVideoLayer(); renderMini(); pcActive(); pipSync(); pushNowPlaying(true); } else if (ev === "seeked" || ev === "ratechange") { pushNowPlaying(true); } });
+for (const ev of ["play", "pause", "volumechange", "progress", "seeked", "ratechange", "durationchange"]) $("watchVideo").addEventListener(ev, () => { renderPc(); if (ev === "play" || ev === "pause") { pcNudgeVideoLayer(); renderMini(); pcActive(); pipSync(); pushNowPlaying(true); syncMediaSession(true); } else if (ev === "seeked" || ev === "ratechange" || ev === "durationchange") { pushNowPlaying(true); syncMediaSession(true); } });
 $("watchVideo").addEventListener("play", () => { if (watching && watching.stale) { watching.stale = false; seekRestart(pcPos(), "stale"); } });
 $("watchVideo").addEventListener("timeupdate", () => { renderPc(); renderMiniProgress(); checkAutoSkip(); });
 
@@ -6387,7 +6700,9 @@ function stopWatch() {
   closeDocPip();
   closeCanvasPip();
   watching = null;
+  applyPcBright(1);
   pushNowPlaying(true);
+  syncMediaSession(true);
   pcPartsSig = "";
   miniWho = "tv";
   syncPcFavBtn();
@@ -6978,7 +7293,7 @@ function sideCurrentArt() {
 }
 let pcAmbTimer = 0;
 function pcAmbientTick() {
-  if (performance.now() < scrollingUntil) return;
+  if (isPowerSave() || performance.now() < scrollingUntil) return;
   const amb = $("pcAmb"), w = $("pcwin"), c = $("pcAmbCanvas"), v = $("watchVideo");
   if (!amb || !w || !c || !v || document.hidden || w.hidden || !w.classList.contains("rail")) return;
   if (v.readyState < 2 || !v.videoWidth) return;
@@ -6994,7 +7309,7 @@ function pcAmbientTick() {
 function pcAmbientSync(forceArt) {
   const amb = $("pcAmb"), img = $("pcAmbImg"), w = $("pcwin");
   if (!amb || !img || !w) return;
-  const active = !w.hidden && w.classList.contains("rail") && !!watching;
+  const active = !isPowerSave() && !w.hidden && w.classList.contains("rail") && !!watching;
   if (!active) {
     if (pcAmbTimer) { clearInterval(pcAmbTimer); pcAmbTimer = 0; }
     amb.classList.remove("live");
@@ -16762,44 +17077,50 @@ function renderHome() {
   }
   if (data && data.youtube && data.youtube.state === "unreachable") o += banner("warn", "YouTube 暂时不可用", $("noticeText").textContent || "", "", "");
   if (data && data.youtube && data.youtube.state === "login") o += banner("warn", "YouTube 需要重新登录", ytLoginText(), isAdmin() && data.youtube.kind === "local" ? "去设置" : "", "#/settings/youtube");
-  // 内容频道快捷栏：精简版没有的页自动隐藏。
+  // 内容频道快捷栏：精简版没有的页和用户隐藏的频道自动隐藏。
   const qchips = [["movies", "电影", "series"], ["series", "剧集", "series"], ["anime", "动画", "star"],
                   ["live", "直播", "live"], ["videos", "视频", "up"], ["lib", "私人片库", "lib"]]
-    .filter(([id]) => id === "videos" || liteRoute(id, EDITION) === id);
-  if (!isGuest()) o += `<div class="qchips" aria-label="内容频道">${qchips.map(([id, t, icn]) => `<a href="#/${id}">${ic(icn, 16)}<span>${t}</span></a>`).join("")}</div>`;
+    .filter(([id]) => (id === "videos" || liteRoute(id, EDITION) === id) && (id === "lib" || !homeLayout.hiddenChannels.includes(id)));
+  if (!isGuest()) o += `<div class="qchips" aria-label="内容频道">${qchips.map(([id, t, icn]) => `<a href="#/${id}">${ic(icn, 16)}<span>${t}</span></a>`).join("")}<button type="button" class="qchip-cfg" data-home-layout="1">${ic("sliders", 14)}<span>自定义首页</span></button></div>`;
   SHELF.continue = { title: "继续观看", items: () => homeData.continue, card: cardContinue };
   SHELF.live = { title: "直播 · 正在播", items: () => homeData.live_now, card: cardLive, link: ["#/live", "直播页"] };
   SHELF.creators = { title: "UP 主更新", items: () => homeData.creator_updates, card: cardVideo, link: ["#/up", "UP 主"] };
   SHELF.series = { title: "剧集追更", items: () => homeData.series_updates, card: cardSeries, link: ["#/series", "剧集"], poster: true };
-  if (homeData.continue.length) o += shelf("继续观看", "在哪台上看的都算；电脑上的进度另记", homeData.continue.map(cardContinue).join(""), "", "", "continue");
+  const shelfMap = {};
+  if (homeData.continue.length) shelfMap.continue = shelf("继续观看", "在哪台上看的都算；电脑上的进度另记", homeData.continue.map(cardContinue).join(""), "", "", "continue");
   const L = homeData.library || {};
   if (!homeData.guest && L.enabled && (homeData.library_recent || []).length) {
     const libTools = `<a class="linkbtn" href="#/movies">电影</a><a class="linkbtn" href="#/series">剧集</a><a class="linkbtn" href="#/anime">动画</a><button type="button" class="linkbtn" data-libquick="folders">按文件夹</button>`;
-    o += shelf("私人片库 · 影视精选", "网盘与本地收录，海报墙点播", homeData.library_recent.map(cardLib).join(""), "#/lib/local", "全部片库", "", "", libTools);
+    shelfMap.library = shelf("私人片库 · 影视精选", "网盘与本地收录，海报墙点播", homeData.library_recent.map(cardLib).join(""), "#/lib/local", "全部片库", "", "", libTools);
+  } else if (!homeData.guest && L.enabled && !(homeData.library_recent || []).length) {
+    shelfMap.library = shelf("私人片库", "", `<a class="card soon" href="#/lib/local"><span class="art"><span>${ic("lib", 30)}${L.admin ? "添加片库来源" : "还没有片库"}</span></span><span class="t">私人片库</span><span class="s">${L.admin ? "勾选网盘目录或电脑文件夹" : "请管理员添加"}</span></a>`);
   }
-  if (homeData.live_now.length) o += shelf("直播 · 正在播", homeData.epg ? "节目信息来自节目单（EPG）" : "", homeData.live_now.map(cardLive).join(""), "", "", "live");
+  if (homeData.live_now.length) shelfMap.live = shelf("直播 · 正在播", homeData.epg ? "节目信息来自节目单（EPG）" : "", homeData.live_now.map(cardLive).join(""), "", "", "live");
   if (!homeData.guest && favs.items.length) {
     SHELF.favs = { title: "我的收藏", items: () => favs.items, card: cardFeed, link: ["#/lib/favs", "全部收藏"] };
-    o += shelf("我的收藏", favs.items.length + " 个本地收藏", favs.items.slice(0, 16).map(cardFeed).join(""), "#/lib/favs", "全部收藏", "favs");
+    shelfMap.favs = shelf("我的收藏", favs.items.length + " 个本地收藏", favs.items.slice(0, 16).map(cardFeed).join(""), "#/lib/favs", "全部收藏", "favs");
   }
-  if (!homeData.guest && homeData.series_updates.length) o += shelf("剧集追更", "B 站与 YouTube 更新", homeData.series_updates.map(cardSeries).join(""), "#/series", "全部剧集", "series");
-  o += feedShelves();
+  if (!homeData.guest && homeData.series_updates.length) shelfMap.series = shelf("剧集追更", "B 站与 YouTube 更新", homeData.series_updates.map(cardSeries).join(""), "#/series", "全部剧集", "series");
+  shelfMap.feeds = feedShelves();
+  let onbHTML = "";
   if (!homeData.guest) {
     const none = !homeData.creator_updates.length && !homeData.series_updates.length && data && !data.creators.length && !(data.series || []).length;
     if (none && !((homeData.library_recent || []).length)) {
-      o += `<div class="h2"><h2>开始收集你爱看的</h2></div><div class="onb">
+      onbHTML = `<div class="h2"><h2>开始收集你爱看的</h2></div><div class="onb">
         <a href="#/search"><b>${ic("up")}订阅一个 UP 主</b><p>${esc(liteText("upCard", "B 站或 YouTube 的 UP 主，每个都变成一个台，新视频自动排上。", EDITION))}</p></a>
         ${liteRoute("series", EDITION) === "series" ? `<a href="#/series"><b>${ic("series")}加一部剧</b><p>番剧、多集视频、合集、播放列表都行，按顺序播，接着上次的地方。</p></a>` : ""}
         ${homeData.library && homeData.library.enabled ? `<a href="#/lib/local"><b>${ic("lib")}我的片库</b><p>网盘或电脑上的电影、剧集和家庭视频。</p></a>` : ""}</div>`;
     } else if (homeData.creator_updates.length) {
-      o += shelf("UP 主更新", homeData.creator_updates.length + " 个没看的视频", homeData.creator_updates.map(cardVideo).join(""), "", "", "creators");
+      shelfMap.creators = shelf("UP 主更新", homeData.creator_updates.length + " 个没看的视频", homeData.creator_updates.map(cardVideo).join(""), "", "", "creators");
     }
-    if ((homeData.library_wished || []).length) o += shelf("想看的片子到了", "豆瓣「想看」里的，片库里有了", homeData.library_wished.map(cardWish).join(""), "#/lib/douban", "想看");
-    if ((webLib.items || []).length) o += shelf("私人网址片源", "手工收藏的影视网页与直链", webLib.items.slice(0, 12).map(webLibCard).join(""), "#/lib/web", "管理网址");
-    if (L.enabled && !(homeData.library_recent || []).length) {
-      o += shelf("私人片库", "", `<a class="card soon" href="#/lib/local"><span class="art"><span>${ic("lib", 30)}${L.admin ? "添加片库来源" : "还没有片库"}</span></span><span class="t">私人片库</span><span class="s">${L.admin ? "勾选网盘目录或电脑文件夹" : "请管理员添加"}</span></a>`);
-    }
+    if ((homeData.library_wished || []).length) shelfMap.wished = shelf("想看的片子到了", "豆瓣「想看」里的，片库里有了", homeData.library_wished.map(cardWish).join(""), "#/lib/douban", "想看");
+    if ((webLib.items || []).length) shelfMap.weblib = shelf("私人网址片源", "手工收藏的影视网页与直链", webLib.items.slice(0, 12).map(webLibCard).join(""), "#/lib/web", "管理网址");
   }
+  const hiddenSet = new Set(homeLayout.hiddenShelves);
+  for (const id of homeLayout.order) {
+    if (!hiddenSet.has(id) && shelfMap[id]) o += shelfMap[id];
+  }
+  if (onbHTML) o += onbHTML;
   const fullHtml = o + "</div>";
   if (box.dataset.homeSig === fullHtml && box.childElementCount) {
     ytPrefetchView();
@@ -17781,6 +18102,7 @@ let tiltEl = null, pmEv = null, pmRaf = 0, lastXY = "";
 const resetTilt = (a) => ["--rx", "--ry", "--mx", "--my"].forEach((p) => a.style.removeProperty(p));
 function tilt() {
   pmRaf = 0;
+  if (isPowerSave()) { if (tiltEl) { resetTilt(tiltEl); tiltEl = null; } return; }
   const e = pmEv;
   const a = e.target.closest ? e.target.closest(".card:not(:disabled) .art") : null;
   if (tiltEl && tiltEl !== a) resetTilt(tiltEl);
@@ -17796,8 +18118,8 @@ document.addEventListener("pointermove", (e) => {
   const xy = e.clientX + "," + e.clientY;
   if (xy === lastXY) return;
   lastXY = xy;
-  pmEv = e;
-  if (!pmRaf) pmRaf = requestAnimationFrame(tilt);
+  if (isPowerSave()) { if (tiltEl) { resetTilt(tiltEl); tiltEl = null; } }
+  else { pmEv = e; if (!pmRaf) pmRaf = requestAnimationFrame(tilt); }
   const c = e.target.closest && e.target.closest("#view .card:not(:disabled)"), a = document.activeElement;
   if (c && a && a !== c && a.closest && a.closest("#view") && a.matches(":focus-visible")) c.focus({ preventScroll: true });
 }, { passive: true });
