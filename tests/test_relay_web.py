@@ -207,9 +207,13 @@ class WebTests(unittest.TestCase):
     def raw(self, method, path, headers=None, body=None):
         import http.client
         connection = http.client.HTTPConnection("127.0.0.1", self.manage.server_address[1], timeout=5)
-        connection.request(method, path, body=body, headers=headers or {})
-        answer = connection.getresponse()
-        return answer, answer.read()
+        try:
+            connection.request(method, path, body=body, headers=headers or {})
+            answer = connection.getresponse()
+            data = answer.read()
+            return answer, data
+        finally:
+            connection.close()
 
     def login_cookie(self, path):
         answer, _ = self.raw("GET", path)
