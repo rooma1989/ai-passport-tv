@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.4.6
+
+- **JSON 接口 `ETag` 条件缓存与 `304 Not Modified`**（`server/relay/web.py`、`server/relay/assets/console.js`、`tests/test_relay_json_gzip.py`、`tests/console_combo11_test.mjs`）。在严格保留 `Cache-Control: no-store` 的前提下，对 ≥ 2 KB 的 `GET` JSON 响应生成弱 `ETag`，命中 `If-None-Match` 时返回 0 字节 `304`；前端 `call()` 内置 32 条内存 ETag 缓存（登出或 404 时清空），大幅降低高频轮询流量。
+- **PC / 网页播放器定时休眠与渐弱静音**（`server/relay/assets/console.*`）。在 `#pcFx` 视听菜单与 `⌘K` 命令面板新增 `关闭 / 15 分 / 30 分 / 60 分 / 播完本集` 定时休眠，控制条展示 `#pcSleepTag` 倒计时徽标；到点前 5 秒平滑渐弱音量并暂停（暂停后恢复原音量），「播完本集」自动拦截连播。
+- **macOS 锁屏与休眠安全联动**（`macos/RooTVApp/AppDelegate.swift`、`macos/RooTVApp/MainWindowController.swift`）。监听 `NSWorkspace.willSleepNotification` 与 `com.apple.screenIsLocked`，锁屏或合盖休眠时自动暂停网页与原生平台播放窗口，并立即全局锁定私密保险箱。
+- **独立手机遥控页全面升级**（`server/relay/assets/remote.html`）。新增 `#netBanner` 离线/重连提示条（恢复联网自动刷新）、安全触觉反馈（`hapticTap`）、持久化深/浅色外观切换（`rootv.theme`），以及非访客模式下的一键「锁保险箱」与「完整控制台」入口。
+
 ## v0.4.5
 
 - **后端 JSON 自动 Gzip 压缩与紧凑序列化**（`server/relay/web.py`、`tests/test_relay_json_gzip.py`）。优化 `ManageHandler._json()` 为紧凑 UTF-8 JSON（`separators=(",", ":")`），当响应 ≥ 2 KB 且客户端接受 gzip 时自动以 `compresslevel=5` 压缩（仅在压缩后更小时启用，并合并保留 `Vary: Accept-Encoding`）。

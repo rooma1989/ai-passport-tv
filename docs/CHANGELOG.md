@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.4.6
+
+- **Conditional JSON `ETag` / `304 Not Modified`** (`server/relay/web.py`, `server/relay/assets/console.js`, `tests/test_relay_json_gzip.py`, `tests/console_combo11_test.mjs`). Added weak SHA-256 `ETag` headers and empty-body `304` responses on large (>= 2 KB) `GET` JSON endpoints while preserving `Cache-Control: no-store` and `Vary: Accept-Encoding`; added a 32-entry in-memory `If-None-Match` cache in `call()` (cleared on sign-out / HTTP 404).
+- **PC / web player Sleep Timer with fade-out** (`server/relay/assets/console.*`). Added `off` / `15m` / `30m` / `60m` / `end of episode` sleep options inside the `#pcFx` menu and `Cmd+K` palette with a `#pcSleepTag` countdown badge, smooth 5-second volume fade-out before pausing (restoring original volume), and auto-next suppression on episode end.
+- **macOS screen-lock & sleep security hook** (`macos/RooTVApp/AppDelegate.swift`, `macos/RooTVApp/MainWindowController.swift`). Added `NSWorkspace.willSleepNotification` and `com.apple.screenIsLocked` observers to pause web and native CN platform playback and auto-lock the Privacy Vault immediately on lock or sleep.
+- **Standalone mobile remote upgrade** (`server/relay/assets/remote.html`). Added `#netBanner` offline/reconnect status with auto-refresh, safe `hapticTap` vibration feedback, persistent dark/light theme toggle (`rootv.theme`) with crisp light-mode overrides, and non-guest quick actions for one-tap Vault Lock and opening the full console.
+
 ## v0.4.5
 
 - **Compact JSON & automatic gzip compression** (`server/relay/web.py`, `tests/test_relay_json_gzip.py`). Updated `ManageHandler._json()` to emit compact UTF-8 JSON (`separators=(",", ":")`) and gzip-compress responses >= 2 KB whenever clients accept gzip (`compresslevel=5`, merging `Vary: Accept-Encoding` cleanly, only sending gzip when smaller).
