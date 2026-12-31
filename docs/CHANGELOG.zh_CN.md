@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.5.0
+
+- **`.nfo` 扩展解析与 Kodi/Jellyfin 一键导出**（`server/relay/library.py`、`server/relay/web.py`、`tests/test_relay_nfo_export.py`）。扩展 `parse_nfo()` 支持评分、类型、地区、导演与演员（保留 XXE 防护）；新增 `render_movie_nfo()` / `render_tvshow_nfo()` 与管理员接口 `POST /api/admin/library/export-nfo`（仅限本机文件夹片库，严格防符号链接越界与原子写入）。
+- **声画延迟（0–500ms）、声道平衡与单声道混音**（`server/relay/assets/console.*`）。在懒加载 Web Audio 图内串联 `DelayNode`、`StereoPannerNode` 与单声道混音（默认关闭零开销），支持按剧集记忆到 `rootv.showPrefs`。
+- **智能片头/片尾「一键跳过」快捷浮标**（`server/relay/assets/console.*`）。播放进入片头/片尾区间时自动浮现毛玻璃胶囊 `#pcSkipPill` 支持一键跳过，并在 `#pcSkip` 菜单新增「把当前时间设为片头终点」「把剩余时间设为片尾长度」。
+- **双语字幕自动挂载与高度/描边精调**（`server/relay/assets/console.*`、`tests/console_combo15_test.mjs`）。支持自动匹配中文主字幕 + 英文副字幕（`rootv.autoDualSub`），并新增底部高度（低/中/高）与文字描边（标准/加粗），同步作用于主副字幕。
+
 ## v0.4.9
 
 - **零构建前端按需分包懒加载**（`server/relay/console.py`、`console-companion.js`、`console-libtools.js`、`tests/console_combo14_test.mjs`）。将 ESP32 伴侣、纯 Web Audio 白噪音、海报相框与 iOS 快捷指令抽离为 `console-companion.js`，将观影统计 Canvas 长图、智能合集、离线缓存中心、网盘追更规则与保险箱 UI 抽离为 `console-libtools.js`，按路由懒加载并带内容哈希与预压 gzip。

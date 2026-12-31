@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.5.0
+
+- **Extended `.nfo` parsing & Kodi/Jellyfin export** (`server/relay/library.py`, `server/relay/web.py`, `tests/test_relay_nfo_export.py`). Extended `parse_nfo()` with `rating`, `genres`, `country`, `directors`, and `actors` (preserving XXE protection); added `render_movie_nfo()` / `render_tvshow_nfo()` and admin-only `POST /api/admin/library/export-nfo` (strictly restricted to local folder sources with symlink/traversal checks and atomic write).
+- **Audio delay, stereo pan & mono mixdown** (`server/relay/assets/console.*`). Extended the lazy Web Audio graph with `DelayNode` (`0–500ms`, 50ms steps), `StereoPannerNode`, and mono mixdown (`channelCountMode = "explicit"`), persisted per show in `rootv.showPrefs` with zero overhead when off.
+- **Smart intro/outro skip pill** (`server/relay/assets/console.*`). Added frosted `#pcSkipPill` showing a Skip Intro or Skip Outro / Next Episode action during configured intro/outro ranges plus one-click capture buttons in `#pcSkip`.
+- **Auto dual subtitles & height/stroke styling** (`server/relay/assets/console.*`, `tests/console_combo15_test.mjs`). Automatically detects and mounts a secondary subtitle track (preferring Chinese primary + English secondary) when enabled (`rootv.autoDualSub`), plus configurable subtitle height (`low/mid/high`) and stroke weight (`normal/bold`) on both `video::cue` and `#pcSub2`.
+
 ## v0.4.9
 
 - **Zero-build lazy code splitting** (`server/relay/console.py`, `console-companion.js`, `console-libtools.js`, `tests/console_combo14_test.mjs`). Extracted ESP32 companion / Web Audio ambient noise / photoframe / iOS Shortcuts UI into `console-companion.js` and watch stats Canvas / smart collections / offline cache center / PanSou watch rules / privacy vault UI into `console-libtools.js`, loaded on demand with SHA-256 content hashes and pre-packed gzip.
