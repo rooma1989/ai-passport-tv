@@ -37,6 +37,7 @@ from . import admin, bilisearch, console, epg, events, home, setup, stream, tabl
 from . import accountfeeds, bilidash, bilifav, bililogin, bilivod, bookmarks, cnplat, collections, dlna, favorites, follows, pansou, playlists, static, subsearch, updates, wallpaper, watchcal, watchrules, watchstats, websites, \
     ytsearch, ytsettings, ytvod
 from . import libbrowse
+from . import libinsights
 from . import library as library_api
 from . import libdouban
 from . import localdrop
@@ -51,6 +52,7 @@ from .clipper import ClipManager
 from .companion import CompanionStore
 from .dvr import DvrManager
 from .kids import KidsStore
+from .kiosk import KioskStore
 from .libtags import LibTagsStore
 from .reminders import ReminderStore
 from .vault import VaultError, VaultStore
@@ -376,6 +378,7 @@ class Relay:
         self.libtags = LibTagsStore(_state_dir, clock=clock) if _state_dir is not None else None
         self.clipper = ClipManager(_state_dir, ffmpeg=ffmpeg, clock=clock) if _state_dir is not None else None
         self.dvr = DvrManager(_state_dir, ffmpeg=ffmpeg, clock=clock) if _state_dir is not None else None
+        self.kiosk = KioskStore(clock=clock)
         self.watchparty = WatchPartyHub() if WatchPartyHub is not None else None
         # 电脑版首页大图后面的壁纸（wallpaper.py，GitHub 上的 dharmx/walls，中转下载、存在数据目录的 wallpapers/）：
         # 只在自建 / 电脑客户端有，云端为 None。第一次有人要壁纸时才开始取。
@@ -3412,6 +3415,96 @@ def _handoff_float(value) -> float:
     return num
 
 
+_KIOSK_CSP = (
+    "default-src 'self'; img-src 'self' data:; "
+    "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+    "base-uri 'none'; frame-ancestors 'none'"
+)
+
+
+def _kiosk_token_of(handler) -> str:
+    hdr = (handler.headers.get("X-Kiosk-Token") or "").strip()
+    if hdr:
+        return hdr
+    return (handler._query().get("t") or "").strip()
+
+
+def _vault_hidden_hashes_for(
+    relay: Relay,
+    uid: str = "",
+    sid: str = "",
+    *,
+    all_users: bool = False,
+) -> set[str]:
+    """收集隐私保险箱隐藏条目的 SHA-256 哈希集合。
+
+    - all_users=True（访客点播台）：忽略解锁状态，合并所有用户保险箱文件里的 key / lib:<id> / <id> / title 哈希。
+    - all_users=False（登录用户视角）：当前会话已解锁则返回空集；锁定状态下返回 hidden_hashes 及保险箱文件中的 key / title 哈希。
+    """
+    vault = getattr(relay, "vault", None)
+    if vault is None:
+        return set()
+    hidden: set[str] = set()
+
+    def _add_raw_item_hashes(items) -> None:
+        if not isinstance(items, list):
+            return
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("key") or "").strip()
+            if key:
+                hidden.add(_handoff_sha256(key))
+                if key.startswith("lib:") and key[4:].strip():
+                    hidden.add(_handoff_sha256(key[4:].strip()))
+            title = str(item.get("title") or "").strip()
+            if title:
+                hidden.add(_handoff_sha256(title))
+
+    def _read_vault_file(path: Path) -> None:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if isinstance(raw, dict):
+            _add_raw_item_hashes(raw.get("items"))
+
+    vault_root = getattr(vault, "root", None)
+    if all_users:
+        if vault_root is not None:
+            root_path = Path(vault_root)
+            if root_path.is_dir():
+                for entry in root_path.glob("*.json"):
+                    if entry.is_file():
+                        _read_vault_file(entry)
+        return hidden
+
+    if not uid:
+        return hidden
+    is_unlocked_fn = getattr(vault, "is_unlocked", None)
+    if callable(is_unlocked_fn):
+        try:
+            if is_unlocked_fn(uid, sid):
+                return set()
+        except (VaultError, ValueError):
+            pass
+    hidden_fn = getattr(vault, "hidden_hashes", None)
+    if callable(hidden_fn):
+        try:
+            raw_hashes = hidden_fn(uid, sid)
+            if isinstance(raw_hashes, (list, tuple, set)):
+                for h in raw_hashes:
+                    if isinstance(h, str) and len(h) == 64:
+                        hidden.add(h)
+        except (VaultError, ValueError):
+            pass
+    if vault_root is not None and _HANDOFF_UID_RE.fullmatch(uid):
+        target = Path(vault_root) / f"{uid}.json"
+        if target.is_file():
+            _read_vault_file(target)
+    return hidden
+
+
 def _handoff_vault_hidden_hashes(relay: Relay, uid: str) -> set[str]:
     """读取该用户隐私保险箱中全部隐藏条目的 SHA-256 哈希（锁定状态下仍生效，且不解锁会话）。"""
     vault = getattr(relay, "vault", None)
@@ -4098,6 +4191,36 @@ def _manage_handler(relay: Relay):
                 return
             if self._edition_off(path):
                 return
+            if path == "/kiosk":
+                kiosk_path = _ASSET_DIR / "kiosk.html"
+                try:
+                    data = kiosk_path.read_bytes()
+                except OSError:
+                    self._not_found()
+                    return
+                self._send(200, data, "text/html; charset=utf-8", {
+                    "Cache-Control": "no-store",
+                    "Content-Security-Policy": _KIOSK_CSP,
+                })
+                return
+            if path == "/api/kiosk/catalog":
+                kiosk_store = getattr(relay, "kiosk", None)
+                session = kiosk_store.verify_token(_kiosk_token_of(self)) if kiosk_store is not None else None
+                if session is None:
+                    self._json({"ok": False, "error": "访客链接无效或已过期"}, 401)
+                    return
+                hidden = _vault_hidden_hashes_for(relay, all_users=True)
+                movies, shows = libinsights.safe_kiosk_library(relay, hidden_hashes=hidden)
+                self._json({
+                    "ok": True,
+                    "label": session.get("label") or "",
+                    "expires_at": session.get("expires_at") or 0,
+                    "channels": libinsights.safe_live_channels(relay),
+                    "movies": movies,
+                    "shows": shows,
+                    "requests": list(session.get("requests") or []),
+                })
+                return
             if path == "/sw.js":
                 sw_path = _ASSET_DIR / "sw.js"
                 try:
@@ -4244,6 +4367,59 @@ def _manage_handler(relay: Relay):
                     self._not_found()
                 else:
                     self._json(relay.libtags.list_all(_pc_user_key(caller)))
+                return
+            if path == "/api/library/upgrade-radar":
+                if caller.guest:
+                    self._not_found()
+                    return
+                uid = _pc_user_key(caller)
+                q = self._query()
+                try:
+                    min_rating = float(q.get("min_rating") or 7.5)
+                except ValueError:
+                    min_rating = 7.5
+                user_tags = relay.libtags.user_map(uid) if relay.libtags is not None else None
+                hidden = _vault_hidden_hashes_for(relay, uid, self._session_id(), all_users=False)
+                self._json(libinsights.upgrade_radar(
+                    relay, caller, min_rating=min_rating, user_tags=user_tags, hidden_hashes=hidden,
+                ))
+                return
+            if path == "/api/library/person":
+                if caller.guest:
+                    self._not_found()
+                    return
+                uid = _pc_user_key(caller)
+                name = self._query().get("name") or ""
+                hidden = _vault_hidden_hashes_for(relay, uid, self._session_id(), all_users=False)
+                ans = libinsights.person_filmography(relay, caller, name, hidden_hashes=hidden)
+                self._json(ans, 200 if ans.get("ok") else 400)
+                return
+            if path == "/api/live/health":
+                if caller.guest:
+                    self._not_found()
+                    return
+                self._json(libinsights.live_health(relay))
+                return
+            if path == "/api/live/export-clean.m3u":
+                if caller.guest:
+                    self._not_found()
+                    return
+                q = self._query()
+                try:
+                    min_score = int(q.get("min_score") if q.get("min_score") not in (None, "") else 50)
+                except ValueError:
+                    min_score = 50
+                m3u_text = libinsights.export_clean_m3u(relay, min_score=min_score)
+                self._send(200, m3u_text.encode("utf-8"), "audio/x-mpegurl; charset=utf-8", {
+                    "Content-Disposition": 'attachment; filename="rootv-clean-live.m3u"',
+                    "Cache-Control": "no-store",
+                })
+                return
+            if path == "/api/kiosk/status":
+                if caller.guest:
+                    self._not_found()
+                    return
+                self._json(relay.kiosk.list_sessions(_pc_user_key(caller)))
                 return
             if websites.library_get(self, relay, caller, path):
                 return
@@ -4644,6 +4820,25 @@ def _manage_handler(relay: Relay):
             path = self._path()
             if self._edition_off(path):
                 return
+            if path == "/api/kiosk/request":
+                token = _kiosk_token_of(self)
+                kiosk_store = getattr(relay, "kiosk", None)
+                if kiosk_store is None or kiosk_store.verify_token(token) is None:
+                    self._json({"ok": False, "error": "访客链接无效或已过期"}, 401)
+                    return
+                body = self._body()
+                if body is None:
+                    self._json({"ok": False, "error": "请求格式不对"}, 400)
+                    return
+                data, status = kiosk_store.submit_request(
+                    token,
+                    title=body.get("title") or "",
+                    kind=body.get("kind") or "",
+                    key=body.get("key") or "",
+                    guest_name=body.get("guest_name") or "",
+                )
+                self._json(data, status)
+                return
             if setup.post(self, relay, path):
                 return
             if path == "/api/local/open-file":
@@ -4849,6 +5044,21 @@ def _manage_handler(relay: Relay):
                 client_id = body.get("client") if isinstance(body.get("client"), str) else None
                 payload = {k: v for k, v in body.items() if k not in ("action", "client")}
                 self._json(relay.pc_remote.enqueue(_pc_user_key(caller), action, payload, client_id=client_id))
+                return
+            if path == "/api/kiosk/create":
+                if caller.guest:
+                    self._not_found()
+                    return
+                label = body.get("label") if isinstance(body.get("label"), str) else "客厅派对"
+                ttl_hours = body.get("ttl_hours", 6)
+                self._json(relay.kiosk.create(_pc_user_key(caller), label=label, ttl_hours=ttl_hours))
+                return
+            if path == "/api/kiosk/revoke":
+                if caller.guest:
+                    self._not_found()
+                    return
+                ans = relay.kiosk.revoke(_pc_user_key(caller), body.get("id") or "")
+                self._json(ans, 200 if ans.get("ok") else 404)
                 return
             if path.startswith("/api/vault/") and relay.vault is not None and not caller.guest:
                 uid = _pc_user_key(caller)
