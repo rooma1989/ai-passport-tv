@@ -40,6 +40,7 @@ from . import library as library_api
 from . import libdouban
 from . import localsearch
 from . import detail
+from . import health
 from . import pcremote
 from . import platlive
 from .companion import CompanionStore
@@ -3842,6 +3843,147 @@ def _manage_handler(relay: Relay):
                     library_items=_companion_library_items(relay),
                     pc_now=_companion_pc_now(relay, caller),
                     device_summary=_companion_device_summary(relay, caller),
+                ))
+            elif path == "/api/health/summary" and not caller.guest:
+                _state_dir = None
+                if relay.accounts is not None and getattr(relay.accounts, "path", None):
+                    _state_dir = Path(relay.accounts.path).parent
+                elif relay.state is not None and getattr(relay.state, "path", None):
+                    _state_dir = Path(relay.state.path).parent
+
+                _devices_total = 0
+                _devices_online = 0
+                try:
+                    _devs = relay.devices_for(caller)
+                    _devices_total = len(_devs)
+                    for _dev in _devs:
+                        try:
+                            if relay._playing(_dev).get("online"):
+                                _devices_online += 1
+                        except Exception:  # noqa: BLE001
+                            pass
+                except Exception:  # noqa: BLE001
+                    _devices_total = 0
+                    _devices_online = 0
+
+                _library_summary = None
+                _cache_summary = None
+                _lib = getattr(relay, "library", None)
+                if _lib is not None:
+                    try:
+                        _items = _lib.items() if hasattr(_lib, "items") else []
+                        _meta_entries = _lib.meta.all() if getattr(_lib, "meta", None) is not None else {}
+                        _sources = _lib._load_sources() if hasattr(_lib, "_load_sources") else []
+                        _movies = 0
+                        _show_keys: set[str] = set()
+                        _unmatched = 0
+                        for _it in _items:
+                            if not isinstance(_it, dict):
+                                continue
+                            _kind = _it.get("kind")
+                            if _kind == "movie":
+                                _movies += 1
+                                _mk = _lib.meta_key(_it) if hasattr(_lib, "meta_key") else f"m{_it.get('id', '')}"
+                                _entry = _meta_entries.get(_mk)
+                                if not (isinstance(_entry, dict) and _entry.get("state") == "matched"):
+                                    _unmatched += 1
+                            elif _kind == "episode":
+                                _sk = _lib.show_key(_it.get("show") or "") if hasattr(_lib, "show_key") else str(_it.get("show") or "")
+                                if _sk not in _show_keys:
+                                    _show_keys.add(_sk)
+                                    _entry = _meta_entries.get(f"s{_sk}")
+                                    if not (isinstance(_entry, dict) and _entry.get("state") == "matched"):
+                                        _unmatched += 1
+                        _source_errors = sum(
+                            1 for _src in _sources
+                            if isinstance(_src, dict) and (_src.get("ok") is False or bool(_src.get("error")))
+                        )
+                        _library_summary = {
+                            "movies": _movies,
+                            "shows": len(_show_keys),
+                            "unmatched": _unmatched,
+                            "source_errors": _source_errors,
+                        }
+                    except Exception:  # noqa: BLE001
+                        _library_summary = None
+                    try:
+                        if hasattr(_lib, "cache_view"):
+                            _cv = _lib.cache_view()
+                            if isinstance(_cv, dict):
+                                _cache_summary = {
+                                    "used_bytes": int(_cv.get("used_bytes") or 0),
+                                    "limit_bytes": int(_cv.get("limit_bytes") or 0),
+                                }
+                        elif getattr(_lib, "full", None) is not None:
+                            _cache_summary = {
+                                "used_bytes": int(_lib.full.total()),
+                                "limit_bytes": int(getattr(_lib.full, "limit", 0) or 0),
+                            }
+                    except Exception:  # noqa: BLE001
+                        _cache_summary = None
+
+                _watchparty_rooms = 0
+                _wp = getattr(relay, "watchparty", None)
+                if _wp is not None:
+                    try:
+                        _wp_lock = getattr(_wp, "_lock", None)
+                        _wp_clock = getattr(_wp, "clock", relay.clock)
+                        _wp_now = float(_wp_clock())
+
+                        def _count_rooms(_rooms_obj) -> int:
+                            if not isinstance(_rooms_obj, dict):
+                                return 0
+                            _cnt = 0
+                            for _room in _rooms_obj.values():
+                                if not isinstance(_room, dict):
+                                    continue
+                                if "last_active" in _room:
+                                    if _wp_now - float(_room.get("last_active") or 0.0) >= 6 * 3600.0:
+                                        continue
+                                    _members = _room.get("members")
+                                    if isinstance(_members, dict) and _members:
+                                        if not any(
+                                            _wp_now - float(_m.get("last_seen") or 0.0) < 45.0
+                                            for _m in _members.values()
+                                            if isinstance(_m, dict)
+                                        ):
+                                            continue
+                                    elif not _members:
+                                        continue
+                                _cnt += 1
+                            return _cnt
+
+                        if _wp_lock is not None:
+                            with _wp_lock:
+                                _watchparty_rooms = _count_rooms(getattr(_wp, "_rooms", {}))
+                        else:
+                            _watchparty_rooms = _count_rooms(getattr(_wp, "_rooms", {}))
+                    except Exception:  # noqa: BLE001
+                        _watchparty_rooms = 0
+
+                _vault_configured = False
+                if relay.vault is not None:
+                    try:
+                        _vst = relay.vault.status(_pc_user_key(caller), self._session_id())
+                        _vault_configured = bool(_vst.get("configured")) if isinstance(_vst, dict) else False
+                    except Exception:  # noqa: BLE001
+                        _vault_configured = False
+
+                try:
+                    from ..selfhost.version import VERSION as _app_version
+                except Exception:  # noqa: BLE001
+                    _app_version = ""
+
+                self._json(health.build_health_summary(
+                    state_dir=_state_dir,
+                    library_summary=_library_summary,
+                    cache_summary=_cache_summary,
+                    watchparty_rooms=_watchparty_rooms,
+                    vault_configured=_vault_configured,
+                    devices_online=_devices_online,
+                    devices_total=_devices_total,
+                    version=_app_version,
+                    now=relay.clock(),
                 ))
             elif path == "/api/listen/time":
                 # 用手机听的对时（NTP 式，网页取往返最短的一次）：和电视服务同一台机器、同一个时钟。
