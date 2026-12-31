@@ -1080,6 +1080,7 @@ function showApp() {
   if (!isGuest()) {
     loadVaultStatus(true);
     loadKidsStatus(true);
+    loadLibTags(true);
     scheduleEpgReminderPoll();
     loadCompanionState(true);
     const initAct = parseActionRoute(location.hash);
@@ -5155,8 +5156,9 @@ function renderPc() {
   $("pcSubs").classList.toggle("on", subs.n >= 0 || (!!subs.extName && subs.n === -2) || pcSub2.cues.length > 0);
   if ($("pcFx")) {
     $("pcFx").hidden = watching.kind !== "video" && !audioFxEnabled();
-    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(loadVideoFx()) || pcAb.a != null || pcAb.b != null || pcSleep.mode !== "off" || pcTransform.rot !== 0 || pcTransform.flipH);
+    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(loadVideoFx()) || pcAb.a != null || pcAb.b != null || pcSleep.mode !== "off" || pcTransform.rot !== 0 || pcTransform.flipH || isAudioOnly());
   }
+  syncAudioOnlyCover();
   if ($("pcMark")) {
     $("pcMark").hidden = !pcMediaKey();
   }
@@ -6985,6 +6987,190 @@ function formatReminderLead(startSec, nowSec) {
 }
 // ---- 组合17纯函数到此 ----
 
+// ---- 组合18纯函数（tests/console_combo18_test.mjs 截出这一段单独测）----
+function clipRangeValid(a, b) {
+  const s = Number(a);
+  const e = Number(b);
+  if (a == null || b == null || !Number.isFinite(s) || !Number.isFinite(e) || s < 0 || e < 0) {
+    return { ok: false, duration: 0, reason: "请先设定有效的 A/B 起点和终点" };
+  }
+  const dur = Math.round((e - s) * 100) / 100;
+  if (dur <= 0) {
+    return { ok: false, duration: dur, reason: "终点 B 必须晚于起点 A" };
+  }
+  if (dur < 1) {
+    return { ok: false, duration: dur, reason: "片段时长至少需要 1 秒" };
+  }
+  if (dur > 30) {
+    return { ok: false, duration: dur, reason: "片段时长不能超过 30 秒" };
+  }
+  return { ok: true, duration: dur, reason: "" };
+}
+function normalizeUserTags(raw) {
+  let parts = [];
+  if (Array.isArray(raw)) {
+    parts = raw;
+  } else if (typeof raw === "string") {
+    parts = raw.split(/[,，、\s]+/);
+  } else {
+    return [];
+  }
+  const out = [];
+  const seen = new Set();
+  for (const p of parts) {
+    if (p == null) continue;
+    const t = String(p).trim().slice(0, 20).trim();
+    if (!t) continue;
+    const key = t.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(t);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+function clampStarRating(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(5, Math.round(n)));
+}
+function matchQualityChip(item, chip) {
+  const c = typeof chip === "string" ? chip.trim().toLowerCase() : "all";
+  if (!c || c === "all") return true;
+  if (!item || typeof item !== "object") return false;
+  const hay = [
+    item.title,
+    item.quality,
+    item.badge,
+    item.sub,
+    item.subtitle,
+    item.meta,
+    item.desc,
+    item.description,
+    item.resolution,
+    Array.isArray(item.tags) ? item.tags.join(" ") : item.tags,
+  ].filter((x) => x != null && String(x).trim()).join(" ").toLowerCase();
+  if (!hay) return false;
+  if (c === "4k") return /(?:4k|2160p?|uhd|超清4k)/i.test(hay);
+  if (c === "1080p") return /(?:1080[pi]?|fhd|全高清|蓝光)/i.test(hay);
+  if (c === "hdr") return /(?:hdr10\+?|hdr|hlg|高动态|臻彩)/i.test(hay);
+  if (c === "dolby") return /(?:dolby|dv\b|atmos|dovi|杜比)/i.test(hay);
+  return true;
+}
+function removeSearchHistoryItem(list, query) {
+  if (!Array.isArray(list)) return [];
+  const target = String(query == null ? "" : query);
+  return list.filter((x) => String(x == null ? "" : x) !== target);
+}
+// ---- 组合18纯函数到此 ----
+
+// ---- 组合18：#4 纯音频 / 播客模式 ----
+const AUDIO_ONLY_KEY = "rootv.audioOnly";
+function isAudioOnly() {
+  return lsGet(AUDIO_ONLY_KEY, "0") === "1";
+}
+function syncAudioOnlyCover() {
+  const box = $("pcBox");
+  const cover = $("pcAudioCover");
+  if (!box || !cover) return;
+  const on = isAudioOnly() && !!watching;
+  box.classList.toggle("audio-only", on);
+  const v = $("watchVideo");
+  box.classList.toggle("paused", on && !!v && v.paused);
+  cover.hidden = !on;
+  if (!on) return;
+  const title = (typeof watchHeadline === "function" ? watchHeadline() : "") || (watching && (watching.title || watching.name)) || "正在播放";
+  const sub = (watching && watching.label) || "纯音频播放中 · 节省电量";
+  const rawArt = (typeof sideCurrentArt === "function" ? sideCurrentArt() : "") || (watching && watching.poster) || "";
+  const titleEl = $("pcAudioTitle");
+  const subEl = $("pcAudioSub");
+  const artEl = $("pcAudioArt");
+  const bgEl = $("pcAudioBg");
+  if (titleEl) titleEl.textContent = title;
+  if (subEl) subEl.textContent = sub;
+  if (artEl) {
+    if (rawArt) {
+      if (artEl.getAttribute("src") !== rawArt) artEl.src = rawArt;
+      artEl.hidden = false;
+    } else {
+      artEl.hidden = true;
+      artEl.removeAttribute("src");
+    }
+  }
+  if (bgEl) {
+    bgEl.style.backgroundImage = rawArt ? `url("${rawArt.replace(/"/g, '\\"')}")` : "none";
+  }
+}
+function applyAudioOnly(flag, fromUser) {
+  const on = !!flag;
+  lsSet(AUDIO_ONLY_KEY, on ? "1" : "0");
+  syncAudioOnlyCover();
+  if ($("pcFx") && watching) {
+    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(loadVideoFx()) || pcAb.a != null || pcAb.b != null || pcSleep.mode !== "off" || pcTransform.rot !== 0 || pcTransform.flipH || on);
+  }
+  if (fromUser) toast(on ? "已开启纯音频 / 播客模式" : "已退出纯音频 / 播客模式");
+  return on;
+}
+function toggleAudioOnly() {
+  return applyAudioOnly(!isAudioOnly(), true);
+}
+if ($("pcAudioExit")) {
+  $("pcAudioExit").addEventListener("click", () => applyAudioOnly(false, true));
+}
+
+// ---- 组合18：#5 A-B 片段导出 MP4 / GIF ----
+async function exportAbClip(format) {
+  const check = clipRangeValid(pcAb.a, pcAb.b);
+  if (!check.ok) {
+    toast(check.reason || "片段区间无效", true);
+    return;
+  }
+  if (!watching) {
+    toast("当前没有正在播放的视频", true);
+    return;
+  }
+  const libId = watching.again && watching.again.library && /^[0-9a-f]{16}$/.test(String(watching.again.library))
+    ? String(watching.again.library)
+    : (watching.lib_id ? String(watching.lib_id) : "");
+  const localToken = watching.again && watching.again.local_token
+    ? String(watching.again.local_token)
+    : (watching.local_token ? String(watching.local_token) : "");
+  if (!libId && !localToken) {
+    toast("当前播放源暂不支持片段导出", true);
+    return;
+  }
+  const fmt = format === "gif" ? "gif" : "mp4";
+  const title = (typeof watchHeadline === "function" ? watchHeadline() : "") || watching.title || watching.name || "clip";
+  toast("正在导出片段…");
+  let ans;
+  try {
+    ans = await call("POST", "api/clip/export", {
+      lib_id: libId || undefined,
+      local_token: localToken || undefined,
+      start_sec: pcAb.a,
+      end_sec: pcAb.b,
+      fmt,
+      title,
+    });
+  } catch (err) {
+    if (err instanceof SignedOut) { signedOut(); return; }
+    toast("片段导出失败：网络不通", true);
+    return;
+  }
+  if (!ans || !ans.ok || !ans.url) {
+    toast((ans && ans.error) || "片段导出失败", true);
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = ans.url;
+  a.download = ans.filename || (`clip.${fmt}`);
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  toast(fmt === "gif" ? "GIF 动图已开始下载" : "MP4 片段已开始下载");
+}
+
 const SUB_POS_LIST = [["low", "低"], ["mid", "中"], ["high", "高"]];
 const SUB_STROKE_LIST = [["normal", "标准"], ["bold", "加粗"]];
 function loadAutoDualSub() {
@@ -7162,6 +7348,7 @@ window.addEventListener("rootv-open-local-file", async (e) => {
       audios: [],
       audio: 0,
     }, { group: "local", item });
+    if (watching && ans.token) watching.local_token = String(ans.token);
   } catch (err) {
     if (err instanceof SignedOut) signedOut();
     else toast((err && err.message) || "打开本地文件失败", true);
@@ -8005,6 +8192,19 @@ function buildFxMenu(menu) {
   tfRow.appendChild(flipBtn);
   menu.appendChild(tfRow);
 
+  const sepAudioOnly = el("div"); sepAudioOnly.className = "pcmenu-sep"; menu.appendChild(sepAudioOnly);
+  const aoRow = el("div"); aoRow.className = "pcmenu-row";
+  const aoBtn = el("button");
+  aoBtn.type = "button";
+  aoBtn.textContent = "纯音频 / 播客模式";
+  aoBtn.setAttribute("aria-pressed", String(isAudioOnly()));
+  aoBtn.onclick = () => {
+    const next = toggleAudioOnly();
+    aoBtn.setAttribute("aria-pressed", String(next));
+  };
+  aoRow.appendChild(aoBtn);
+  menu.appendChild(aoRow);
+
   if (watching && watching.seekable) {
     const sep2 = el("div"); sep2.className = "pcmenu-sep"; menu.appendChild(sep2);
     const abLbl = el("div"); abLbl.className = "pcmenu-label";
@@ -8023,6 +8223,29 @@ function buildFxMenu(menu) {
       mkAb("清除", pcClearAb, false),
     );
     menu.appendChild(abRow);
+    if (pcAb.a != null && pcAb.b != null) {
+      const rangeOk = clipRangeValid(pcAb.a, pcAb.b);
+      const clipRow = el("div"); clipRow.className = "pcmenu-row pcfx-clip-btns";
+      const mkClip = (txt, fmt) => {
+        const b = el("button");
+        b.type = "button";
+        b.textContent = txt;
+        if (!rangeOk.ok) {
+          b.title = rangeOk.reason;
+          b.setAttribute("aria-disabled", "true");
+        }
+        b.onclick = () => {
+          closeMenu();
+          exportAbClip(fmt);
+        };
+        return b;
+      };
+      clipRow.append(
+        mkClip("导出 MP4 片段", "mp4"),
+        mkClip("导出 GIF 动图", "gif"),
+      );
+      menu.appendChild(clipRow);
+    }
   }
 
   if (pcChapters.length > 0) {
@@ -9324,6 +9547,7 @@ function stopWatch() {
   closeDocPip();
   closeCanvasPip();
   watching = null;
+  syncAudioOnlyCover();
   notifyMacPlaybackSleep(false);
   clearPcSleepTimer(true);
   resetPcCombo7State();
@@ -11565,6 +11789,7 @@ const allS = { q: "", run: 0, groups: {} };
 const SEARCH_HIST_KEY = "rootv.searchHist";
 const SEARCH_HIST_MAX = 12;
 let searchHistFocused = false;
+let searchQualityChip = "all";
 function loadSearchHist() {
   try {
     const raw = JSON.parse(lsGet(SEARCH_HIST_KEY, "[]"));
@@ -11576,6 +11801,11 @@ function pushSearchHist(q) {
   if (!clean || LINKY.test(clean) || clean.length > 60) return;
   const list = [clean, ...loadSearchHist().filter((x) => x !== clean)].slice(0, SEARCH_HIST_MAX);
   lsSet(SEARCH_HIST_KEY, JSON.stringify(list));
+  renderSearchHist();
+}
+function deleteSearchHist(q) {
+  const next = removeSearchHistoryItem(loadSearchHist(), q);
+  lsSet(SEARCH_HIST_KEY, JSON.stringify(next));
   renderSearchHist();
 }
 function clearSearchHist() {
@@ -11591,7 +11821,7 @@ function renderSearchHist() {
   box.hidden = !show;
   if (!show) { box.replaceChildren(); return; }
   box.innerHTML = `<span class="shist-lbl">最近</span>`
-    + list.map((term) => `<button type="button" class="shist-chip" data-shist="${esc(term)}">${esc(term)}</button>`).join("")
+    + list.map((term) => `<span class="shist-chip has-del"><button type="button" class="shist-term" data-shist="${esc(term)}">${esc(term)}</button><button type="button" class="hist-del" data-shist-del="${esc(term)}" aria-label="删除搜索历史 ${esc(term)}" title="删除">×</button></span>`).join("")
     + `<button type="button" class="shist-chip clear" data-shist-clear="1">清空</button>`;
 }
 // ---- 聚合比源纯函数（tests/console_search_test.mjs 截出这一段单独测） ----
@@ -11802,6 +12032,12 @@ if ($("searchHist")) {
     if (event.target.closest("button")) event.preventDefault();
   });
   $("searchHist").addEventListener("click", (event) => {
+    const del = event.target.closest("[data-shist-del]");
+    if (del) {
+      event.stopPropagation();
+      deleteSearchHist(del.dataset.shistDel || "");
+      return;
+    }
     const clr = event.target.closest("[data-shist-clear]");
     if (clr) { clearSearchHist(); return; }
     const chip = event.target.closest("[data-shist]");
@@ -11810,6 +12046,17 @@ if ($("searchHist")) {
     searchHistFocused = false;
     renderSearchHist();
     bsSearch(true);
+  });
+}
+if ($("searchQualityChips")) {
+  $("searchQualityChips").addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-quality]");
+    if (!btn) return;
+    const next = btn.dataset.quality || "all";
+    if (next === searchQualityChip) return;
+    searchQualityChip = next;
+    for (const b of qsa("#searchQualityChips button")) b.setAttribute("aria-pressed", String(b.dataset.quality === next));
+    renderSearch();
   });
 }
 $("bsMore").onclick = () => bsSearch(false);
@@ -12139,7 +12386,7 @@ function addPlaylist(item) {
   });
 }
 function renderYtHits(box) {
-  for (const item of yts.items) {
+  for (const item of yts.items.filter((it) => matchQualityChip(it, searchQualityChip))) {
     const row = el("div", "hit");
     const body = el("div", "body");
     const acts = el("div", "acts");
@@ -12434,8 +12681,10 @@ function renderAllSearchHits(box) {
   </section>` : "";
   const sections = keys.map((key) => {
     const g = allS.groups[key];
+    const items = (g.items || []).filter((it) => matchQualityChip(it, searchQualityChip));
     const meta = g.state === "loading" ? "搜索中…"
       : g.state === "error" ? "暂不可用"
+      : searchQualityChip !== "all" ? `${items.length} / ${g.items.length} 条`
       : g.total > g.items.length ? `${g.items.length} / ${bigNumber(g.total)}`
       : `${g.items.length} 条`;
     const moreBtn = g.moreHref
@@ -12448,20 +12697,20 @@ function renderAllSearchHits(box) {
       body = `<p class="allsec-msg">正在检索 ${esc(g.title)}…</p>`;
     } else if (g.state === "error") {
       body = `<p class="allsec-msg bad">${esc(g.error || "加载失败")}</p>`;
-    } else if (!g.items.length) {
-      body = `<p class="allsec-msg">暂无匹配结果</p>`;
+    } else if (!items.length) {
+      body = `<p class="allsec-msg">${searchQualityChip !== "all" ? "当前画质筛选下暂无结果" : "暂无匹配结果"}</p>`;
     } else if (key === "lib") {
-      body = `<div class="cn-grid allsec-grid">${g.items.map((it) => {
+      body = `<div class="cn-grid allsec-grid">${items.map((it) => {
         const attr = it.kind === "show" ? `data-alllibshow="${esc(it.id)}"` : `data-alllibitem="${esc(it.id)}"`;
         const media = it.art ? `<img src="${esc(it.art)}" alt="" loading="lazy" decoding="async">` : `<span class="ph-art">${esc(it.title)}</span>`;
         return `<button type="button" class="cn-card${it.playable === false ? " dead" : ""}" ${attr}><span class="art">${media}<span class="srcbadge lib">片库</span></span><span class="t">${esc(it.title)}</span><span class="s">${esc(it.sub || "片库")}</span></button>`;
       }).join("")}</div>`;
     } else if (key === "youku" || key === "qq" || key === "iqiyi" || key === "mgtv") {
-      body = `<div class="cn-grid allsec-grid">${g.items.map(cnCardHTML).join("")}</div>`;
+      body = `<div class="cn-grid allsec-grid">${items.map(cnCardHTML).join("")}</div>`;
     } else if (key === "pan") {
-      body = `<div class="ps-list">${g.items.map(psItemRowHTML).join("")}</div>`;
+      body = `<div class="ps-list">${items.map(psItemRowHTML).join("")}</div>`;
     } else if (key === "bili" || key === "yt") {
-      body = `<div class="allsec-vgrid">${g.items.map((it) => {
+      body = `<div class="allsec-vgrid">${items.map((it) => {
         const isPgc = key === "bili" && it.kind === "pgc";
         const coverUrl = it.cover ? `api/bili/thumb?` + new URLSearchParams({ s: isPgc ? "p" : "v", u: it.cover }).toString() : "";
         const playObj = isPgc
@@ -12522,15 +12771,17 @@ function renderSearch() {
     $("bsMore").hidden = true;
     return;
   }
-  if (bs.kind === "video" && bs.pgc.length) {
+  const biliPgc = bs.pgc.filter((it) => matchQualityChip(it, searchQualityChip));
+  const biliItems = bs.items.filter((it) => matchQualityChip(it, searchQualityChip));
+  if (bs.kind === "video" && biliPgc.length) {
     const head = el("div", "bshead");
     head.append(el("b", "", "正版影视 · 番剧"));
     head.append(button("更多影视剧 ›", "linkbtn", () => bsKind("ft")), button("更多番剧 ›", "linkbtn", () => bsKind("bangumi")));
     box.appendChild(head);
-    for (const item of bs.pgc) box.appendChild(pgcHit(item));
-    if (bs.items.length) { const v = el("div", "bshead"); v.append(el("b", "", "视频")); box.appendChild(v); }
+    for (const item of biliPgc) box.appendChild(pgcHit(item));
+    if (biliItems.length) { const v = el("div", "bshead"); v.append(el("b", "", "视频")); box.appendChild(v); }
   }
-  for (const item of bs.items) {
+  for (const item of biliItems) {
     const row = el("div", "hit");
     const body = el("div", "body");
     const acts = el("div", "acts");
@@ -15788,9 +16039,10 @@ function renderCNSearchHits(site, box) {
   const st = cn[site];
   const tip = `<div class="ps-search-tip"><span>电脑上点击默认走 RooTV 内嵌官方播放器（支持扫码登录 VIP 1080P/4K）</span><a class="linkbtn" href="#/${site}">打开${cnPlatLabel(site)}频道 ›</a></div>`;
   if (!st.pageQ && !st.pageBusy) { box.innerHTML = tip; return; }
-  box.innerHTML = tip + (st.pageItems.length
-    ? `<div class="cn-grid">${st.pageItems.map(cnCardHTML).join("")}</div>`
-    : (st.pageBusy ? `<p class="hint">正在检索…</p>` : `<p class="hint">暂无结果，换个关键词试试。</p>`));
+  const items = st.pageItems.filter((it) => matchQualityChip(it, searchQualityChip));
+  box.innerHTML = tip + (items.length
+    ? `<div class="cn-grid">${items.map(cnCardHTML).join("")}</div>`
+    : (st.pageBusy ? `<p class="hint">正在检索…</p>` : `<p class="hint">${searchQualityChip !== "all" ? "当前画质筛选下暂无结果。" : "暂无结果，换个关键词试试。"}</p>`));
 }
 
 function renderCNPage(site) {
@@ -16591,12 +16843,12 @@ function psItemRowHTML(it) {
 
 function renderPanSearchHits(box) {
   const tip = `<div class="ps-search-tip"><span>转存到你的网盘收录目录后，回到私人片库刷新即可自动刮削播放</span><a class="linkbtn" href="#/lib/pansou">盘搜广场 / 换源 ›</a></div>`;
-  const rows = ps.pageItems.filter((it) => psMatchesPlatform(it, ps.pagePlat));
+  const rows = ps.pageItems.filter((it) => psMatchesPlatform(it, ps.pagePlat) && matchQualityChip(it, searchQualityChip));
   if (!ps.pageQ && !ps.pageBusy) {
     box.innerHTML = tip;
     return;
   }
-  box.innerHTML = tip + (rows.length ? `<div class="ps-list">${rows.map(psItemRowHTML).join("")}</div>` : (ps.pageBusy ? `<p class="hint">正在检索…</p>` : `<p class="hint">暂无结果，可以换个关键词或到「盘搜广场 / 换源」切换盘搜源。</p>`));
+  box.innerHTML = tip + (rows.length ? `<div class="ps-list">${rows.map(psItemRowHTML).join("")}</div>` : (ps.pageBusy ? `<p class="hint">正在检索…</p>` : `<p class="hint">${searchQualityChip !== "all" ? "当前画质筛选下暂无结果。" : "暂无结果，可以换个关键词或到「盘搜广场 / 换源」切换盘搜源。"}</p>`));
 }
 
 function psItemCardHTML(it) {
@@ -18349,7 +18601,8 @@ function libInfoHTML(o, playHTML) {
   const plot = m && m.plot ? m.plot : o.plot || "";
   const matchBox = lib.match && lib.match.key === o.key ? libMatchHTML() : "";
   const tmdbBox = admin && online && lib.tmdbForm ? `<div class="lformbox">${libTmdbHTML()}</div>` : "";
-  const techBox = o.techHTML || "";
+  const userMetaBox = o.key && !isGuest() ? libUserMetaHTML(o.key) : "";
+  const techBox = userMetaBox + (o.techHTML || "");
   const box = matchBox + tmdbBox;
   return infoHTML({ title: o.title, art: o.art, backdrop: o.backdrop || "", orig: m && m.original && m.original !== o.title ? m.original : "",
                     facts: facts.map((f) => /^<(b|span) /.test(String(f)) ? f : esc(f)),
@@ -19096,7 +19349,10 @@ function renderLib() {
         const sel = `<select class="field lsel" id="libSort" data-k="lsort" aria-label="排序">${LIB_SORTS.map(([v, t]) => opt(v, t, lib.sort)).join("")}</select>`
           + (facets.genres.length ? `<select class="field lsel" id="libGenre" data-k="lgenre" aria-label="按类型筛">${opt("", "全部类型", lib.genre)}${facets.genres.map(([g, n]) => opt(g, g + "（" + n + "）", lib.genre)).join("")}</select>` : "")
           + (facets.countries.length ? `<select class="field lsel" id="libCountry" data-k="lcountry" aria-label="按地区筛">${opt("", "全部地区", lib.country)}${facets.countries.map(([c, n]) => opt(c, c + "（" + n + "）", lib.country)).join("")}</select>` : "");
-        o += `<div class="lbar"><input type="search" id="libQ" placeholder="搜片名" aria-label="搜片名" value="${esc(lib.q)}">${sel}<small id="libCount">${d.total} 个视频</small></div>`;
+        const batchWatchActs = !isGuest()
+          ? `<span class="lbatch-watch-acts"><button type="button" class="ghost sm" data-libbatchwatch="1">批量已看</button><button type="button" class="ghost sm" data-libbatchwatch="0">批量未看</button></span>`
+          : "";
+        o += `<div class="lbar"><input type="search" id="libQ" placeholder="搜片名" aria-label="搜片名" value="${esc(lib.q)}">${sel}${batchWatchActs}<small id="libCount">${d.total} 个视频</small></div>`;
         if (lib.view === "shows") {
           const cats = [["", "全部"], ["tv", "剧集"], ["anime", "动漫"], ["variety", "综艺"]];
           o += `<div class="chips" style="margin:12px 0 0" role="group" aria-label="剧集分类">${cats.map(([cid, cname]) => `<button type="button" data-libcat="${cid}" aria-pressed="${lib.cat === cid}">${cname}</button>`).join("")}</div>`;
@@ -19407,7 +19663,143 @@ $("libBox").addEventListener("input", (event) => {
     lib.batch.startEp = el.value;
   }
 });
+// ---- 组合18：#7 片库自定义标签、1–5 星评分与批量已看 ----
+const libTagsState = { loaded: false, busy: false, map: {}, allTags: [] };
+async function loadLibTags(force) {
+  if (isGuest()) return;
+  if (libTagsState.busy || (libTagsState.loaded && !force)) return;
+  libTagsState.busy = true;
+  try {
+    const ans = await call("GET", "api/library/tags");
+    if (ans && ans.ok) {
+      libTagsState.map = (ans.items && typeof ans.items === "object") ? ans.items : (ans.tags && typeof ans.tags === "object" && !Array.isArray(ans.tags) ? ans.tags : {});
+      libTagsState.allTags = normalizeUserTags(ans.all_tags || []);
+      libTagsState.loaded = true;
+    }
+  } catch (err) {
+    if (err instanceof SignedOut) { signedOut(); return; }
+  } finally {
+    libTagsState.busy = false;
+  }
+  if (route === "lib" && libTab === "local" && (lib.show || lib.item)) renderLib();
+}
+function getLibTagEntry(key) {
+  const e = key && libTagsState.map[key];
+  if (!e || typeof e !== "object") return { tags: [], rating: 0 };
+  return { tags: normalizeUserTags(e.tags || []), rating: clampStarRating(e.rating) };
+}
+async function saveLibTagEntry(key, tags, rating) {
+  if (!key || isGuest()) return;
+  const cleanTags = normalizeUserTags(tags);
+  const cleanRating = clampStarRating(rating);
+  const prev = getLibTagEntry(key);
+  libTagsState.map[key] = { tags: cleanTags, rating: cleanRating };
+  renderLib();
+  try {
+    const ans = await call("POST", "api/library/tags/set", { key, tags: cleanTags, rating: cleanRating });
+    if (!ans || !ans.ok) {
+      libTagsState.map[key] = prev;
+      renderLib();
+      toast((ans && ans.error) || "保存标签与评分失败", true);
+      return;
+    }
+    if (Array.isArray(ans.all_tags)) libTagsState.allTags = normalizeUserTags(ans.all_tags);
+    toast("已保存评分与标签");
+  } catch (err) {
+    libTagsState.map[key] = prev;
+    renderLib();
+    if (err instanceof SignedOut) { signedOut(); return; }
+    toast("保存失败：网络不通", true);
+  }
+}
+function libUserMetaHTML(key) {
+  const entry = getLibTagEntry(key);
+  const stars = [1, 2, 3, 4, 5].map((n) =>
+    `<button type="button" class="${n <= entry.rating ? "on" : ""}" data-libstar="${n}" data-libtagkey="${esc(key)}" aria-label="评分 ${n} 星" aria-pressed="${n <= entry.rating}">★</button>`
+  ).join("");
+  const chips = entry.tags.map((tag) =>
+    `<span class="tag-chip">${esc(tag)}<button type="button" data-libtagdel="${esc(tag)}" data-libtagkey="${esc(key)}" aria-label="移除标签 ${esc(tag)}">×</button></span>`
+  ).join("");
+  return `<div class="lib-user-meta" data-libuserkey="${esc(key)}"><div class="star-rating" role="group" aria-label="我的评分">${stars}<small>${entry.rating ? entry.rating + " / 5" : "未评分"}</small></div><div class="tag-chips" aria-label="自定义标签">${chips}<button type="button" class="tag-add-btn" data-libtagadd="${esc(key)}">+ 标签</button></div></div>`;
+}
+function libVisibleItemKeys() {
+  const d = lib.data;
+  if (!d) return [];
+  const q = lib.q.trim();
+  const hit = (t) => libQueryHit(t, lib.q);
+  const f = { genre: lib.genre, country: lib.country };
+  const regularShows = d.shows.filter((s) => !s.pending);
+  const movies = lib.view === "shows" ? [] : vaultFilterList(libSort(libFilter(d.movies.filter((c) => hit(c.title) || hit(c.guess) || hit(c.file)), f), lib.sort), (c) => "lib:" + c.id);
+  let shows = lib.view === "movies" ? [] : vaultFilterList(libSort(libFilter(regularShows.filter((s) => hit(s.title) || hit(s.guess) || s.episodes.some((e) => hit(e.title))), f), lib.sort), (s) => "show:" + s.id);
+  if (lib.view === "shows" && lib.cat) shows = shows.filter((s) => (s.category || "tv") === lib.cat);
+  const showLoose = lib.view === "all" && (!!q || (!d.movies.length && !regularShows.length));
+  const videos = showLoose ? vaultFilterList(libSort(libFilter(d.videos.filter((c) => hit(c.title) || hit(c.folder) || hit(c.file)), f), lib.sort), (c) => "lib:" + c.id) : [];
+  const keys = [];
+  const pushKey = (k) => { if (k && keys.length < 100 && !keys.includes(k)) keys.push(k); };
+  for (const m of movies) pushKey(m.key || ("lib:" + m.id));
+  for (const s of shows) pushKey(s.key || ("show:" + s.id));
+  for (const v of videos) pushKey(v.key || ("lib:" + v.id));
+  return keys;
+}
+async function batchSetLibWatched(watched) {
+  const keys = libVisibleItemKeys();
+  if (!keys.length) {
+    toast("当前筛选下没有可操作的条目", true);
+    return;
+  }
+  const flag = !!watched;
+  let ans;
+  try {
+    ans = await call("POST", "api/library/batch-watched", { keys, watched: flag });
+  } catch (err) {
+    if (err instanceof SignedOut) { signedOut(); return; }
+    toast("批量更新失败：网络不通", true);
+    return;
+  }
+  if (!ans || !ans.ok) {
+    toast((ans && ans.error) || "批量更新失败", true);
+    return;
+  }
+  toast(`已将 ${keys.length} 项标记为${flag ? "已看" : "未看"}`);
+  lib.at = 0;
+  await loadLib(true);
+  loadHome(true);
+}
+
 $("libBox").addEventListener("click", async (event) => {
+  const starBtn = event.target.closest("[data-libstar]");
+  if (starBtn) {
+    const key = starBtn.dataset.libtagkey || "";
+    const nextRating = clampStarRating(starBtn.dataset.libstar);
+    const cur = getLibTagEntry(key);
+    const finalRating = cur.rating === nextRating ? 0 : nextRating;
+    saveLibTagEntry(key, cur.tags, finalRating);
+    return;
+  }
+  const tagDelBtn = event.target.closest("[data-libtagdel]");
+  if (tagDelBtn) {
+    const key = tagDelBtn.dataset.libtagkey || "";
+    const delTag = tagDelBtn.dataset.libtagdel || "";
+    const cur = getLibTagEntry(key);
+    saveLibTagEntry(key, cur.tags.filter((x) => x !== delTag), cur.rating);
+    return;
+  }
+  const tagAddBtn = event.target.closest("[data-libtagadd]");
+  if (tagAddBtn) {
+    const key = tagAddBtn.dataset.libtagadd || "";
+    const cur = getLibTagEntry(key);
+    const hint = libTagsState.allTags.length ? `（常用：${libTagsState.allTags.slice(0, 6).join("、")}）` : "";
+    const input = window.prompt("添加标签，可用逗号或空格分隔" + hint, "");
+    if (input == null || !input.trim()) return;
+    const merged = normalizeUserTags([...cur.tags, ...normalizeUserTags(input)]);
+    saveLibTagEntry(key, merged, cur.rating);
+    return;
+  }
+  const batchWatchBtn = event.target.closest("[data-libbatchwatch]");
+  if (batchWatchBtn) {
+    batchSetLibWatched(batchWatchBtn.dataset.libbatchwatch === "1");
+    return;
+  }
   const chk = event.target.closest("[data-batch-chk]");
   if (chk) {
     event.stopPropagation();
@@ -22333,6 +22725,7 @@ function cmdkBuildItems() {
   push({ group: "快捷操作", icon: "pause", title: "暂停当前播放", subtitle: "暂停电脑播放器", keywords: "pause zanting 暂停", run: () => runActionRoute({ type: "action", name: "pause-pc" }) });
   push({ group: "快捷操作", icon: "moon", title: "设置播放器定时休眠（30 分钟）", subtitle: "30 分钟后渐弱音量并自动暂停", keywords: "sleep timer 定时 休眠 睡眠", run: () => setPcSleepTimer("min", 30) });
   push({ group: "快捷操作", icon: "moon", title: "关闭播放器定时休眠", subtitle: "取消当前的定时休眠或播完本集", keywords: "sleep timer off cancel 关闭 取消 定时 休眠", run: () => { clearPcSleepTimer(true); toast("已关闭定时休眠"); } });
+  push({ group: "快捷操作", icon: "ear", title: isAudioOnly() ? "退出纯音频 / 播客模式" : "纯音频 / 播客模式", subtitle: isAudioOnly() ? "恢复视频画面显示" : "隐藏画面仅保留音频与封面，省电专注", keywords: "audio only podcast 纯音频 播客 听剧 省电", run: () => toggleAudioOnly() });
   if (!guest) {
     push({ group: "快捷操作", icon: "chart", title: "导出观影报告", subtitle: "前往观影统计查看并导出报告", keywords: "stats report export 统计 报告 导出", run: () => { location.hash = "#/lib/stats"; } });
     push({

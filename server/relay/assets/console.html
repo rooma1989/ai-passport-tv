@@ -263,6 +263,13 @@
         <label class="bigsearch"><span data-ic="search" data-ics="22"></span>
           <input type="search" id="bsQuery" placeholder="搜 B 站视频、影视剧、番剧、UP 主，或粘贴视频链接" maxlength="300" autocomplete="off" spellcheck="false" aria-label="搜索或粘贴链接"></label>
         <div class="shist" id="searchHist" hidden></div>
+        <div class="chips quality-chips" id="searchQualityChips" role="group" aria-label="画质筛选">
+          <button type="button" data-quality="all" aria-pressed="true">全部</button>
+          <button type="button" data-quality="4k" aria-pressed="false">4K</button>
+          <button type="button" data-quality="1080p" aria-pressed="false">1080p</button>
+          <button type="button" data-quality="hdr" aria-pressed="false">HDR</button>
+          <button type="button" data-quality="dolby" aria-pressed="false">杜比</button>
+        </div>
         <div id="linkHit" hidden></div>
         <div class="agg" id="aggHits" hidden></div>
         <div class="chips noguest" id="bsKinds" role="group" aria-label="搜什么">
@@ -495,6 +502,20 @@
     <div class="pcmain" id="pcMain">
     <div class="pcbox" id="pcBox" tabindex="0" aria-label="画面：空格或 K 暂停，左右键快退快进 5 秒，J L 快退快进 10 秒，上下键音量，M 静音，F 全屏，P 画中画，C 字幕，N 下一集，&lt; &gt; 调速度，数字键跳到几成，问号看全部快捷键">
       <video id="watchVideo" playsinline></video>
+      <div id="pcAudioCover" class="pc-audio-cover" hidden>
+        <div class="pc-audio-bg" id="pcAudioBg" aria-hidden="true"></div>
+        <div class="pc-audio-vinyl" aria-hidden="true">
+          <div class="pc-audio-ring"></div>
+          <img id="pcAudioArt" alt="" referrerpolicy="no-referrer" hidden>
+          <span class="pc-audio-disc-dot"></span>
+        </div>
+        <div class="pc-audio-meta">
+          <span class="pc-audio-pill">纯音频 / 播客模式</span>
+          <b id="pcAudioTitle">正在播放</b>
+          <small id="pcAudioSub"></small>
+          <button type="button" class="pctxt pri pc-audio-exit" id="pcAudioExit">退出纯音频</button>
+        </div>
+      </div>
       <div class="pcdim" id="pcDim" aria-hidden="true"></div>
       <div class="pcparty-danmu" id="pcPartyDanmu" aria-hidden="true"></div>
       <div class="pcsub2" id="pcSub2" hidden></div>
