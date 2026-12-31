@@ -114,7 +114,19 @@
   .lfind { margin: 0 0 12px; }
 
   /* 搜索 */
+  .rsearch-wrap { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+  .rsearch-wrap .bigsearch { flex: 1; min-width: 0; margin: 0; }
   .bigsearch input[type=search] { font-size: 17px; }
+  .rvoice-btn { width: 50px; height: 50px; flex: none; border-radius: 16px; background: var(--fill); color: var(--label-2); display: grid; place-items: center; border: 1px solid var(--sep); transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast); }
+  .rvoice-btn[hidden] { display: none; }
+  .rvoice-btn:active { background: var(--fill-2); }
+  .rvoice-btn.listening { background: rgba(255,90,78,.18); color: var(--bad); border-color: rgba(255,90,78,.48); animation: rvoicePulse 1.2s ease-in-out infinite; }
+  @keyframes rvoicePulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255,90,78,.32); } 50% { box-shadow: 0 0 0 6px rgba(255,90,78,0); } }
+  .rsearch-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .rpush-btn { display: inline-flex; align-items: center; gap: 6px; height: 44px; margin: 0 0 12px; padding: 0 14px; font-size: 14px; border-radius: 12px; background: var(--fill); color: var(--label); border: 1px solid var(--sep); }
+  .rpush-btn:active { background: var(--fill-2); }
+  .rpush-btn:disabled { opacity: .55; }
+  .rvoice-status { margin: 0 0 12px; font-size: 13px; color: var(--brand); }
   .castbox { margin: 0 0 18px; }
   .castbox .linkhit { margin: 0; }
   .castbox .go { margin-left: auto; }
@@ -198,6 +210,9 @@
   :root[data-theme=light] #usePcBtn { background: rgba(255,107,61,.12); border-color: rgba(255,107,61,.32); color: #c2410c; }
   :root[data-theme=light] .rquick-lock { background: rgba(220,38,38,.09); color: #b91c1c; border-color: rgba(220,38,38,.24); }
   :root[data-theme=light] .rquick-console { background: var(--bg-2); color: var(--label); border-color: var(--sep); }
+  :root[data-theme=light] .rvoice-btn { background: var(--bg-2); color: var(--label); border-color: var(--sep); }
+  :root[data-theme=light] .rvoice-btn.listening { background: rgba(220,38,38,.12); color: #b91c1c; border-color: rgba(220,38,38,.36); }
+  :root[data-theme=light] .rpush-btn { background: var(--bg-2); color: var(--label); border-color: var(--sep); }
   :root[data-theme=light] .pcstop-row .btn { background: rgba(220,38,38,.09); color: #b91c1c; }
   :root[data-theme=light] .shb p.warn { background: rgba(255,179,64,.22); }
 </style>
@@ -312,8 +327,15 @@
            精简版没有本地搜索（接口 410），只剩粘贴 B 站链接投屏。 -->
       <section class="page" id="search" aria-labelledby="searchTitle">
         <header class="ph"><h1 class="lt" id="searchTitle">搜索</h1></header>
-        <label class="bigsearch"><span data-ic="search"></span>
-          <input type="search" id="q" placeholder="台名、节目、剧集，或粘贴视频链接" data-lite-ph="qPh" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="搜索，或粘贴 B 站、YouTube 视频链接"></label>
+        <div class="rsearch-wrap">
+          <label class="bigsearch"><span data-ic="search"></span>
+            <input type="search" id="q" placeholder="台名、节目、剧集，或粘贴视频链接" data-lite-ph="qPh" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="搜索，或粘贴 B 站、YouTube 视频链接"></label>
+          <button type="button" class="iconbtn rvoice-btn nolite" id="rVoiceBtn" aria-label="语音输入搜索" aria-pressed="false" title="语音输入"><span data-ic="mic" data-ics="20"></span></button>
+        </div>
+        <div class="rsearch-actions nolite" id="rSearchActions">
+          <button type="button" class="btn sm rpush-btn noguest" id="rPushSearchBtn"><span data-ic="pc" data-ics="16"></span>推到电脑搜</button>
+          <span class="rvoice-status" id="rVoiceStatus" aria-live="polite" hidden></span>
+        </div>
         <div class="castbox" id="castbox" hidden>
           <div class="linkhit"><span class="ico" data-ic="link"></span><span class="tx"><b>播放这个链接</b><small id="castUrl"></small></span>
             <button class="go" id="play" aria-label="在小电视上播放这个链接">播放</button></div>
@@ -540,6 +562,7 @@ const IC = {
   series: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/>',
   up: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/>',
   remote: '<rect x="7" y="2" width="10" height="20" rx="4"/><circle cx="12" cy="8" r="2"/><path d="M10 14h4M10 17h4"/>',
   play: '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" fill="currentColor" stroke="none"/>',
   pause: '<rect x="6" y="4" width="4.5" height="16" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.5" y="4" width="4.5" height="16" rx="1.2" fill="currentColor" stroke="none"/>',
@@ -2430,6 +2453,156 @@ $("q").addEventListener("keydown", (event) => {
   runSearch($("q").value.trim());
   $("q").blur();
 });
+
+// ---- 语音与推送搜索辅助函数（tests/remote_search_push_test.mjs 提取测试）----
+function getSpeechRecognitionCtor(win) {
+  const w = win || (typeof window !== "undefined" ? window : null);
+  return (w && (w.SpeechRecognition || w.webkitSpeechRecognition)) || null;
+}
+function normalizeSearchQuery(raw) {
+  return String(raw || "").trim().slice(0, 120);
+}
+function formatVoiceError(code) {
+  if (code === "not-allowed" || code === "service-not-allowed") return "请先允许麦克风权限后再试";
+  if (code === "no-speech") return "没听到说话，请再试一次";
+  if (code === "audio-capture") return "没检测到可用的麦克风";
+  if (code === "network") return "语音识别网络异常，请稍后重试";
+  if (code === "aborted") return "";
+  return "语音识别失败，请改用文字输入";
+}
+async function pushSearchQueryToPc(rawQuery, deps) {
+  const query = normalizeSearchQuery(rawQuery);
+  if (!query) {
+    if (deps && deps.toast) deps.toast("先输入要搜的内容", true);
+    return { ok: false, reason: "empty" };
+  }
+  if (deps && deps.lite) {
+    if (deps.toast) deps.toast("精简版暂不支持推到电脑搜", true);
+    return { ok: false, reason: "lite" };
+  }
+  const pc = deps && deps.pc ? deps.pc : null;
+  if (!pc || !pc.online) {
+    const label = pc && pc.name ? "「" + pc.name + "」" : "电脑端";
+    if (deps && deps.toast) deps.toast(label + "未在线，请先打开小鼠电视客户端", true);
+    return { ok: false, reason: "offline" };
+  }
+  if (deps && deps.haptic) deps.haptic(12);
+  let answer;
+  try {
+    answer = await deps.call("POST", "api/pc/command", { action: "search", query });
+  } catch (error) {
+    if (deps && deps.toast) deps.toast((error && error.message) || "推送失败，请稍后重试", true);
+    return { ok: false, reason: "error", error };
+  }
+  if (!answer || !answer.ok) {
+    if (deps && deps.toast) deps.toast((answer && answer.error) || "搜索指令没发出去", true);
+    return answer || { ok: false, reason: "rejected" };
+  }
+  if (deps && deps.toast) deps.toast("已推到电脑搜索：" + query);
+  return answer;
+}
+// ---- 语音与推送搜索辅助函数到此 ----
+
+async function pushSearchToPc(rawQuery, opts) {
+  if (data && data.me && data.me.role === "guest") return { ok: false, reason: "guest" };
+  const result = await pushSearchQueryToPc(rawQuery, {
+    pc: pcInfo(),
+    lite: LITE,
+    call,
+    toast,
+    haptic: opts && opts.haptic === false ? null : hapticTap,
+  });
+  if (result && result.ok) {
+    setTimeout(refresh, 350);
+    schedule(1200);
+  }
+  return result;
+}
+
+if ($("rPushSearchBtn")) {
+  $("rPushSearchBtn").onclick = () => {
+    hapticTap(12);
+    return busy($("rPushSearchBtn"), () => pushSearchToPc($("q").value, { haptic: false }));
+  };
+}
+
+(() => {
+  const voiceBtn = $("rVoiceBtn");
+  const voiceStatus = $("rVoiceStatus");
+  if (!voiceBtn) return;
+  const SpeechCtor = getSpeechRecognitionCtor(window);
+  if (!SpeechCtor) {
+    voiceBtn.hidden = true;
+    voiceBtn.disabled = true;
+    return;
+  }
+  let voiceRec = null;
+  let voiceActive = false;
+  function setVoiceListening(on) {
+    voiceActive = !!on;
+    voiceBtn.classList.toggle("listening", voiceActive);
+    voiceBtn.setAttribute("aria-pressed", String(voiceActive));
+    voiceBtn.setAttribute("aria-label", voiceActive ? "停止语音输入" : "语音输入搜索");
+    if (voiceStatus) {
+      voiceStatus.hidden = !voiceActive;
+      voiceStatus.textContent = voiceActive ? "正在聆听，请说出想搜的内容…" : "";
+    }
+  }
+  voiceBtn.onclick = () => {
+    hapticTap(10);
+    if (voiceActive && voiceRec) {
+      try { voiceRec.stop(); } catch (error) {}
+      return;
+    }
+    let rec;
+    try {
+      rec = new SpeechCtor();
+    } catch (error) {
+      toast("当前浏览器暂不支持语音输入", true);
+      return;
+    }
+    voiceRec = rec;
+    rec.lang = "zh-CN";
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onstart = () => setVoiceListening(true);
+    rec.onend = () => { voiceRec = null; setVoiceListening(false); };
+    rec.onerror = (event) => {
+      const msg = formatVoiceError(event && event.error);
+      if (msg) toast(msg, true);
+      voiceRec = null;
+      setVoiceListening(false);
+    };
+    rec.onresult = (event) => {
+      const res = event && event.results && event.results[0] && event.results[0][0];
+      const text = normalizeSearchQuery(res && res.transcript);
+      if (!text) {
+        toast("没识别到文字，请再试一次", true);
+        return;
+      }
+      $("q").value = text;
+      onSearchInput();
+      if (!LITE && !LINK.test(text)) {
+        clearTimeout(searchTimer);
+        runSearch(text);
+      }
+      const isGuest = !!(data && data.me && data.me.role === "guest");
+      const pc = pcInfo();
+      if (!LITE && !isGuest && pc && pc.online) {
+        pushSearchToPc(text);
+      } else {
+        toast("已识别：" + text);
+      }
+    };
+    try {
+      rec.start();
+    } catch (error) {
+      voiceRec = null;
+      setVoiceListening(false);
+      toast("无法启动语音输入，请稍后重试", true);
+    }
+  };
+})();
 
 function render() {
   if (!data) return;
