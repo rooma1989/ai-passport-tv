@@ -31,6 +31,7 @@ const STATIC_EXACT = new Set([
   "console-admin.js",
   "console-companion.js",
   "console-libtools.js",
+  "console-i18n.js",
   "manifest.webmanifest",
   "apple-touch-icon.png",
 ]);

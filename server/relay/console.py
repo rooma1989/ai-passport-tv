@@ -44,6 +44,7 @@ CONSOLE_ADMIN_CSS = (_ASSET_DIR / "console-admin.css").read_bytes()
 CONSOLE_ADMIN_JS = (_ASSET_DIR / "console-admin.js").read_bytes()
 CONSOLE_COMPANION_JS = (_ASSET_DIR / "console-companion.js").read_bytes()
 CONSOLE_LIBTOOLS_JS = (_ASSET_DIR / "console-libtools.js").read_bytes()
+CONSOLE_I18N_JS = (_ASSET_DIR / "console-i18n.js").read_bytes()
 SW_JS = (_ASSET_DIR / "sw.js").read_bytes()
 
 
@@ -58,13 +59,15 @@ CONSOLE_PAGE = (_ASSET_DIR / "console.html").read_bytes() \
     .replace(b"__ICON_VER__", _ICON_VER) \
     .replace(b"__CONSOLE_CSS__", _stamp(CONSOLE_CSS)).replace(b"__CONSOLE_JS__", _stamp(CONSOLE_JS)) \
     .replace(b"__ADMIN_CSS__", _stamp(CONSOLE_ADMIN_CSS)).replace(b"__ADMIN_JS__", _stamp(CONSOLE_ADMIN_JS)) \
-    .replace(b"__COMPANION_JS__", _stamp(CONSOLE_COMPANION_JS)).replace(b"__LIBTOOLS_JS__", _stamp(CONSOLE_LIBTOOLS_JS))
+    .replace(b"__COMPANION_JS__", _stamp(CONSOLE_COMPANION_JS)).replace(b"__LIBTOOLS_JS__", _stamp(CONSOLE_LIBTOOLS_JS)) \
+    .replace(b"__I18N_JS__", _stamp(CONSOLE_I18N_JS))
 CONSOLE_ASSETS = {"/console.css": ("text/css; charset=utf-8", CONSOLE_CSS),
                   "/console.js": ("text/javascript; charset=utf-8", CONSOLE_JS),
                   "/console-admin.css": ("text/css; charset=utf-8", CONSOLE_ADMIN_CSS),
                   "/console-admin.js": ("text/javascript; charset=utf-8", CONSOLE_ADMIN_JS),
                   "/console-companion.js": ("text/javascript; charset=utf-8", CONSOLE_COMPANION_JS),
-                  "/console-libtools.js": ("text/javascript; charset=utf-8", CONSOLE_LIBTOOLS_JS)}
+                  "/console-libtools.js": ("text/javascript; charset=utf-8", CONSOLE_LIBTOOLS_JS),
+                  "/console-i18n.js": ("text/javascript; charset=utf-8", CONSOLE_I18N_JS)}
 # 旧版电脑版（console-classic.html）和旧的总后台（admin.html）都去掉了：书签里的旧地址转到新电脑版里对应的地方。
 LEGACY_REDIRECTS = {"/console/": "/tv/console", "/console-classic": "/tv/console", "/console/classic": "/tv/console",
                     "/admin": "/tv/console#/admin", "/admin/": "/tv/console#/admin"}
