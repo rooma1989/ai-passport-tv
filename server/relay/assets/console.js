@@ -153,6 +153,9 @@ const IC = {
   camera: '<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.2-2h5.6L16 6h1.5A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.4"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.7"/><path d="M21 16l-5-5-6 6-2-2-5 5"/>',
   star: '<path d="M12 3.5l2.6 5.3 5.9.86-4.25 4.14 1 5.86L12 16.9l-5.25 2.76 1-5.86L3.5 9.66l5.9-.86z"/>',
+  cal: '<rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M8 2.5v4M16 2.5v4M3 9.5h18"/>',
+  airplay: '<path d="M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><path d="M12 14l5 6H7l5-6z" fill="currentColor" stroke="none"/>',
+  bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
 };
 const ic = (n, s = 20) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ""}</svg>`;
 function hydrateIcons(root) {
@@ -436,6 +439,166 @@ function applyPowerSave(on, syncAmb = true) {
 }
 applyPowerSave(isPowerSave(), false);
 if ($("powerSaveSw")) $("powerSaveSw").onclick = () => applyPowerSave(!isPowerSave());
+
+// ---- 客厅 10 英尺 TV 模式 (#19) ----
+function tvSpatialNext(origin, rects, dir) {
+  if (!origin || !Array.isArray(rects) || !rects.length) return -1;
+  const ox = (origin.left + origin.right) / 2;
+  const oy = (origin.top + origin.bottom) / 2;
+  let bestIdx = -1;
+  let bestScore = Infinity;
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i];
+    if (!r) continue;
+    const cx = (r.left + r.right) / 2;
+    const cy = (r.top + r.bottom) / 2;
+    const dx = cx - ox;
+    const dy = cy - oy;
+    let primaryDist = 0;
+    let crossDist = 0;
+    if (dir === "right") {
+      if (dx <= 1) continue;
+      primaryDist = dx;
+      crossDist = Math.abs(dy);
+    } else if (dir === "left") {
+      if (dx >= -1) continue;
+      primaryDist = -dx;
+      crossDist = Math.abs(dy);
+    } else if (dir === "down") {
+      if (dy <= 1) continue;
+      primaryDist = dy;
+      crossDist = Math.abs(dx);
+    } else if (dir === "up") {
+      if (dy >= -1) continue;
+      primaryDist = -dy;
+      crossDist = Math.abs(dx);
+    } else {
+      return -1;
+    }
+    const score = primaryDist + crossDist * 2.2;
+    if (score < bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+function isTvMode() { return lsGet("rootv.tvMode", "0") === "1"; }
+function applyTvMode(on) {
+  const flag = !!on;
+  document.documentElement.dataset.tvMode = flag ? "1" : "";
+  lsSet("rootv.tvMode", flag ? "1" : "0");
+  const sw = $("tvModeSw");
+  if (sw) sw.setAttribute("aria-checked", String(flag));
+  const pill = $("tvExitPill");
+  if (pill) pill.hidden = !flag;
+  const menuBtn = qs("#topMoreMenu [data-tv-toggle]");
+  if (menuBtn) menuBtn.innerHTML = `<span>${ic("tv", 15)}${flag ? "退出客厅 TV 模式" : "客厅 TV 模式"}</span><small>⇧T</small>`;
+  if (flag) document.documentElement.classList.add("kb");
+}
+applyTvMode(isTvMode());
+if ($("tvModeSw")) $("tvModeSw").onclick = () => {
+  const next = !isTvMode();
+  applyTvMode(next);
+  toast(next ? "已开启客厅 TV 模式（Esc 退出）" : "已退出客厅 TV 模式");
+};
+if ($("tvExitPill")) $("tvExitPill").onclick = () => {
+  applyTvMode(false);
+  toast("已退出客厅 TV 模式");
+};
+
+// ---- 新剧更新桌面通知 (#11) ----
+function isNotifyUpdates() { return lsGet("rootv.notifyUpdates", "0") === "1"; }
+function setNotifyUpdates(on, askPermission = true) {
+  const flag = !!on;
+  lsSet("rootv.notifyUpdates", flag ? "1" : "0");
+  const sw = $("notifyUpdatesSw");
+  if (sw) sw.setAttribute("aria-checked", String(flag));
+  for (const btn of qsa("[data-cal-notify]")) btn.setAttribute("aria-pressed", String(flag));
+  if (flag && askPermission && !hasMacWindowBridge() && typeof Notification !== "undefined" && Notification.permission === "default") {
+    try { Notification.requestPermission(); } catch (_) {}
+  }
+  if (flag) scheduleNotifyPoll();
+  else { clearInterval(calNotifyTimer); calNotifyTimer = 0; }
+}
+function loadNotifiedIds() {
+  try {
+    const raw = lsGet("rootv.notifiedIds", "[]");
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.slice(-200) : [];
+  } catch (_) {
+    return [];
+  }
+}
+function saveNotifiedIds(ids) {
+  const capped = Array.isArray(ids) ? [...new Set(ids.filter(Boolean).map(String))].slice(-200) : [];
+  lsSet("rootv.notifiedIds", JSON.stringify(capped));
+}
+function hasMacWindowBridge() {
+  return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rootvWindow);
+}
+function dispatchDesktopNotifications(latest) {
+  if (!isNotifyUpdates() || !Array.isArray(latest) || !latest.length) return 0;
+  const known = loadNotifiedIds();
+  const fresh = pickNewNotifications(latest, known, 3);
+  if (!fresh.length) return 0;
+  let sent = 0;
+  const nextIds = known.slice();
+  for (const it of fresh) {
+    const id = String(it.id || "");
+    if (!id) continue;
+    const title = String(it.title || "新剧更新");
+    const body = String(it.subtitle || "点击查看详情");
+    const routeStr = String(it.route || "lib/calendar");
+    let delivered = false;
+    if (hasMacWindowBridge()) {
+      try {
+        window.webkit.messageHandlers.rootvWindow.postMessage({ action: "notify", id, title, body, route: routeStr });
+        delivered = true;
+      } catch (_) {}
+    } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      try {
+        const n = new Notification(title, { body, tag: id });
+        n.onclick = () => {
+          try { window.focus(); } catch (_) {}
+          location.hash = "#/" + routeStr.replace(/^#?\/?/, "");
+          n.close();
+        };
+        delivered = true;
+      } catch (_) {}
+    }
+    if (delivered) {
+      nextIds.push(id);
+      sent++;
+    }
+  }
+  if (sent > 0) saveNotifiedIds(nextIds);
+  return sent;
+}
+let calNotifyTimer = 0;
+function scheduleNotifyPoll() {
+  clearInterval(calNotifyTimer);
+  calNotifyTimer = 0;
+  if (!isNotifyUpdates() || !me || isGuest()) return;
+  calNotifyTimer = setInterval(() => {
+    if (document.visibilityState === "visible" && isNotifyUpdates() && me && !isGuest()) {
+      loadCalendar(false, true);
+    }
+  }, 10 * 60 * 1000);
+}
+setNotifyUpdates(isNotifyUpdates(), false);
+if ($("notifyUpdatesSw")) $("notifyUpdatesSw").onclick = () => {
+  const next = !isNotifyUpdates();
+  setNotifyUpdates(next, true);
+  toast(next ? "已开启新剧更新桌面通知" : "已关闭新剧更新桌面通知");
+  if (next && route === "lib" && libTab === "calendar") renderCalendar();
+};
+window.addEventListener("rootv-navigate", (e) => {
+  const raw = e && e.detail && e.detail.route ? String(e.detail.route) : "";
+  if (!raw) return;
+  const clean = raw.replace(/^#?\/?/, "");
+  if (clean) location.hash = "#/" + clean;
+});
 
 // ---- 自定义首页布局与频道可见性 (#24) ----
 const HOME_SHELF_DEFS = [
@@ -869,6 +1032,7 @@ function showApp() {
   loadTargets();
   schedule(5000);
   startLanAuth();
+  scheduleNotifyPoll();
 }
 
 let shownPath = "";
@@ -1087,11 +1251,16 @@ function layoutTopTabs(animate) {
   if (!top || !nav || !moreBtn || isM()) { if (menu) menu.hidden = true; return; }
   const links = qsa("a", nav);
   for (const a of links) a.hidden = false;
-  moreBtn.hidden = true;
+  moreBtn.hidden = false;
   moreBtn.removeAttribute("aria-current");
   moreBtn.querySelector("span").textContent = "更多";
   menu.hidden = true;
-  menu.replaceChildren();
+  const tvBtn = el("button", "tmore-item");
+  tvBtn.type = "button";
+  tvBtn.setAttribute("role", "menuitem");
+  tvBtn.dataset.tvToggle = "1";
+  tvBtn.innerHTML = `<span>${ic("tv", 15)}${isTvMode() ? "退出客厅 TV 模式" : "客厅 TV 模式"}</span><small>⇧T</small>`;
+  menu.replaceChildren(tvBtn);
   syncTabInd(animate);
 }
 function renderTop() {
@@ -1854,9 +2023,30 @@ function renderTargetRows() {
     phonesSec = `<div class="tg-sec"><span>已连接的手机</span>${!liteOff("phoneLink", EDITION) ? `<button type="button" class="linkbtn" data-tg-addphone>扫码加手机</button>` : ""}</div>`
       + (idleRows ? `<div class="tg-phones">${idleRows}</div>` : `<p class="hint" style="margin-top:0">${esc(summaryText)}</p>`);
   }
+  const dlnaRowsHTML = dlna.devices.map((d) => {
+    const active = dlna.activeDeviceId === d.id;
+    return `<button type="button" class="dlna-dev${active ? " on" : ""}" data-dlna-cast="${esc(d.id)}">
+      <span class="ic">${ic("tv", 20)}</span>
+      <span class="tx"><b>${esc(d.name || d.model || "局域网电视")}</b><small>${esc([d.manufacturer, d.model].filter(Boolean).join(" · ") || "DLNA 投屏设备")}</small></span>
+      <span class="dlna-act">${active ? "已投屏" : "投屏"}</span>
+    </button>`;
+  }).join("");
+  const dlnaCtlHTML = dlna.activeDeviceId
+    ? `<div class="dlna-ctl"><span class="dlna-ctl-title">${esc(dlna.activeDeviceName || "电视")} · ${esc(dlna.activeTitle || "正在投屏")}</span><div class="dlna-ctl-btns">
+        <button type="button" class="btn sm" data-dlna-ctl="play">播放</button>
+        <button type="button" class="btn sm" data-dlna-ctl="pause">暂停</button>
+        <button type="button" class="btn sm" data-dlna-ctl="stop">停止</button>
+      </div></div>`
+    : "";
+  const dlnaSec = `<div class="dlna-sec">
+    <div class="tg-sec"><span>客厅电视（DLNA / AirPlay）</span><span class="dlna-head-acts">${airplayAvailable ? `<button type="button" class="linkbtn" data-dlna-airplay="1">${ic("airplay", 14)} AirPlay</button>` : ""}<button type="button" class="linkbtn" data-dlna-scan="1"${dlna.scanning ? " disabled" : ""}>${dlna.scanning ? "扫描中…" : "扫描局域网电视"}</button></span></div>
+    ${dlnaRowsHTML ? `<div class="dlna-list">${dlnaRowsHTML}</div>` : `<p class="hint" style="margin:4px 0 0">${dlna.scanning ? "正在搜索局域网内的 DLNA / 智能电视…" : (dlna.scanned ? "未发现支持 DLNA 的电视，请确认与电脑在同一 Wi-Fi 并已开启投屏接收。" : "点击「扫描局域网电视」发现同一 Wi-Fi 下的客厅电视。")}</p>`}
+    ${dlnaCtlHTML}
+  </div>`;
   body.innerHTML = (msg ? `<p class="pmsg">${esc(msg)}</p>` : "") + pend + `<div role="radiogroup" aria-label="播放到">${list}</div>` + none + bind
     + `<div class="opt"><span>记住这次的选择<small>下次点「播放」直接播到这里，不再问</small></span><button class="sw" role="switch" aria-checked="${remember}" data-remember aria-label="记住这次的选择"></button></div>`
     + (pendingItem ? "" : `<p class="hint">换了以后，所有「播放」按钮都播到新选的地方；正在播的不会被打断。</p>`)
+    + dlnaSec
     + phonesSec;
 }
 function setRemember(on) {
@@ -6287,6 +6477,125 @@ window.addEventListener("rootv-fullscreen", (event) => {
 for (const ev of ["play", "pause", "volumechange", "progress", "seeked", "ratechange", "durationchange"]) $("watchVideo").addEventListener(ev, () => { renderPc(); if (ev === "play" || ev === "pause") { pcNudgeVideoLayer(); renderMini(); pcActive(); pipSync(); pushNowPlaying(true); syncMediaSession(true); } else if (ev === "seeked" || ev === "ratechange" || ev === "durationchange") { pushNowPlaying(true); syncMediaSession(true); } });
 $("watchVideo").addEventListener("play", () => { if (watching && watching.stale) { watching.stale = false; seekRestart(pcPos(), "stale"); } });
 $("watchVideo").addEventListener("timeupdate", () => { renderPc(); renderMiniProgress(); checkAutoSkip(); });
+// AirPlay 隔空播放可用性检测 (#18)
+let airplayAvailable = false;
+if ($("watchVideo")) {
+  $("watchVideo").addEventListener("webkitplaybacktargetavailabilitychanged", (event) => {
+    airplayAvailable = !!(event && event.availability === "available");
+    const btn = $("pcAirPlay");
+    if (btn) btn.hidden = !airplayAvailable;
+  });
+}
+if ($("pcAirPlay")) {
+  $("pcAirPlay").onclick = () => {
+    const v = $("watchVideo");
+    try {
+      if (v && typeof v.webkitShowPlaybackTargetPicker === "function") v.webkitShowPlaybackTargetPicker();
+      else toast("当前浏览器不支持 AirPlay 选择器", true);
+    } catch (_) {
+      toast("打开 AirPlay 失败", true);
+    }
+  };
+}
+
+// ---- DLNA 客厅电视投屏 (#18) ----
+function dlnaCanCast(item) {
+  if (!item || typeof item !== "object") return false;
+  if (item.kind === "cnplat") return false;
+  const site = String(item.site || "").toLowerCase();
+  if (["qq", "youku", "iqiyi", "mgtv"].includes(site)) return false;
+  return true;
+}
+const dlna = {
+  devices: [],
+  scanning: false,
+  scanned: false,
+  activeDeviceId: "",
+  activeDeviceName: "",
+  activeTitle: "",
+  activeState: "",
+};
+function currentWatchCastItem() {
+  if (!watching) return null;
+  if (watching.item && typeof watching.item === "object") return watching.item;
+  if (watching.url) return { kind: "cast", url: watching.url, title: watching.title || watching.name || "" };
+  if (watching.libId) return { kind: "library", id: watching.libId, title: watching.title || watching.name || "" };
+  return null;
+}
+async function scanDlnaDevices() {
+  if (dlna.scanning) return;
+  dlna.scanning = true;
+  if (!$("sheet").hidden) renderTargetRows();
+  try {
+    const ans = await call("GET", "api/dlna/devices?scan=1");
+    dlna.scanning = false;
+    dlna.scanned = true;
+    if (ans && ans.ok && Array.isArray(ans.devices)) {
+      dlna.devices = ans.devices;
+      toast(ans.devices.length ? `发现 ${ans.devices.length} 台局域网电视` : "暂未发现 DLNA 电视");
+    } else {
+      toast((ans && ans.error) || "扫描电视失败", true);
+    }
+  } catch (error) {
+    dlna.scanning = false;
+    dlna.scanned = true;
+    if (error instanceof SignedOut) signedOut();
+    else toast("扫描局域网电视失败", true);
+  }
+  if (!$("sheet").hidden) renderTargetRows();
+}
+async function castToDlna(deviceId) {
+  const targetItem = pendingItem || currentWatchCastItem();
+  const title = pendingLabel || (targetItem && targetItem.title) || (watching && (watching.title || watching.name)) || "";
+  if (!targetItem) { toast("请先选择一个要投屏的视频", true); return; }
+  if (!dlnaCanCast(targetItem)) {
+    toast("腾讯/优酷/爱奇艺/芒果 TV 暂不支持 DLNA 直投，请使用 AirPlay 屏幕镜像或电脑播放", true, 4200);
+    return;
+  }
+  const payload = { device_id: deviceId, title };
+  if (targetItem.kind === "library" && targetItem.id) payload.item = targetItem;
+  else if (targetItem.url) payload.url = targetItem.url;
+  else payload.item = targetItem;
+  try {
+    const ans = await call("POST", "api/dlna/cast", payload);
+    if (!ans || !ans.ok) {
+      toast((ans && ans.error) || "投屏失败", true, 4200);
+      return;
+    }
+    dlna.activeDeviceId = deviceId;
+    dlna.activeDeviceName = ans.device_name || (dlna.devices.find((d) => d.id === deviceId)?.name || "电视");
+    dlna.activeTitle = ans.title || title;
+    dlna.activeState = "playing";
+    toast(`已投屏到 ${dlna.activeDeviceName}`);
+    if (!$("sheet").hidden) renderTargetRows();
+  } catch (error) {
+    if (error instanceof SignedOut) signedOut();
+    else toast("投屏请求失败，请检查网络连接", true);
+  }
+}
+async function controlDlna(action) {
+  if (!dlna.activeDeviceId) return;
+  try {
+    const ans = await call("POST", "api/dlna/control", { device_id: dlna.activeDeviceId, action });
+    if (!ans || !ans.ok) {
+      toast((ans && ans.error) || "电视控制失败", true);
+      return;
+    }
+    if (action === "stop") {
+      dlna.activeDeviceId = "";
+      dlna.activeDeviceName = "";
+      dlna.activeTitle = "";
+      dlna.activeState = "";
+      toast("已停止电视投屏");
+    } else {
+      dlna.activeState = action === "pause" ? "paused" : "playing";
+    }
+    if (!$("sheet").hidden) renderTargetRows();
+  } catch (error) {
+    if (error instanceof SignedOut) signedOut();
+    else toast("电视控制失败", true);
+  }
+}
 
 // ---- 播放器快捷键的纯函数（tests/console_keys_test.mjs 把这一段切出来单独跑） ----
 // 电脑上在放视频时（watching、小窗开着），这些键不管焦点在哪都归播放器：正在打字（输入框、下拉框、可编辑的）时不管；
@@ -6328,7 +6637,7 @@ function pcKeyAction(c) {
   if (k === "p") return "pip";
   if (k === "c") return "subs";
   if (k === "e") return "parts";
-  if (k === "t") return "big";
+  if (k === "t" && !c.shift) return "big";
   if (k === "s") return "shot";
   if (k === "n") return c.shift ? "prev" : "next";
   if (key === "<" || key === ">") return c.vod ? (key === ">" ? "rateUp" : "rateDown") : null;
@@ -9030,7 +9339,8 @@ const ps = {
   cfgLoaded: false, cfgOpen: false,
   categories: [], cat: 0, hot: [],
   squareItems: [], squarePage: 0, squareMore: false, squareSupported: true, squareMsg: "",
-  q: "", platform: "", searchItems: [], searched: false,
+  q: "", platform: "", sort: "smart", hideDead: false, checkMap: {}, checking: false, filteredDead: 0,
+  searchItems: [], searched: false,
   pageQ: "", pagePlat: "", pageItems: [], pageBusy: false,
   busy: false, error: "", timer: 0,
 };
@@ -13689,6 +13999,13 @@ function psMatchesPlatform(item, plat) {
 }
 // ---- 盘搜的纯函数到此 ----
 
+function psSortLabel(sort) {
+  if (sort === "time") return "最新发布";
+  if (sort === "quality") return "画质优先";
+  return "智能推荐";
+}
+const PS_SORT_TABS = [["smart", "智能推荐"], ["time", "最新发布"], ["quality", "画质优先"]];
+
 const PS_PLAT_TABS = [["", "全部"], ["quark", "夸克"], ["baidu", "百度"], ["uc", "UC"], ["aliyun", "阿里"], ["xunlei", "迅雷"], ["115", "115"]];
 const psCacheItems = new Map();
 const psPlatCls = (p) => (p === "115" ? "p115" : ["quark", "baidu", "uc", "aliyun", "xunlei"].includes(p) ? p : "");
@@ -13781,7 +14098,7 @@ async function runPsSearch(q, platform, fresh) {
   if (!kw) { ps.searched = false; ps.searchItems = []; ps.error = ""; renderPanSou(); return; }
   ps.searched = true; ps.busy = true; ps.error = "";
   renderPanSou();
-  const params = new URLSearchParams({ q: kw });
+  const params = new URLSearchParams({ q: kw, sort: ps.sort || "smart", hide_dead: ps.hideDead ? "1" : "0" });
   if (ps.platform) params.set("platform", ps.platform);
   if (fresh) params.set("fresh", "1");
   let answer;
@@ -13793,13 +14110,48 @@ async function runPsSearch(q, platform, fresh) {
     return;
   }
   ps.busy = false;
-  if (!answer || !answer.ok) { ps.error = (answer && answer.error) || "搜索失败"; ps.searchItems = []; renderPanSou(); return; }
+  if (!answer || !answer.ok) { ps.error = (answer && answer.error) || "搜索失败"; ps.searchItems = []; ps.filteredDead = 0; renderPanSou(); return; }
   const rows = Array.isArray(answer.items) ? answer.items : [];
   for (const it of rows) psCacheItems.set(it.id, it);
   ps.searchItems = rows;
+  ps.filteredDead = Number(answer.filtered_dead || 0);
   if (fresh) {
     if (answer.cooldown) toast(`刚刚刷新过，请 ${answer.cooldown} 秒后再试`);
     else toast(`找到 ${rows.length} 条网盘资源`);
+  }
+  renderPanSou();
+}
+
+async function checkPsLinks() {
+  if (ps.checking) return;
+  const visible = ps.searchItems.filter((it) => psMatchesPlatform(it, ps.platform));
+  const urls = [];
+  for (const it of visible) {
+    if (it.url && /^https?:\/\//i.test(it.url) && !urls.includes(it.url)) urls.push(it.url);
+    if (Array.isArray(it.links)) {
+      for (const lk of it.links) {
+        if (lk && lk.url && /^https?:\/\//i.test(lk.url) && !urls.includes(lk.url)) urls.push(lk.url);
+        if (urls.length >= 12) break;
+      }
+    }
+    if (urls.length >= 12) break;
+  }
+  if (!urls.length) { toast("当前结果没有可直接检测的链接"); return; }
+  ps.checking = true;
+  renderPanSou();
+  try {
+    const ans = await call("POST", "api/pansou/check", { urls: urls.slice(0, 12) });
+    ps.checking = false;
+    if (ans && ans.ok && ans.results && typeof ans.results === "object") {
+      ps.checkMap = Object.assign({}, ps.checkMap, ans.results);
+      toast(`检测完成：发现 ${Number(ans.dead_count || 0)} 条可能已失效`);
+    } else {
+      toast((ans && ans.error) || "链接检测失败", true);
+    }
+  } catch (error) {
+    ps.checking = false;
+    if (error instanceof SignedOut) signedOut();
+    else toast("链接检测失败，请稍后重试", true);
   }
   renderPanSou();
 }
@@ -13833,10 +14185,27 @@ function psItemRowHTML(it) {
   const plat = it.platform || (hasLinks ? it.links[0].platform : "");
   const label = it.platform_label || psPlatformLabel(plat);
   const meta = [it.source, it.datetime ? String(it.datetime).slice(0, 10) : ""].filter(Boolean).join(" · ");
+  const primaryUrl = it.url || (hasLinks && it.links[0] && it.links[0].url) || "";
+  const liveStatus = (primaryUrl && ps.checkMap && ps.checkMap[primaryUrl]) || (it.dead ? "dead" : "");
+  const isDead = liveStatus === "dead" || !!it.dead;
+  const liveHTML = liveStatus === "alive"
+    ? `<span class="ps-live ps-live-alive">有效</span>`
+    : liveStatus === "dead"
+      ? `<span class="ps-live ps-live-dead">已失效</span>`
+      : liveStatus === "unknown"
+        ? `<span class="ps-live ps-live-unknown">待确认</span>`
+        : "";
+  const tagsHTML = Array.isArray(it.tags) && it.tags.length
+    ? it.tags.slice(0, 5).map((tg) => {
+        const s = String(tg || "");
+        const warn = /枪版|ts|tc|cam/i.test(s);
+        return `<span class="ps-tag${warn ? " warn" : ""}">${esc(s)}</span>`;
+      }).join("")
+    : "";
   const actBtn = hasLinks
     ? it.links.slice(0, 2).map((lk, idx) => `<button type="button" class="btn sm${idx === 0 ? " pri" : ""}" data-ps-open="${esc(it.id)}" data-ps-link="${idx}">${esc(lk.platform_label || psPlatformLabel(lk.platform))} · 获取</button>`).join("")
     : `<button type="button" class="btn sm pri" data-ps-open="${esc(it.id)}" data-ps-link="0">获取链接 / 扫码</button>`;
-  return `<div class="ps-row"><div class="ps-row-body"><div class="ps-row-title">${esc(it.title)}</div><div class="ps-row-meta"><span class="ps-plat ${psPlatCls(plat)}">${esc(label)}</span>${meta ? `<span>${esc(meta)}</span>` : ""}</div>${it.description ? `<div class="ps-row-desc">${esc(it.description)}</div>` : ""}</div><div class="ps-row-acts">${actBtn}</div></div>`;
+  return `<div class="ps-row${isDead ? " dead" : ""}"><div class="ps-row-body"><div class="ps-row-title">${esc(it.title)}</div><div class="ps-row-meta"><span class="ps-plat ${psPlatCls(plat)}">${esc(label)}</span>${tagsHTML}${liveHTML}${meta ? `<span>${esc(meta)}</span>` : ""}</div>${it.description ? `<div class="ps-row-desc">${esc(it.description)}</div>` : ""}</div><div class="ps-row-acts">${actBtn}</div></div>`;
 }
 
 function renderPanSearchHits(box) {
@@ -13883,12 +14252,27 @@ function renderPanSou() {
     : "";
   let body = "";
   if (ps.searched) {
-    const platHTML = `<div class="chips" role="group" aria-label="网盘平台" style="margin:0 0 12px">${PS_PLAT_TABS.map(([k, t]) => `<button type="button" data-ps-plat="${k}" aria-pressed="${ps.platform === k}">${t}</button>`).join("")}<button type="button" class="ghost sm" id="psBackSquare" style="margin-left:auto">返回广场</button></div>`;
-    const rows = ps.searchItems.filter((it) => psMatchesPlatform(it, ps.platform));
-    if (ps.busy) body = platHTML + `<div class="ps-list"><p class="hint">正在搜索「${esc(ps.q)}」…</p></div>`;
-    else if (ps.error) body = platHTML + `<div class="fav-empty"><b>搜索失败</b>${esc(ps.error)}</div>`;
-    else if (!rows.length) body = platHTML + `<div class="fav-empty"><b>没有找到「${esc(ps.q)}」的网盘资源</b>可以换个关键词、切换平台，或点右上角「换源设置」切换 PanSou 服务。</div>`;
-    else body = platHTML + `<div class="ps-head"><p class="hint">共 ${rows.length} 条结果 · 转存到网盘片库目录后点「刷新网盘片库」即可入库</p>${isAdmin() && ps.cfg.drive_ready ? `<button type="button" class="btn sm" data-ps-rescan="1">刷新网盘片库</button>` : ""}</div><div class="ps-list">${rows.map(psItemRowHTML).join("")}</div>`;
+    const platHTML = `<div class="chips" role="group" aria-label="网盘平台" style="margin:0 0 10px">${PS_PLAT_TABS.map(([k, t]) => `<button type="button" data-ps-plat="${k}" aria-pressed="${ps.platform === k}">${t}</button>`).join("")}<button type="button" class="ghost sm" id="psBackSquare" style="margin-left:auto">返回广场</button></div>`;
+    let clientDead = 0;
+    const rows = ps.searchItems.filter((it) => {
+      if (!psMatchesPlatform(it, ps.platform)) return false;
+      const primaryUrl = it.url || (Array.isArray(it.links) && it.links[0] && it.links[0].url) || "";
+      const dead = !!it.dead || (primaryUrl && ps.checkMap[primaryUrl] === "dead");
+      if (ps.hideDead && dead) { clientDead++; return false; }
+      return true;
+    });
+    const deadTotal = Math.max(ps.filteredDead || 0, clientDead);
+    const toolHTML = `<div class="ps-toolbar">
+      <div class="ps-sorts" role="group" aria-label="排序方式">${PS_SORT_TABS.map(([k]) => `<button type="button" class="ps-sort-btn" data-ps-sort="${k}" aria-pressed="${ps.sort === k}">${psSortLabel(k)}</button>`).join("")}</div>
+      <div class="ps-tool-acts">
+        <button type="button" class="btn sm${ps.hideDead ? " pri" : ""}" id="psHideDead" aria-pressed="${ps.hideDead}">隐藏已失效${deadTotal > 0 ? ` (${deadTotal})` : ""}</button>
+        <button type="button" class="btn sm" id="psCheckLinks"${ps.checking ? " disabled" : ""}>${ps.checking ? "检测中…" : "检测链接有效性"}</button>
+      </div>
+    </div>`;
+    if (ps.busy) body = platHTML + toolHTML + `<div class="ps-list"><p class="hint">正在搜索「${esc(ps.q)}」…</p></div>`;
+    else if (ps.error) body = platHTML + toolHTML + `<div class="fav-empty"><b>搜索失败</b>${esc(ps.error)}</div>`;
+    else if (!rows.length) body = platHTML + toolHTML + `<div class="fav-empty"><b>没有找到「${esc(ps.q)}」的网盘资源</b>可以换个关键词、切换平台，或点右上角「换源设置」切换 PanSou 服务。</div>`;
+    else body = platHTML + toolHTML + `<div class="ps-head"><p class="hint">共 ${rows.length} 条结果 · 转存到网盘片库目录后点「刷新网盘片库」即可入库</p>${isAdmin() && ps.cfg.drive_ready ? `<button type="button" class="btn sm" data-ps-rescan="1">刷新网盘片库</button>` : ""}</div><div class="ps-list">${rows.map(psItemRowHTML).join("")}</div>`;
   } else if (!ps.squareSupported) {
     body = `<div class="fav-empty"><b>当前盘搜源为搜索模式</b>${esc(ps.squareMsg || "请在上方输入片名直接搜索网盘资源")}</div>`;
   } else {
@@ -14053,6 +14437,26 @@ if ($("pansouBox")) {
     if (plat) {
       const next = plat.dataset.psPlat || "";
       if (next !== ps.platform) { ps.platform = next; if (ps.searched && ps.q) runPsSearch(ps.q, next, false); else renderPanSou(); }
+      return;
+    }
+    const sortBtn = event.target.closest("[data-ps-sort]");
+    if (sortBtn) {
+      const next = sortBtn.dataset.psSort || "smart";
+      if (next !== ps.sort) {
+        ps.sort = next;
+        if (ps.searched && ps.q) runPsSearch(ps.q, ps.platform, false);
+        else renderPanSou();
+      }
+      return;
+    }
+    if (event.target.closest("#psHideDead")) {
+      ps.hideDead = !ps.hideDead;
+      if (ps.searched && ps.q) runPsSearch(ps.q, ps.platform, false);
+      else renderPanSou();
+      return;
+    }
+    if (event.target.closest("#psCheckLinks")) {
+      checkPsLinks();
       return;
     }
     if (event.target.closest("#psBackSquare")) {
@@ -14417,7 +14821,134 @@ if ($("plSheetBody")) {
   });
 }
 
-const LIB_TABS = [["local", "我的片库", "lib"], ["pansou", "网盘找片", "search"], ["web", "网址片源", "link"], ["history", "历史", "hist"], ["favs", "收藏", "star"], ["playlists", "片单", "list"], ["douban", "豆瓣", "star"]];
+const LIB_TABS = [["local", "我的片库", "lib"], ["pansou", "网盘找片", "search"], ["web", "网址片源", "link"], ["history", "历史", "hist"], ["calendar", "日历", "cal"], ["favs", "收藏", "star"], ["playlists", "片单", "list"], ["douban", "豆瓣", "star"]];
+
+// ---- 追更日历与桌面通知的纯函数 (#11) ----
+function calFilterItems(days, kind) {
+  const want = String(kind || "").trim();
+  const list = Array.isArray(days) ? days : [];
+  if (!want || want === "all") return list.filter((d) => d && Array.isArray(d.items) && d.items.length > 0);
+  const out = [];
+  for (const d of list) {
+    if (!d || !Array.isArray(d.items)) continue;
+    const filtered = d.items.filter((it) => it && it.kind === want);
+    if (filtered.length > 0) out.push(Object.assign({}, d, { items: filtered }));
+  }
+  return out;
+}
+function pickNewNotifications(latest, notifiedIds, maxCount = 3) {
+  const list = Array.isArray(latest) ? latest : [];
+  const seen = new Set(
+    notifiedIds && typeof notifiedIds[Symbol.iterator] === "function" && typeof notifiedIds !== "string"
+      ? notifiedIds
+      : [],
+  );
+  const limit = Math.max(0, Number(maxCount) || 0);
+  const out = [];
+  for (const it of list) {
+    if (!it || !it.id) continue;
+    const id = String(it.id);
+    if (seen.has(id)) continue;
+    out.push(it);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+const CAL_KINDS = [["", "全部"], ["library", "片库上新"], ["series", "剧集追更"], ["creator", "UP 主更新"], ["wish", "想看到片"]];
+const CAL_KIND_LABEL = { library: "片库上新", series: "剧集追更", creator: "UP 主更新", wish: "想看到片" };
+const calState = { days: [], latest: [], total: 0, kind: "", busy: false, error: "", at: 0 };
+const calItemMap = new Map();
+function openCalendar() {
+  renderCalendar();
+  if (!calState.days.length || Date.now() - calState.at > 60000) loadCalendar(false, false);
+}
+async function loadCalendar(fresh, silent) {
+  if (calState.busy) return;
+  if (!silent) { calState.busy = true; calState.error = ""; renderCalendar(); }
+  try {
+    const ans = await call("GET", "api/updates/calendar?days=14" + (fresh ? "&fresh=1" : ""));
+    calState.busy = false;
+    if (!ans || !ans.ok) {
+      if (!silent) { calState.error = (ans && ans.error) || "加载日历失败"; renderCalendar(); }
+      return;
+    }
+    calState.days = Array.isArray(ans.days) ? ans.days : [];
+    calState.latest = Array.isArray(ans.latest) ? ans.latest : [];
+    calState.total = Number(ans.total || 0);
+    calState.at = Date.now();
+    dispatchDesktopNotifications(calState.latest);
+  } catch (error) {
+    calState.busy = false;
+    if (error instanceof SignedOut) signedOut();
+    else if (!silent) calState.error = "网络不通，请稍后重试";
+  }
+  if (!silent && route === "lib" && libTab === "calendar") renderCalendar();
+}
+function renderCalendar() {
+  const box = $("calBox");
+  if (!box) return;
+  const notifyOn = isNotifyUpdates();
+  const chipsHTML = `<div class="chips" role="group" aria-label="更新来源">${CAL_KINDS.map(([k, t]) => `<button type="button" data-cal-kind="${k}" aria-pressed="${calState.kind === k}">${t}</button>`).join("")}</div>`;
+  const barHTML = `<div class="cal-bar">${chipsHTML}<div class="cal-bar-acts"><button type="button" class="btn sm${notifyOn ? " pri" : ""}" data-cal-notify="1" aria-pressed="${notifyOn}">${ic("bell", 15)}新剧更新桌面通知</button><button type="button" class="btn sm" id="calFresh">${ic("refresh", 15)}刷新</button></div></div>`;
+  const filteredDays = calFilterItems(calState.days, calState.kind);
+  calItemMap.clear();
+  let body = "";
+  if (calState.busy && !calState.days.length) {
+    body = `<div class="cal-empty"><p class="hint">正在整理最近 14 天的更新…</p></div>`;
+  } else if (calState.error && !calState.days.length) {
+    body = `<div class="fav-empty"><b>加载失败</b>${esc(calState.error)}</div>`;
+  } else if (!filteredDays.length) {
+    body = `<div class="fav-empty"><b>暂无更新</b>${calState.kind ? "换个来源分类看看，或点击右上角刷新。" : "最近 14 天暂时没有片库上新、追更或 UP 主更新。"}</div>`;
+  } else {
+    body = `<div class="cal-days">` + filteredDays.map((d) => {
+      const itemsHTML = d.items.map((it) => {
+        const id = String(it.id || Math.random().toString(36).slice(2));
+        calItemMap.set(id, it);
+        const kindLabel = CAL_KIND_LABEL[it.kind] || it.source || "更新";
+        const cover = it.art ? `<img src="${esc(it.art)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : art(it.title || "更新", "w");
+        return `<button type="button" class="cal-row" data-cal-item="${esc(id)}">
+          <span class="cal-art">${cover}</span>
+          <span class="cal-tx"><b>${esc(it.title || "")}</b><small>${esc(it.subtitle || "")}</small></span>
+          <span class="cal-pill cal-k-${esc(it.kind || "other")}">${esc(kindLabel)}</span>
+        </button>`;
+      }).join("");
+      return `<section class="cal-day${d.is_today ? " today" : ""}"><h3 class="cal-day-h"><span>${esc(d.label || d.date || "")}</span>${d.is_today ? `<i class="cal-today-badge">今天</i>` : ""}<small>${d.items.length} 条</small></h3><div class="cal-list">${itemsHTML}</div></section>`;
+    }).join("") + `</div>`;
+  }
+  box.innerHTML = barHTML + body;
+}
+if ($("calBox")) {
+  $("calBox").addEventListener("click", (event) => {
+    const kBtn = event.target.closest("[data-cal-kind]");
+    if (kBtn) {
+      calState.kind = kBtn.dataset.calKind || "";
+      renderCalendar();
+      return;
+    }
+    if (event.target.closest("[data-cal-notify]")) {
+      const next = !isNotifyUpdates();
+      setNotifyUpdates(next, true);
+      toast(next ? "已开启新剧更新桌面通知" : "已关闭新剧更新桌面通知");
+      renderCalendar();
+      return;
+    }
+    if (event.target.closest("#calFresh")) {
+      loadCalendar(true, false);
+      toast("正在刷新追更日历…");
+      return;
+    }
+    const row = event.target.closest("[data-cal-item]");
+    if (row) {
+      const it = calItemMap.get(row.dataset.calItem);
+      if (!it) return;
+      if (it.play && typeof it.play === "object" && it.play.playable !== false) {
+        play(it.play, null, it.title || "", it.art || "");
+      } else if (it.open) {
+        location.hash = "#/" + String(it.open).replace(/^#?\/?/, "");
+      }
+    }
+  });
+}
 const HIST_KINDS = [["all", "全部"], ["video", "视频"], ["pgc", "剧集·番剧"], ["yt", "YouTube"], ["lib", "片库"]];
 // ---- 片库播放历史的几个纯函数（tests/console_libhist_test.mjs 截出这一段单独测）----
 // 片库的一行 → 「历史」那样的一条（histRow 画）：标题「X医生 · 第 2 季 第 5 集」（片库里这部剧不止一季才写第几季），
@@ -14462,6 +14993,7 @@ function libNav() {
   for (const pane of qsa("#app .lpane")) pane.hidden = pane.dataset.pane !== cur;
   libTab = cur;
   if (cur === "history") { renderHist(); loadHist(false); loadLibHist(false); }
+  if (cur === "calendar") { openCalendar(); }
   if (cur === "pansou") { openPanSou(); }
   if (cur === "favs") { openFavs(); }
   if (cur === "playlists") { openPlaylists(); }
@@ -17903,6 +18435,24 @@ document.addEventListener("click", (event) => {
   if (!t) return;
   const ds = t.dataset;
   if (ds.close !== undefined) { closeSheets(); return; }
+  if (ds.tvToggle !== undefined) {
+    closeTopMore();
+    const next = !isTvMode();
+    applyTvMode(next);
+    toast(next ? "已开启客厅 TV 模式（Esc 退出）" : "已退出客厅 TV 模式");
+    return;
+  }
+  if (ds.dlnaScan !== undefined) { scanDlnaDevices(); return; }
+  if (ds.dlnaAirplay !== undefined) {
+    const v = $("watchVideo");
+    try {
+      if (v && typeof v.webkitShowPlaybackTargetPicker === "function") v.webkitShowPlaybackTargetPicker();
+      else toast("当前浏览器不支持 AirPlay 选择器", true);
+    } catch (_) { toast("打开 AirPlay 失败", true); }
+    return;
+  }
+  if (ds.dlnaCast) { castToDlna(ds.dlnaCast); return; }
+  if (ds.dlnaCtl) { controlDlna(ds.dlnaCtl); return; }
   if (ds.tgAddphone !== undefined) { closeSheets(true); phoneLink(); return; }
   if (ds.play) {
     event.preventDefault();
@@ -18028,21 +18578,68 @@ function goBack() {
 }
 document.addEventListener("keydown", (event) => {
   if ($("app").hidden) return;
-  const tag = (event.target.tagName || "").toLowerCase(), typing = ["input", "select", "textarea"].includes(tag) && event.target.type !== "range" && event.target.type !== "checkbox" && event.target.type !== "radio";
-  // Esc = 遥控器上的「返回」：关面板 → 退出输入框 → 焦点回到标签栏 → 回首页
+  const tag = (event.target.tagName || "").toLowerCase();
+  const isEditable = !!(event.target && event.target.isContentEditable);
+  const typing = isEditable || (["input", "select", "textarea"].includes(tag) && event.target.type !== "range" && event.target.type !== "checkbox" && event.target.type !== "radio");
+  // Shift+T 切换客厅 10 英尺 TV 模式 (#19)
+  if (!typing && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key === "T" || event.key === "t")) {
+    event.preventDefault();
+    const next = !isTvMode();
+    applyTvMode(next);
+    toast(next ? "已开启客厅 TV 模式（Esc 退出）" : "已退出客厅 TV 模式");
+    return;
+  }
+  // Esc = 遥控器上的「返回」：关面板 → 退出输入框 → 退出 TV 模式 → 焦点回到标签栏 → 回首页
   if (event.key === "Escape") {
     if ($("topMoreMenu") && !$("topMoreMenu").hidden) { event.preventDefault(); closeTopMore(); return; }
     if (!$("gpop").hidden) { event.preventDefault(); closeGuidePop(true); return; }
     if (anyOverlay()) { event.preventDefault(); if (wifiDev) closeWifi(); closeSheets(); return; }
     if (typing) { event.target.blur(); return; }
     if (macPipOn) { event.preventDefault(); setMacPip(false); return; }
+    if ($("pcMenu") && !$("pcMenu").hidden) { event.preventDefault(); $("pcMenu").hidden = true; return; }
     if (!$("pcwin").hidden && $("pcwin").classList.contains("big")) { $("watchBig").click(); return; }
+    if (isTvMode()) { event.preventDefault(); applyTvMode(false); toast("已退出客厅 TV 模式"); return; }
     event.preventDefault();
     goBack();
     return;
   }
   if (typing) return;
   if (event.target.type === "range" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) return;   // 滑块只吃左右键
+  if (event.target.id === "pcSeek" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) return;
+  if (isTvMode() && event.key.startsWith("Arrow") && !event.altKey && !event.metaKey && !event.ctrlKey) {
+    const dirMap = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+    const dir = dirMap[event.key];
+    if (dir) {
+      const ov = overlayRoot();
+      const scope = ov ? [ov] : qsa("#top, #app .page:not([hidden]), #mini");
+      const cands = [];
+      for (const rootEl of scope) {
+        if (!rootEl) continue;
+        for (const node of qsa('a[href], button:not(:disabled), [tabindex="0"]', rootEl)) {
+          if (vis(node) && !cands.includes(node)) cands.push(node);
+        }
+      }
+      if (cands.length) {
+        const cur = document.activeElement;
+        const curIdx = cands.indexOf(cur);
+        if (curIdx < 0) {
+          event.preventDefault();
+          cands[0].focus({ preventScroll: true });
+          cands[0].scrollIntoView({ block: "nearest", inline: "nearest" });
+          return;
+        }
+        const origin = cur.getBoundingClientRect();
+        const rects = cands.map((n) => n.getBoundingClientRect());
+        const nextIdx = tvSpatialNext(origin, rects, dir);
+        if (nextIdx >= 0 && cands[nextIdx]) {
+          event.preventDefault();
+          cands[nextIdx].focus({ preventScroll: true });
+          cands[nextIdx].scrollIntoView({ block: "nearest", inline: "nearest" });
+          return;
+        }
+      }
+    }
+  }
   if (event.key === "/" && !anyOverlay()) {
     event.preventDefault();
     if (route !== "search") location.hash = "#/search";
@@ -18290,6 +18887,9 @@ async function refreshCurrentPage() {
       if (hist.kind === "yt") { histYtState.polls = 0; await loadYtHist(false, true); }
       else if (hist.kind === "lib") await loadLibHist(true);
       else await loadHist(false, true);
+    } else if (libTab === "calendar") {
+      await loadCalendar(true, false);
+      toast("已刷新追更日历");
     } else if (libTab === "favs") {
       if (favs.tab === "bilibili") await loadBiliFavs(false, true);
       else if (favs.tab === "youtube") { favs.yt.polls = 0; await loadYtFavs(false, true); }

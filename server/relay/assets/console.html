@@ -231,6 +231,9 @@
         <div class="lpane" data-pane="douban" hidden>
           <div id="dbBox"></div>
         </div>
+        <div class="lpane" data-pane="calendar" hidden>
+          <div id="calBox"></div>
+        </div>
       </section>
 
       <!-- 搜索：自己的直播台、节目单、片库、订阅（聚合搜索），B 站或 YouTube 搜索 + 粘贴链接即播 -->
@@ -302,6 +305,8 @@
             <div class="li"><span class="ico" data-ic="moon" data-ics="18"></span><span class="tx">外观</span>
               <span class="segc" role="group" aria-label="外观"><button data-theme-pick="dark" aria-pressed="true">深色</button><button data-theme-pick="light" aria-pressed="false">浅色</button></span></div>
             <div class="li" id="powerSaveRow"><span class="ico" data-ic="moon" data-ics="18"></span><span class="tx">节能模式<small>关闭毛玻璃模糊、环境光与 3D 动效，降低 MacBook 耗电与发热</small></span><button class="sw" role="switch" aria-checked="false" id="powerSaveSw" aria-label="节能模式"></button></div>
+            <div class="li" id="tvModeRow"><span class="ico" data-ic="tv" data-ics="18"></span><span class="tx">客厅 TV 模式<small>10 英尺大字与方向键遥控焦点（快捷键 Shift+T）</small></span><button class="sw" role="switch" aria-checked="false" id="tvModeSw" aria-label="客厅 TV 模式"></button></div>
+            <div class="li" id="notifyUpdatesRow"><span class="ico" data-ic="bell" data-ics="18"></span><span class="tx">新剧更新桌面通知<small>发现追更、片库上新或想看到片时发送系统提醒</small></span><button class="sw" role="switch" aria-checked="false" id="notifyUpdatesSw" aria-label="新剧更新桌面通知"></button></div>
             <div class="li" id="homeLayoutRow"><span class="ico" data-ic="sliders" data-ics="18"></span><span class="tx">自定义首页与频道<small>调整首页区块顺序、隐藏不常看的区块或顶栏频道</small></span><button type="button" class="ghost sm" data-home-layout="1">设置</button></div>
             <div class="li" id="launchModeRow" hidden><span class="ico" data-ic="tv" data-ics="18"></span><span class="tx">窗口模式<small>切换默认启动方式，或用 Chrome / Edge 无地址栏独立窗口打开</small></span><span class="inline"><span class="segc" role="group" aria-label="默认启动方式"><button type="button" data-launch-mode="native" aria-pressed="true">原生软件</button><button type="button" data-launch-mode="browser_app" aria-pressed="false">浏览器模式</button></span><button type="button" class="ghost sm" id="openBrowserAppBtn">浏览器窗口打开</button></span></div>
             <!-- 首页壁纸（server/relay/wallpaper.py）：家庭服务器和电脑客户端才有；记在这个浏览器里，默认开 -->
@@ -545,6 +550,7 @@
           <button class="pctxt" id="pcPartsBtn" aria-haspopup="dialog" title="选集（E）">选集</button>
           <button class="pcb" id="pcShot" aria-label="截图" title="截图（S）" data-ic="camera"></button>
           <button class="pcb" id="pcPip" aria-label="画中画" title="画中画（P）" data-ic="pip" hidden></button>
+          <button class="pcb" id="pcAirPlay" aria-label="隔空播放" title="AirPlay 隔空播放" data-ic="airplay" hidden></button>
           <button class="pcb" id="pcFull" aria-label="全屏" title="全屏（F）" data-ic="full"></button>
         </div>
       </div>
@@ -683,6 +689,7 @@
 
   <div id="modal" role="dialog" aria-modal="true" hidden></div>
   <div id="ctxMenu" class="ctxmenu" role="menu" aria-label="快捷操作" hidden></div>
+  <button type="button" id="tvExitPill" hidden>退出 TV 模式（Esc）</button>
   <div id="toast" role="status" aria-live="polite"></div>
 </div>
 <!-- 「管理」的脚本（console-admin.js）不在这里加载：管理员第一次打开「管理」时 console.js 才按 data-admin 的地址取（loadAdmin） -->

@@ -2591,5 +2591,130 @@ html.rootv-macos-pip #pcwin .pcmsg-mascot { width: 38px; height: 38px; }
   animation: none !important;
 }
 
+/* ---- 顶栏「更多」菜单按钮（客厅 TV 模式入口等） ---- */
+.tmore-menu button {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  width: 100%; height: 38px; padding: 0 12px; border: 0; border-radius: 12px;
+  background: transparent; color: var(--label-2); font: 500 13.5px var(--sans);
+  cursor: pointer; text-align: left;
+}
+.tmore-menu button span { display: inline-flex; align-items: center; gap: 8px; }
+.tmore-menu button small { font: 600 11px var(--sans); color: var(--label-3); letter-spacing: .02em; }
+.tmore-menu button:hover, .tmore-menu button:focus-visible { background: var(--fill-2); color: var(--label); outline: none; }
+
+/* ---- 追更日历 (#11) ---- */
+.cal-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 16px; }
+.cal-bar .chips { margin: 0; }
+.cal-bar-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cal-bar-acts .btn { display: inline-flex; align-items: center; gap: 6px; }
+.cal-days { display: flex; flex-direction: column; gap: 16px; }
+.cal-day { padding: 14px 16px; border-radius: var(--r-card); background: var(--fill-1); border: 1px solid var(--sep); }
+.cal-day.today { border-color: rgba(255, 107, 61, .45); background: rgba(255, 107, 61, .05); }
+.cal-day-h { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font: 700 15px/1.3 var(--sans); color: var(--label); }
+.cal-day-h small { margin-left: auto; font: 500 12px var(--sans); color: var(--label-3); }
+.cal-today-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 999px;
+                   font: 700 11px var(--sans); font-style: normal; background: var(--brand); color: #fff; }
+.cal-list { display: flex; flex-direction: column; gap: 8px; }
+.cal-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 10px; border-radius: 12px;
+           border: 1px solid transparent; background: var(--fill-1); color: var(--label); text-align: left; cursor: pointer;
+           transition: background .15s var(--ease), border-color .15s var(--ease), transform .15s var(--ease); }
+.cal-row:hover { background: var(--fill-2); border-color: var(--sep); }
+.cal-art { flex: none; width: 72px; height: 44px; border-radius: 8px; overflow: hidden; background: var(--fill-2); }
+.cal-art img, .cal-art svg { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cal-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cal-tx b { font: 600 14px/1.35 var(--sans); color: var(--label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-tx small { font: 400 12.5px/1.35 var(--sans); color: var(--label-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-pill { flex: none; display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px;
+            font: 600 11.5px var(--sans); background: rgba(142, 142, 147, .18); color: var(--label-2); }
+.cal-pill.cal-k-library { background: rgba(255, 107, 61, .16); color: #ff8c66; }
+.cal-pill.cal-k-series { background: rgba(74, 144, 255, .16); color: #6ea8ff; }
+.cal-pill.cal-k-creator { background: rgba(175, 82, 222, .16); color: #d08bff; }
+.cal-pill.cal-k-wish { background: rgba(52, 199, 89, .16); color: #62d880; }
+:root[data-theme=light] .cal-day { background: rgba(255, 255, 255, .86); border-color: rgba(0, 0, 0, .09); }
+:root[data-theme=light] .cal-day.today { background: rgba(255, 107, 61, .06); border-color: rgba(255, 107, 61, .4); }
+:root[data-theme=light] .cal-row { background: rgba(0, 0, 0, .025); }
+:root[data-theme=light] .cal-row:hover { background: rgba(0, 0, 0, .055); }
+:root[data-theme=light] .cal-pill.cal-k-library { color: #c2410c; background: rgba(255, 107, 61, .14); }
+:root[data-theme=light] .cal-pill.cal-k-series { color: #1d4ed8; background: rgba(59, 130, 246, .13); }
+:root[data-theme=light] .cal-pill.cal-k-creator { color: #7e22ce; background: rgba(147, 51, 234, .12); }
+:root[data-theme=light] .cal-pill.cal-k-wish { color: #15803d; background: rgba(22, 163, 74, .12); }
+
+/* ---- PanSou 智能排序与有效性检测 (#12) ---- */
+.ps-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; }
+.ps-sorts { display: inline-flex; align-items: center; gap: 4px; padding: 3px; border-radius: 999px; background: var(--fill-1); border: 1px solid var(--sep); }
+.ps-sort-btn { height: 28px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent; color: var(--label-2); font: 600 12px var(--sans); cursor: pointer; }
+.ps-sort-btn[aria-pressed="true"] { background: var(--brand); color: #fff; }
+.ps-tool-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ps-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 5px;
+          font: 600 11px var(--sans); background: var(--fill-2); color: var(--label-2); border: 1px solid var(--sep); flex: none; }
+.ps-tag.warn { background: rgba(255, 159, 10, .18); color: #ffb340; border-color: rgba(255, 159, 10, .38); }
+.ps-live { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 999px;
+           font: 700 11px var(--sans); flex: none; }
+.ps-live-alive { background: rgba(52, 199, 89, .18); color: #4ade80; }
+.ps-live-dead { background: rgba(255, 59, 48, .16); color: #ff6b6b; }
+.ps-live-unknown { background: rgba(142, 142, 147, .16); color: var(--label-3); }
+.ps-row.dead { opacity: .62; }
+.ps-row.dead .ps-row-title { text-decoration: line-through; text-decoration-color: rgba(255, 107, 107, .6); }
+:root[data-theme=light] .ps-tag.warn { color: #b45309; background: rgba(245, 158, 11, .14); border-color: rgba(217, 119, 6, .3); }
+:root[data-theme=light] .ps-live-alive { color: #15803d; background: rgba(22, 163, 74, .13); }
+:root[data-theme=light] .ps-live-dead { color: #b91c1c; background: rgba(220, 38, 38, .12); }
+
+/* ---- DLNA / AirPlay 客厅电视投屏 (#18) ---- */
+.dlna-sec { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--sep); }
+.dlna-head-acts { display: inline-flex; align-items: center; gap: 10px; }
+.dlna-head-acts .linkbtn { display: inline-flex; align-items: center; gap: 4px; }
+.dlna-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.dlna-dev { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 14px;
+            border: 1px solid var(--sep); background: var(--fill-1); color: var(--label); text-align: left; cursor: pointer;
+            transition: background .15s var(--ease), border-color .15s var(--ease); }
+.dlna-dev:hover { background: var(--fill-2); border-color: var(--glass-edge, var(--sep)); }
+.dlna-dev.on { border-color: var(--brand); background: rgba(255, 107, 61, .1); }
+.dlna-dev .ic { flex: none; color: var(--label-2); }
+.dlna-dev .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dlna-dev .tx b { font: 600 14px/1.3 var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlna-dev .tx small { font: 400 12px/1.3 var(--sans); color: var(--label-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlna-act { flex: none; font: 600 12px var(--sans); color: var(--brand); padding: 4px 10px; border-radius: 999px; background: rgba(255, 107, 61, .14); }
+.dlna-ctl { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+            margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 107, 61, .08); border: 1px solid rgba(255, 107, 61, .28); }
+.dlna-ctl-title { font: 600 13px var(--sans); color: var(--label); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlna-ctl-btns { display: flex; align-items: center; gap: 6px; flex: none; }
+:root[data-theme=light] .dlna-dev { background: rgba(255, 255, 255, .86); border-color: rgba(0, 0, 0, .09); }
+:root[data-theme=light] .dlna-dev:hover { background: rgba(0, 0, 0, .04); }
+
+/* ---- 客厅 10 英尺 TV 模式 (#19) ---- */
+#tvExitPill {
+  position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 95;
+  height: 40px; padding: 0 20px; border-radius: 999px; border: 1px solid rgba(255, 122, 69, .65);
+  background: rgba(20, 20, 26, .92); color: #fff; font: 600 14px var(--sans);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .42); cursor: pointer;
+}
+#tvExitPill:hover { background: #ff6b3d; border-color: #ff6b3d; }
+:root[data-theme=light] #tvExitPill {
+  background: rgba(255, 255, 255, .96); color: #111; border-color: rgba(255, 107, 61, .75);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .18);
+}
+:root[data-theme=light] #tvExitPill:hover { background: #ff6b3d; color: #fff; }
+:root[data-tv-mode="1"] {
+  font-size: 17px;
+}
+:root[data-tv-mode="1"] #view { padding-bottom: 92px; }
+:root[data-tv-mode="1"] .btn { min-height: 44px; padding: 0 18px; font-size: 15.5px; }
+:root[data-tv-mode="1"] .btn.sm { min-height: 38px; padding: 0 14px; font-size: 14px; }
+:root[data-tv-mode="1"] .pcrow .pcb { width: 42px; height: 42px; }
+:root[data-tv-mode="1"] .wgrid { gap: 20px 18px; }
+:root[data-tv-mode="1"] .pgrid { gap: 22px 18px; }
+:root[data-tv-mode="1"] :is(a, button, [tabindex="0"]):focus-visible,
+:root[data-tv-mode="1"] :is(a, button, [tabindex="0"]):focus {
+  outline: 3px solid #ff7a45 !important;
+  outline-offset: 3px !important;
+  transform: scale(1.03);
+  transition: transform .14s var(--ease), outline-color .14s var(--ease);
+  z-index: 5;
+}
+:root[data-tv-mode="1"] #tvExitPill:focus-visible,
+:root[data-tv-mode="1"] #tvExitPill:focus {
+  transform: translateX(-50%) scale(1.05);
+}
+
 
 
