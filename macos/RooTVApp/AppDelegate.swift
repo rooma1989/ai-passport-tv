@@ -1,8 +1,9 @@
 import Cocoa
 import MediaPlayer
 import Carbon
+import UserNotifications
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private enum LaunchMode: String {
         case native = "native"
         case browserApp = "browser_app"
@@ -90,6 +91,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.mainWindowController.onNowPlayingChanged = { [weak self] info in
             self?.updateNowPlaying(info)
         }
+        self.mainWindowController.onNotify = { [weak self] id, title, body, route in
+            self?.postLocalNotification(id: id, title: title, body: body, route: route)
+        }
         self.mainWindowController.syncLaunchMode(self.savedLaunchMode.rawValue)
         self.coreManager.onUnexpectedExit = { [weak self] code in
             guard let self = self, !self.isQuitting else { return }
@@ -107,7 +111,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private var supportsUserNotifications: Bool {
+        if let bid = Bundle.main.bundleIdentifier, !bid.isEmpty { return true }
+        return false
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if supportsUserNotifications {
+            UNUserNotificationCenter.current().delegate = self
+        }
         buildMainMenu()
         buildStatusItem()
         syncLaunchModeMenus()
@@ -451,6 +463,89 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let button = statusItem?.button {
             button.image = statusIcon(symbolName: symbolName, accessibility: statusText)
             button.toolTip = headerText + (problems.first.map { "\n\($0.message)" } ?? "")
+        }
+    }
+
+    // MARK: - Native Notifications
+
+    func postLocalNotification(id: String, title: String, body: String, route: String) {
+        guard supportsUserNotifications else { return }
+        let notifID = id.isEmpty ? UUID().uuidString : id
+        let notifTitle = title
+        let notifBody = body
+        let notifRoute = route
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .authorized, .provisional:
+                Self.enqueueLocalNotification(
+                    center: center,
+                    id: notifID,
+                    title: notifTitle,
+                    body: notifBody,
+                    route: notifRoute
+                )
+            case .notDetermined:
+                center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                    guard granted else { return }
+                    Self.enqueueLocalNotification(
+                        center: center,
+                        id: notifID,
+                        title: notifTitle,
+                        body: notifBody,
+                        route: notifRoute
+                    )
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    private static func enqueueLocalNotification(
+        center: UNUserNotificationCenter,
+        id: String,
+        title: String,
+        body: String,
+        route: String
+    ) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.userInfo = ["route": route]
+        let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        center.add(request, withCompletionHandler: nil)
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let route = response.notification.request.content.userInfo["route"] as? String
+        if Thread.isMainThread {
+            openMainWindow(nil)
+            if let route = route, !route.isEmpty {
+                mainWindowController.navigateToRoute(route)
+            }
+            completionHandler()
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.openMainWindow(nil)
+                if let route = route, !route.isEmpty {
+                    self?.mainWindowController.navigateToRoute(route)
+                }
+                completionHandler()
+            }
         }
     }
 

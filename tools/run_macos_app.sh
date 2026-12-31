@@ -42,6 +42,7 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
         -framework WebKit \
         -framework MediaPlayer \
         -framework Carbon \
+        -framework UserNotifications \
         "$APP_SOURCE_DIR/main.swift" \
         "$APP_SOURCE_DIR/AppDelegate.swift" \
         "$APP_SOURCE_DIR/ControlClient.swift" \

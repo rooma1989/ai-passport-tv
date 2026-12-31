@@ -41,6 +41,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     var onOpenBrowserApp: ((Bool) -> Void)?
     var onSetLaunchMode: ((String) -> Void)?
     var onNowPlayingChanged: ((NowPlayingInfo) -> Void)?
+    var onNotify: ((_ id: String, _ title: String, _ body: String, _ route: String) -> Void)?
     private var lastBuiltInNowPlaying: NowPlayingInfo?
     private var currentLaunchMode: String = "native"
 
@@ -526,6 +527,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             if cnWindowController?.currentPlaybackSummary.active != true {
                 onNowPlayingChanged?(info)
             }
+        case "notify":
+            let id = (body["id"] as? String) ?? UUID().uuidString
+            let title = (body["title"] as? String) ?? "RooTV 更新提醒"
+            let notifBody = (body["body"] as? String) ?? ""
+            let route = (body["route"] as? String) ?? "lib/calendar"
+            onNotify?(id, title, notifBody, route)
         default:
             break
         }
@@ -561,6 +568,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             "window.dispatchEvent(new CustomEvent('rootv-system-wake'));",
             completionHandler: nil
         )
+    }
+
+    func navigateToRoute(_ route: String) {
+        let payload: [String: Any] = ["route": route]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+              let jsonText = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let js = "window.dispatchEvent(new CustomEvent('rootv-navigate',{detail:\(jsonText)}));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
     func restoreCNWindowFrameIfPip() {
