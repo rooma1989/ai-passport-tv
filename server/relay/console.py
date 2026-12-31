@@ -42,6 +42,9 @@ CONSOLE_CSS = (_ASSET_DIR / "console.css").read_bytes()
 CONSOLE_JS = (_ASSET_DIR / "console.js").read_bytes()
 CONSOLE_ADMIN_CSS = (_ASSET_DIR / "console-admin.css").read_bytes()
 CONSOLE_ADMIN_JS = (_ASSET_DIR / "console-admin.js").read_bytes()
+CONSOLE_COMPANION_JS = (_ASSET_DIR / "console-companion.js").read_bytes()
+CONSOLE_LIBTOOLS_JS = (_ASSET_DIR / "console-libtools.js").read_bytes()
+SW_JS = (_ASSET_DIR / "sw.js").read_bytes()
 
 
 def _stamp(data: bytes) -> bytes:
@@ -54,11 +57,14 @@ CONSOLE_CSS_STAMP = _stamp(CONSOLE_CSS).decode()
 CONSOLE_PAGE = (_ASSET_DIR / "console.html").read_bytes() \
     .replace(b"__ICON_VER__", _ICON_VER) \
     .replace(b"__CONSOLE_CSS__", _stamp(CONSOLE_CSS)).replace(b"__CONSOLE_JS__", _stamp(CONSOLE_JS)) \
-    .replace(b"__ADMIN_CSS__", _stamp(CONSOLE_ADMIN_CSS)).replace(b"__ADMIN_JS__", _stamp(CONSOLE_ADMIN_JS))
+    .replace(b"__ADMIN_CSS__", _stamp(CONSOLE_ADMIN_CSS)).replace(b"__ADMIN_JS__", _stamp(CONSOLE_ADMIN_JS)) \
+    .replace(b"__COMPANION_JS__", _stamp(CONSOLE_COMPANION_JS)).replace(b"__LIBTOOLS_JS__", _stamp(CONSOLE_LIBTOOLS_JS))
 CONSOLE_ASSETS = {"/console.css": ("text/css; charset=utf-8", CONSOLE_CSS),
                   "/console.js": ("text/javascript; charset=utf-8", CONSOLE_JS),
                   "/console-admin.css": ("text/css; charset=utf-8", CONSOLE_ADMIN_CSS),
-                  "/console-admin.js": ("text/javascript; charset=utf-8", CONSOLE_ADMIN_JS)}
+                  "/console-admin.js": ("text/javascript; charset=utf-8", CONSOLE_ADMIN_JS),
+                  "/console-companion.js": ("text/javascript; charset=utf-8", CONSOLE_COMPANION_JS),
+                  "/console-libtools.js": ("text/javascript; charset=utf-8", CONSOLE_LIBTOOLS_JS)}
 # 旧版电脑版（console-classic.html）和旧的总后台（admin.html）都去掉了：书签里的旧地址转到新电脑版里对应的地方。
 LEGACY_REDIRECTS = {"/console/": "/tv/console", "/console-classic": "/tv/console", "/console/classic": "/tv/console",
                     "/admin": "/tv/console#/admin", "/admin/": "/tv/console#/admin"}
@@ -67,14 +73,16 @@ PHONE_PAGE = (_ASSET_DIR / "phone.html").read_bytes()
 RECONNECT_PAGE = (_ASSET_DIR / "reconnect.html").read_bytes()
 # 这几个页面也只压一次（static.py）：浏览器收 gzip 就给压过的。
 _HTML = "text/html; charset=utf-8"
+_JS = "text/javascript; charset=utf-8"
 PACKED_PAGES = {name: static.pack(_HTML, data) for name, data in
                 (("console", CONSOLE_PAGE), ("login", LOGIN_PAGE), ("phone", PHONE_PAGE),
                  ("reconnect", RECONNECT_PAGE))}
+PACKED_SW = static.pack(_JS, SW_JS)
 # 登录确认页和电脑版都不许被别的网站嵌进框里（防止骗点「确认」）。
 # 脚本只许本站的（'self'：扫码登录时才加载的 /tv/scan.js、/tv/jsqr.js）；相机画面是 srcObject，不受 media-src 管。
 # media-src：电脑版「在电脑上看」的播放器（watch.py）——本站的 HLS，或者 MediaSource 的 blob: 地址。
 PAGE_HEADERS = {
-    "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-inline'; worker-src 'self'; style-src 'unsafe-inline'; "
                                "img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; "
                                "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "X-Frame-Options": "DENY",
@@ -163,6 +171,9 @@ def _member_session(relay, handler) -> dict | None:
 def get(handler, relay, path: str) -> bool:
     if path == "/console":
         static.send(handler, PACKED_PAGES["console"], CONSOLE_HEADERS)
+        return True
+    if path == "/sw.js":
+        static.send(handler, PACKED_SW, {"Cache-Control": "no-cache", "Service-Worker-Allowed": "/tv/"})
         return True
     if path in LEGACY_REDIRECTS:
         handler._send(302, b"", "text/plain", {"Location": LEGACY_REDIRECTS[path]})

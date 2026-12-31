@@ -42,6 +42,7 @@
 
 <div id="app" class="d" hidden>
   <div id="netBanner" class="net-banner" role="status" aria-live="polite" hidden><span class="net-dot" aria-hidden="true"></span><span id="netBannerText">当前网络已断开，恢复连接后将自动同步</span></div>
+  <div id="swUpdBar" class="banner updbar" role="status" aria-live="polite" hidden><button type="button" class="btn sm pri" id="swUpdReload">发现新版本，点此刷新</button></div>
   <div id="main">
     <div id="ptr" class="ptr" aria-hidden="true" hidden><span class="ptr-pill"><i class="ptr-ic"></i><b id="ptrText">下拉刷新</b></span></div>
     <div id="view">
@@ -760,7 +761,8 @@
   <button type="button" id="tvExitPill" hidden>退出 TV 模式（Esc）</button>
   <div id="toast" role="status" aria-live="polite"></div>
 </div>
-<!-- 「管理」的脚本（console-admin.js）不在这里加载：管理员第一次打开「管理」时 console.js 才按 data-admin 的地址取（loadAdmin） -->
-<script src="console.js?v=__CONSOLE_JS__" data-admin="console-admin.js?v=__ADMIN_JS__"></script>
+<!-- 「管理」的脚本（console-admin.js）不在这里加载：管理员第一次打开「管理」时 console.js 才按 data-admin 的地址取（loadAdmin）；
+     伴侣/快捷入口（console-companion.js）与片库工具（console-libtools.js）同样按需懒加载。 -->
+<script src="console.js?v=__CONSOLE_JS__" data-admin="console-admin.js?v=__ADMIN_JS__" data-companion="console-companion.js?v=__COMPANION_JS__" data-libtools="console-libtools.js?v=__LIBTOOLS_JS__"></script>
 </body>
 </html>
