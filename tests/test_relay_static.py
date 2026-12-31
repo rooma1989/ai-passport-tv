@@ -177,7 +177,7 @@ class ServedTests(unittest.TestCase):
         page = body.decode("utf-8")
         self.assertNotIn('src="console-admin.js', page)
         self.assertNotIn('<link rel="preload"', page)
-        self.assertRegex(page, r'<script src="console\.js\?v=[0-9a-f]{12}" data-admin="console-admin\.js\?v=[0-9a-f]{12}">')
+        self.assertRegex(page, r'<script src="console\.js\?v=[0-9a-f]{12}" data-admin="console-admin\.js\?v=[0-9a-f]{12}"[^>]*>')
         script = (ASSETS_DIR / "console.js").read_text(encoding="utf-8")
         # Fetched on demand, as a classic script sharing console.js's globals, only from the admin route
         # (non-admins are sent home before it, showRoute).

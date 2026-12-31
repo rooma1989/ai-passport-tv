@@ -16,6 +16,7 @@ import hashlib
 import hmac
 import http.cookies
 import json
+import os
 import re
 import secrets
 import threading
@@ -43,6 +44,7 @@ from . import detail
 from . import health
 from . import pcremote
 from . import platlive
+from .resp_cache import ResponseCache
 from .companion import CompanionStore
 from .vault import VaultError, VaultStore
 from .watchparty import WatchPartyHub
@@ -285,6 +287,8 @@ class Relay:
         # 首页（home.py）按调用者缓存几秒；「播放到」以后马上作废。
         self._home_cache: dict[tuple, tuple] = {}
         self._home_lock = threading.Lock()
+        # 序列化后的只读 JSON 响应 LRU 缓存（resp_cache.py）：键含用户、参数与源文件 mtime_ns。
+        self.resp_cache = ResponseCache(max_entries=24)
         # 直播台的台标缓存（logos.py）：__main__ 建，存在数据目录的 logos/；没建时台标接口一律 404。
         self.logos = None
         # 直播台线路的后台自检和真画面封面（linecheck.py）：自建 / 电脑客户端由 __main__ 建，云端为 None。
@@ -3531,6 +3535,122 @@ def _manage_handler(relay: Relay):
                     _merge_vary(out_headers)
             self._send(code, body, "application/json; charset=utf-8", out_headers)
 
+        def _json_cached(self, cache_key: tuple, builder, code: int = 200, headers: dict | None = None) -> None:
+            raw, gz, etag = relay.resp_cache.get_or_build(cache_key, builder)
+            out_headers = dict(headers) if headers else {}
+            out_headers["ETag"] = etag
+
+            def _merge_vary(target: dict) -> None:
+                vary_key = next((k for k in target if k.lower() == "vary"), None)
+                if vary_key is None:
+                    target["Vary"] = "Accept-Encoding"
+                else:
+                    parts = [p.strip() for p in str(target[vary_key]).split(",") if p.strip()]
+                    if not any(p.lower() == "accept-encoding" for p in parts):
+                        parts.append("Accept-Encoding")
+                    target[vary_key] = ", ".join(parts)
+
+            if self.command == "GET" and static._matches(self.headers.get("If-None-Match"), etag):
+                _merge_vary(out_headers)
+                cache_hdr = next((k for k in out_headers if k.lower() == "cache-control"), None)
+                vary_hdr = next((k for k in out_headers if k.lower() == "vary"), None)
+                self.send_response(304)
+                self.send_header("Cache-Control", out_headers[cache_hdr] if cache_hdr is not None else "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("ETag", etag)
+                self.send_header("Vary", out_headers[vary_hdr])
+                skip = {
+                    "cache-control", "referrer-policy", "x-content-type-options",
+                    "etag", "vary", "content-encoding", "content-length", "content-type",
+                }
+                for name, value in out_headers.items():
+                    if name.lower() not in skip:
+                        self.send_header(name, value)
+                self.end_headers()
+                return
+
+            if gz is not None and static.accepts_gzip(self.headers.get("Accept-Encoding")):
+                out_headers["Content-Encoding"] = "gzip"
+                _merge_vary(out_headers)
+                self._send(code, gz, "application/json; charset=utf-8", out_headers)
+                return
+
+            if gz is not None:
+                _merge_vary(out_headers)
+            self._send(code, raw, "application/json; charset=utf-8", out_headers)
+
+        def _stat_mtime_ns(self, path) -> tuple[int, int, int]:
+            if path is None:
+                return (0, 0, 0)
+            try:
+                st = os.stat(path)
+                return (st.st_mtime_ns, st.st_size, st.st_ino)
+            except OSError:
+                return (0, 0, 0)
+
+        def _store_path(self, attr: str, user: int | None = None):
+            svc = getattr(relay, attr, None)
+            store = getattr(svc, "store", None) if svc is not None else None
+            if store is None:
+                return None
+            path_attr = getattr(store, "path", None)
+            if callable(path_attr):
+                if user is None:
+                    return None
+                try:
+                    return path_attr(user)
+                except Exception:  # noqa: BLE001
+                    return None
+            return path_attr
+
+        def _cached_read_routes(self, path: str) -> bool:
+            if path == watchstats.PATH:
+                caller = watchstats.caller_of(self, relay)
+                if caller is None:
+                    self._not_found()
+                    return True
+                query = self._query()
+                days = watchstats._parse_days(query.get("days"))
+                month = str(query.get("month") or "")
+                pc_prog = getattr(relay, "pc_progress", None)
+                lib = getattr(relay, "library", None)
+                day_key = time.strftime("%Y-%m-%d", time.localtime(float(relay.clock())))
+                cache_key = (
+                    "stats.watch",
+                    caller.user,
+                    days,
+                    month,
+                    day_key,
+                    self._stat_mtime_ns(getattr(pc_prog, "path", None)),
+                    self._stat_mtime_ns(self._store_path("cnplat", caller.user)),
+                    self._stat_mtime_ns(getattr(lib, "index_path", None)),
+                    self._stat_mtime_ns(getattr(getattr(lib, "meta", None), "path", None)),
+                    self._stat_mtime_ns(self._store_path("favorites", caller.user)),
+                    self._stat_mtime_ns(self._store_path("bookmarks", caller.user)),
+                    self._stat_mtime_ns(self._store_path("playlists", caller.user)),
+                )
+                self._json_cached(cache_key, lambda: watchstats.stats(relay, caller, days=days))
+                return True
+            if path == collections.PREFIX:
+                caller = collections.caller_of(self, relay)
+                if caller is None:
+                    self._not_found()
+                    return True
+                pc_prog = getattr(relay, "pc_progress", None)
+                lib = getattr(relay, "library", None)
+                cache_key = (
+                    "collections",
+                    caller.user,
+                    self._stat_mtime_ns(getattr(pc_prog, "path", None)),
+                    self._stat_mtime_ns(getattr(lib, "index_path", None)),
+                    self._stat_mtime_ns(getattr(getattr(lib, "meta", None), "path", None)),
+                    self._stat_mtime_ns(self._store_path("collections")),
+                )
+                self._json_cached(cache_key, lambda: relay.collections.list_all(caller))
+                return True
+            return False
+
         def _is_local_loopback(self) -> bool:
             if self.headers.get("X-Front-Local") == "1":
                 peer = (self.client_address or ("",))[0]
@@ -3623,6 +3743,16 @@ def _manage_handler(relay: Relay):
             path = self._path()
             if self._edition_off(path):
                 return
+            if path == "/sw.js":
+                sw_path = _ASSET_DIR / "sw.js"
+                try:
+                    data = sw_path.read_bytes()
+                except OSError:
+                    self._not_found()
+                    return
+                item = static.pack("text/javascript; charset=utf-8", data)
+                static.send(self, item, {"Cache-Control": "no-cache", "Service-Worker-Allowed": "/tv/"})
+                return
             if path in ASSETS:
                 kind, data = ASSETS[path]
                 if relay.selfhost is not None and data is ASSETS["/wifi"][1]:
@@ -3651,6 +3781,7 @@ def _manage_handler(relay: Relay):
                                  or bookmarks.get(self, relay, path)
                                  or subsearch.get(self, relay, path)
                                  or watchcal.get(self, relay, path)
+                                 or self._cached_read_routes(path)
                                  or watchstats.get(self, relay, path)
                                  or collections.get(self, relay, path)
                                  or watchrules.get(self, relay, path)

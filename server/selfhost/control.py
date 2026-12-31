@@ -20,6 +20,7 @@ import secrets
 import socket
 import threading
 import time
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -146,6 +147,15 @@ class Actions:
             path = diagnostics.build(self.desktop, Path(dest) if dest else None)
         except OSError as error:
             raise ControlError(500, "write_failed", f"写不了诊断压缩包：{type(error).__name__}") from None
+        try:
+            from ..relay import health
+            from .desktop import redact
+            summary = health.build_health_summary(state_dir=self.desktop.layout.root, version=VERSION)
+            payload = redact(json.dumps(summary, ensure_ascii=False, indent=1), home=str(Path.home()))
+            with zipfile.ZipFile(path, "a", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("health-summary.json", payload)
+        except Exception:  # noqa: BLE001 —— 健康摘要失败不影响诊断压缩包导出
+            pass
         return 200, {"ok": True, "path": str(path), "size": path.stat().st_size}
 
     def restart(self, _body: dict) -> tuple[int, dict]:

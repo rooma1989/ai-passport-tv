@@ -955,6 +955,14 @@ class YtVod(DashIndexes):
                 found = self._fetchers[proxy]
             return found
 
+    def close(self) -> None:
+        """关掉所有已建的上游连接（可重复调用）。"""
+        with self._lock:
+            fetchers = list(self._fetchers.values())
+            self._fetchers.clear()
+        for fetcher in fetchers:
+            fetcher.close()
+
     def prefetch(self, ids: list[str], quality: str = DEFAULT_QUALITY) -> int:
         return self.prefetcher.want(ids, quality if quality in QUALITIES else DEFAULT_QUALITY)
 

@@ -844,8 +844,7 @@ class RelayYtVodTests(unittest.TestCase):
     def tearDown(self):
         self.relay.vod.stop_all()
         if self.relay.ytvod is not None:
-            for fetcher in list(self.relay.ytvod._fetchers.values()):
-                fetcher.close()
+            self.relay.ytvod.close()
         self.tearDown_relay()
         self.upstream.close()
         self.proxy.close()
