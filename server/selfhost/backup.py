@@ -947,6 +947,92 @@ def daily_list(root: Path) -> list[dict]:
     return rows
 
 
+# ---------------------------------------------------------------- 差异对比与异地导出（Milestone 9, #35）
+
+def diff_against_current(root: Path, archive_path: Path) -> dict:
+    """比较备份归档与当前数据目录的差异（仅返回计数，不含文件内容或密钥）。"""
+    root = Path(root)
+    plan = inspect(Path(archive_path))
+    summary_counts = {"added": 0, "modified": 0, "unchanged": 0, "removed": 0}
+    groups: dict[str, dict[str, int]] = {}
+
+    def _bump(rel: str, bucket: str) -> None:
+        cat = category(rel)
+        grp = cat[0] if cat is not None else "other"
+        entry = groups.setdefault(grp, {"added": 0, "modified": 0, "unchanged": 0, "removed": 0})
+        summary_counts[bucket] += 1
+        entry[bucket] += 1
+
+    for rel, row in plan.files.items():
+        disk = root / rel
+        if not _regular(disk):
+            _bump(rel, "added")
+            continue
+        try:
+            digest = _sha256_file(disk)
+        except FileNotFoundError:
+            _bump(rel, "added")
+            continue
+        except OSError:
+            _bump(rel, "modified")
+            continue
+        _bump(rel, "unchanged" if digest == row["sha256"] else "modified")
+
+    current_rels = set(collect(root, logins=plan.logins))
+    for rel in sorted(current_rels - set(plan.files)):
+        _bump(rel, "removed")
+
+    return {
+        "ok": True,
+        "summary": summary_counts,
+        "groups": groups,
+        "has_login_secrets": plan.logins,
+        "archive_files": len(plan.files),
+    }
+
+
+def export_offsite(
+    root: Path,
+    target_dir: Path,
+    *,
+    logins: bool = False,
+    clock=time.time,
+    version: str = "",
+) -> dict:
+    """原子导出备份归档到已存在的绝对目录 ``target_dir``（权限 0o600）。"""
+    raw_dir = os.fspath(target_dir)
+    if not isinstance(raw_dir, str) or not raw_dir or "\0" in raw_dir or not os.path.isabs(raw_dir):
+        raise BackupError("目标目录必须是有效的绝对路径")
+    dest_dir = Path(raw_dir)
+    if not dest_dir.exists() or not dest_dir.is_dir():
+        raise BackupError("目标目录不存在或不是文件夹")
+    if not os.access(dest_dir, os.W_OK | os.X_OK):
+        raise BackupError("目标目录不可写")
+
+    tmp = dest_dir / f".rootv-offsite-{_secrets.token_hex(6)}.part"
+    try:
+        manifest = export(Path(root), tmp, logins=logins, clock=clock, version=version)
+        os.chmod(tmp, 0o600)
+        size = tmp.stat().st_size
+        digest = _sha256_file(tmp)
+        name = export_name(manifest)
+        final_path = dest_dir / name
+        os.replace(tmp, final_path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    return {
+        "ok": True,
+        "filename": name,
+        "size": size,
+        "sha256": digest,
+        "files": len(manifest["files"]),
+    }
+
+
 # ---------------------------------------------------------------- 命令行
 
 def main(argv: list[str] | None = None) -> int:

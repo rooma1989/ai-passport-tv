@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .. import channel_groups, edition, listen as listen_audio, now_playing
+from ..selfhost import backup as selfhost_backup
 from ..tenancy import db as tenancy_db, files as tenancy_files
 from ..tenancy.claimguard import ClaimGuard
 from ..tenancy.lanauth import LanAuth, is_lan_ip
@@ -57,6 +58,7 @@ from .libtags import LibTagsStore
 from .reminders import ReminderStore
 from .vault import VaultError, VaultStore
 from .watchparty import WatchPartyHub
+from .webhooks import WebhookStore
 from .bilibili import EPISODE_MEMBER_HINT, PC_QUALITY, PC_QUALITY_VIP, REFERER as BILIBILI_REFERER, \
     UA as BILIBILI_UA, BilibiliError, MemberOnly, SourceError, parse_series_link, pgc_refusal
 from .state import KINDS, RESUME_BACK_S, SESSION_S, CastSlot, State, Video, is_fav
@@ -101,6 +103,20 @@ _DEVICE_API = re.compile(r"^/api/devices/([0-9a-f]{12}|legacy-[a-z0-9]{1,20})(?:
 _LOGO = re.compile(r"^/api/art/logo/([A-Za-z0-9_-]{1,15})$")
 # 直播台的真画面封面（linecheck.py 在后台检测线路时取的一帧）：只报台 id，只读数据目录的 covers/live/。
 _LIVE_COVER = re.compile(r"^/api/art/live/([A-Za-z0-9_-]{1,15})$")
+_DAILY_BACKUP_NAME = re.compile(r"^settings-\d{8}\.zip$")
+
+
+def _admin_backup_dir(relay) -> Path | None:
+    if relay.selfhost is None:
+        return None
+    data = getattr(relay, "selfhost_data", None)
+    if data:
+        return Path(data)
+    if relay.accounts is not None and getattr(relay.accounts, "path", None):
+        return Path(relay.accounts.path).parent
+    if relay.state is not None and getattr(relay.state, "path", None):
+        return Path(relay.state.path).parent
+    return None
 # 只作用在一台设备上的遥控接口。多用户时，带密钥（X-Key）并点名设备的这些请求——电视服务替
 # 说话的那台设备发的语音命令——按那台设备的访客处理：只能动那一台，按设备主人的剧和进度来，
 # 碰不到账号数据（例外：语音搜到的、或正在投屏的 UP 主可以订阅到主人名下，用户决定的；设备上确认过的
@@ -378,6 +394,7 @@ class Relay:
         self.libtags = LibTagsStore(_state_dir, clock=clock) if _state_dir is not None else None
         self.clipper = ClipManager(_state_dir, ffmpeg=ffmpeg, clock=clock) if _state_dir is not None else None
         self.dvr = DvrManager(_state_dir, ffmpeg=ffmpeg, clock=clock) if _state_dir is not None else None
+        self.webhooks = WebhookStore(_state_dir, clock=clock) if _state_dir is not None else None
         self.kiosk = KioskStore(clock=clock)
         self.watchparty = WatchPartyHub() if WatchPartyHub is not None else None
         # 电脑版首页大图后面的壁纸（wallpaper.py，GitHub 上的 dharmx/walls，中转下载、存在数据目录的 wallpapers/）：
@@ -4246,6 +4263,44 @@ def _manage_handler(relay: Relay):
             # 自建模式：第一个管理员（/tv/setup）；还没设置时别的页面都指向它（setup.py）。
             if setup.get(self, relay, path):
                 return
+            if path in ("/api/admin/webhooks", "/api/admin/backup/diff"):
+                caller = self._caller()
+                if caller is None or caller.role != "admin" or caller.guest:
+                    self._not_found()
+                    return
+                if path == "/api/admin/webhooks":
+                    if relay.webhooks is None:
+                        self._not_found()
+                        return
+                    self._json(relay.webhooks.get_config())
+                    return
+                data_dir = _admin_backup_dir(relay)
+                if data_dir is None:
+                    self._not_found()
+                    return
+                backups_dir = data_dir / "backups"
+                name = self._query().get("name")
+                if name:
+                    if not _DAILY_BACKUP_NAME.fullmatch(name):
+                        self._json({"ok": False, "error": "备份文件名无效"}, 400)
+                        return
+                    archive_path = backups_dir / name
+                    if not archive_path.is_file() or archive_path.is_symlink():
+                        self._json({"ok": False, "error": "找不到指定的备份文件"}, 404)
+                        return
+                else:
+                    daily = selfhost_backup.daily_list(data_dir)
+                    if not daily:
+                        self._json({"ok": True, "empty": True})
+                        return
+                    archive_path = backups_dir / daily[0]["name"]
+                try:
+                    diff = selfhost_backup.diff_against_current(data_dir, archive_path)
+                except selfhost_backup.BackupError as error:
+                    self._json({"ok": False, "error": str(error)}, 400)
+                    return
+                self._json(diff)
+                return
             # 电脑版和扫码登录（阶段 2）：页面、票据、登录列表……见 console.py；总后台（阶段 3）见 admin.py。
             if relay.tenant and (console.get(self, relay, path) or admin.get(self, relay, path)
                                  or ytsettings.get(self, relay, path) or bililogin.get(self, relay, path)
@@ -4859,6 +4914,67 @@ def _manage_handler(relay: Relay):
                     self._json({"ok": False, "error": str(error)}, 400)
                     return
                 self._json({"ok": True, **info})
+                return
+            if path in ("/api/admin/webhooks/save", "/api/admin/webhooks/test", "/api/admin/backup/offsite"):
+                caller = self._caller()
+                if caller is None or caller.role != "admin" or caller.guest:
+                    self._not_found()
+                    return
+                if path == "/api/admin/webhooks/save":
+                    if relay.webhooks is None:
+                        self._not_found()
+                        return
+                    body = self._body()
+                    if body is None:
+                        self._json({"ok": False, "error": "请求格式不对"}, 400)
+                        return
+                    data, status = relay.webhooks.save_config(
+                        enabled=body.get("enabled"),
+                        provider=body.get("provider"),
+                        url=body.get("url"),
+                        events=body.get("events"),
+                    )
+                    self._json(data, status)
+                    return
+                if path == "/api/admin/webhooks/test":
+                    if relay.webhooks is None:
+                        self._not_found()
+                        return
+                    if (self.headers.get("Content-Length") or "0").strip("0 "):
+                        self._body()
+                    data, status = relay.webhooks.send_event(
+                        "test",
+                        "RooTV 测试通知",
+                        "Webhook 告警连通性正常",
+                        force=True,
+                    )
+                    self._json(data, status)
+                    return
+                body = self._body()
+                if body is None:
+                    self._json({"ok": False, "error": "请求格式不对"}, 400)
+                    return
+                data_dir = _admin_backup_dir(relay)
+                if data_dir is None:
+                    self._not_found()
+                    return
+                target_dir = body.get("target_dir")
+                logins = body.get("logins", False)
+                if not isinstance(target_dir, str) or not isinstance(logins, bool):
+                    self._json({"ok": False, "error": "请求格式不对"}, 400)
+                    return
+                try:
+                    result = selfhost_backup.export_offsite(
+                        data_dir,
+                        target_dir,
+                        logins=logins,
+                        clock=relay.clock,
+                    )
+                except (selfhost_backup.BackupError, ValueError, OSError) as error:
+                    msg = str(error) if isinstance(error, (selfhost_backup.BackupError, ValueError)) else f"导出失败（{type(error).__name__}）"
+                    self._json({"ok": False, "error": msg}, 400)
+                    return
+                self._json(result)
                 return
             if relay.tenant and (console.post(self, relay, path) or library_api.admin_post(self, relay, path)
                                  or admin.post(self, relay, path)
