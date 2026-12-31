@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.5.1
+
+- **macOS 悬浮迷你置顶窗（`⌘⇧M`）**（`macos/RooTVApp/MainWindowController.swift`、`AppDelegate.swift`、`console.css`、`console.js`）。支持一键切换 16:9 置顶悬浮迷你播放窗（跨桌面可见、四角 36pt 磁吸、保留主副字幕/弹幕/跳过浮标与紧凑控制条），菜单栏「遥控」「快捷操作」与 `⌘K` 命令面板均可触发。
+- **Finder 右键本地视频直播与 Range 流接口**（`server/relay/localdrop.py`、`server/relay/web.py`、`macos/RooTVApp/build.sh`、`tests/test_relay_localdrop.py`）。新增 `CFBundleDocumentTypes` 支持 `.mp4`/`.mkv`/`.mov`/`.m4v`/`.webm`/`.m3u8`；新增仅限本机回环访问的 `POST /api/local/open-file`（管理员鉴权、拒绝代理头、最多 32 条 6 小时过期）与 `GET`/`HEAD /api/local/stream/<token>`（64 KB 分片、完整支持 200/206/416）。
+- **菜单栏番茄钟倒计时与 `rootv://` 深度链接扩展**（`macos/RooTVApp/AppDelegate.swift`、`console-companion.js`、`console.js`、`tests/console_combo16_test.mjs`）。番茄钟运行期间在系统菜单栏同步显示精简倒计时（自动去重）；新增 `rootv://play-clipboard`、`rootv://mini-mode`、`rootv://pomodoro/toggle` 与 `rootv://search?q=...` 路由。
+- **国内平台窗口稳定性与快捷控制增强**（`macos/RooTVApp/CNPlatformWindowController.swift`）。为 `MutationObserver` 增加 120ms 防抖；退出全屏时触发 `<video>` 安全重绘（移除常驻 `transform` 避免黑屏）；在紧凑工具条新增页面音量滑块（与刷新按钮并列）。
+
 ## v0.5.0
 
 - **`.nfo` 扩展解析与 Kodi/Jellyfin 一键导出**（`server/relay/library.py`、`server/relay/web.py`、`tests/test_relay_nfo_export.py`）。扩展 `parse_nfo()` 支持评分、类型、地区、导演与演员（保留 XXE 防护）；新增 `render_movie_nfo()` / `render_tvshow_nfo()` 与管理员接口 `POST /api/admin/library/export-nfo`（仅限本机文件夹片库，严格防符号链接越界与原子写入）。

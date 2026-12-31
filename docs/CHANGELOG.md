@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.5.1
+
+- **macOS mini floating always-on-top player (`Cmd+Shift+M`)** (`macos/RooTVApp/MainWindowController.swift`, `AppDelegate.swift`, `console.css`, `console.js`). Toggles a 16:9 floating window visible across Spaces with 4-corner 36pt edge snapping while keeping primary/secondary subtitles, danmaku, skip pills, and compact controls usable; accessible from the Remote menu, status bar quick actions, and `Cmd+K` palette.
+- **Finder local video open & loopback Range streaming** (`server/relay/localdrop.py`, `server/relay/web.py`, `macos/RooTVApp/build.sh`, `tests/test_relay_localdrop.py`). Added `CFBundleDocumentTypes` for `.mp4`/`.mkv`/`.mov`/`.m4v`/`.webm`/`.m3u8` plus loopback-only `POST /api/local/open-file` (admin auth, proxy-header rejection, 32-entry FIFO, 6h TTL) and `GET`/`HEAD /api/local/stream/<token>` (64 KB chunked 200/206/416 streaming).
+- **Menu-bar Pomodoro countdown & extended `rootv://` routes** (`macos/RooTVApp/AppDelegate.swift`, `console-companion.js`, `console.js`, `tests/console_combo16_test.mjs`). Syncs a deduplicated compact Pomodoro countdown into the macOS menu-bar status title and adds `rootv://play-clipboard`, `rootv://mini-mode`, `rootv://pomodoro/toggle`, and `rootv://search?q=...` action routes.
+- **CN platform window stability & toolbar volume control** (`macos/RooTVApp/CNPlatformWindowController.swift`). Added a 120ms debounce to the injected `MutationObserver`, safe `<video>` repaint on fullscreen exit (removing the permanent `transform` rule), and a compact web volume slider alongside the refresh button.
+
 ## v0.5.0
 
 - **Extended `.nfo` parsing & Kodi/Jellyfin export** (`server/relay/library.py`, `server/relay/web.py`, `tests/test_relay_nfo_export.py`). Extended `parse_nfo()` with `rating`, `genres`, `country`, `directors`, and `actors` (preserving XXE protection); added `render_movie_nfo()` / `render_tvshow_nfo()` and admin-only `POST /api/admin/library/export-nfo` (strictly restricted to local folder sources with symlink/traversal checks and atomic write).

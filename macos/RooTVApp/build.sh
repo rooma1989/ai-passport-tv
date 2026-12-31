@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 OUT_DIR="$REPO_ROOT/build-macos"
-VERSION="0.5.0"
+VERSION="0.5.1"
 ICON_PATH="$REPO_ROOT/packaging/desktop/icons/rootv.icns"
 ARCH=""
 
@@ -54,7 +54,7 @@ fi
 
 NUMERIC_VERSION="${VERSION%%-*}"
 if [[ -z "$NUMERIC_VERSION" ]]; then
-    NUMERIC_VERSION="0.5.0"
+    NUMERIC_VERSION="0.5.1"
 fi
 
 mkdir -p "$OUT_DIR"
@@ -127,6 +127,26 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
             <key>CFBundleURLSchemes</key>
             <array>
                 <string>rootv</string>
+            </array>
+        </dict>
+    </array>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Video File</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>mp4</string>
+                <string>mkv</string>
+                <string>mov</string>
+                <string>m4v</string>
+                <string>webm</string>
+                <string>m3u8</string>
             </array>
         </dict>
     </array>
