@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import hmac
 import http.cookies
@@ -3481,8 +3482,25 @@ def _manage_handler(relay: Relay):
             self.wfile.write(body)
 
         def _json(self, data: dict, code: int = 200, headers: dict | None = None) -> None:
-            self._send(code, json.dumps(data, ensure_ascii=False).encode(),
-                       "application/json; charset=utf-8", headers)
+            raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            body = raw
+            out_headers = dict(headers) if headers else {}
+            if (len(raw) >= 2048
+                    and not any(k.lower() == "content-encoding" for k in out_headers)
+                    and static.accepts_gzip(self.headers.get("Accept-Encoding"))):
+                gz = gzip.compress(raw, compresslevel=5, mtime=0)
+                if len(gz) < len(raw):
+                    body = gz
+                    out_headers["Content-Encoding"] = "gzip"
+                    vary_key = next((k for k in out_headers if k.lower() == "vary"), None)
+                    if vary_key is None:
+                        out_headers["Vary"] = "Accept-Encoding"
+                    else:
+                        parts = [p.strip() for p in str(out_headers[vary_key]).split(",") if p.strip()]
+                        if not any(p.lower() == "accept-encoding" for p in parts):
+                            parts.append("Accept-Encoding")
+                        out_headers[vary_key] = ", ".join(parts)
+            self._send(code, body, "application/json; charset=utf-8", out_headers)
 
         def _is_local_loopback(self) -> bool:
             if self.headers.get("X-Front-Local") == "1":

@@ -790,6 +790,7 @@ class FetcherTests(unittest.TestCase):
         self.assertEqual(handler.status, 502)
         self.assertIn("索引", bytes(handler.body).decode())
         service.stop_all()
+        yt.fetcher().close()
 
 
 # ---------------------------------------------------------------- through the relay
@@ -842,6 +843,9 @@ class RelayYtVodTests(unittest.TestCase):
 
     def tearDown(self):
         self.relay.vod.stop_all()
+        if self.relay.ytvod is not None:
+            for fetcher in list(self.relay.ytvod._fetchers.values()):
+                fetcher.close()
         self.tearDown_relay()
         self.upstream.close()
         self.proxy.close()

@@ -589,6 +589,9 @@ class _Echo:
         self.port = self.sock.getsockname()[1]
         threading.Thread(target=self.serve, daemon=True).start()
 
+    def close(self):
+        self.sock.close()
+
     def serve(self):
         while True:
             try:
@@ -615,6 +618,9 @@ class _Socks5:
         self.port = self.sock.getsockname()[1]
         threading.Thread(target=self.serve, daemon=True).start()
 
+    def close(self):
+        self.sock.close()
+
     def serve(self):
         while True:
             try:
@@ -629,31 +635,42 @@ class _Socks5:
             while len(data) < n:
                 data += conn.recv(n - len(data))
             return data
-        version, count = exact(2)
-        methods = exact(count)
-        assert 2 in methods
-        conn.sendall(b"\x05\x02")
-        exact(1)
-        user = exact(exact(1)[0])
-        password = exact(exact(1)[0])
-        if (user, password) != (self.user, self.password):
-            conn.sendall(b"\x01\x01")
+        upstream = None
+        other = None
+        try:
+            version, count = exact(2)
+            methods = exact(count)
+            assert 2 in methods
+            conn.sendall(b"\x05\x02")
+            exact(1)
+            user = exact(exact(1)[0])
+            password = exact(exact(1)[0])
+            if (user, password) != (self.user, self.password):
+                conn.sendall(b"\x01\x01")
+                return
+            conn.sendall(b"\x01\x00")
+            _v, _c, _r, kind = exact(4)
+            host = exact(exact(1)[0]).decode() if kind == 3 else socket.inet_ntoa(exact(4))
+            port = int.from_bytes(exact(2), "big")
+            self.targets.append((host, port))
+            upstream = socket.create_connection(("127.0.0.1", port))
+            conn.sendall(b"\x05\x00\x00\x01" + socket.inet_aton("127.0.0.1") + port.to_bytes(2, "big"))
+            other = threading.Thread(target=ytnode._splice, args=(upstream, conn), daemon=True)
+            other.start()
+            ytnode._splice(conn, upstream)
+        finally:
+            if other is not None:
+                other.join(timeout=1)
+            if upstream is not None:
+                upstream.close()
             conn.close()
-            return
-        conn.sendall(b"\x01\x00")
-        _v, _c, _r, kind = exact(4)
-        host = exact(exact(1)[0]).decode() if kind == 3 else socket.inet_ntoa(exact(4))
-        port = int.from_bytes(exact(2), "big")
-        self.targets.append((host, port))
-        upstream = socket.create_connection(("127.0.0.1", port))
-        conn.sendall(b"\x05\x00\x00\x01" + socket.inet_aton("127.0.0.1") + port.to_bytes(2, "big"))
-        threading.Thread(target=ytnode._splice, args=(upstream, conn), daemon=True).start()
-        ytnode._splice(conn, upstream)
 
 
 class TunnelTests(unittest.TestCase):
     def test_socks5_shim_gives_ffmpeg_an_http_connect_proxy(self):
         echo, socks = _Echo(), _Socks5()
+        self.addCleanup(echo.close)
+        self.addCleanup(socks.close)
         proxy = ytnode.parse_proxy(f"socks5h://u:p@127.0.0.1:{socks.port}")
         shim = ytnode.ConnectShim(proxy, log=lambda _m: None).start()
         try:
@@ -672,6 +689,7 @@ class TunnelTests(unittest.TestCase):
 
     def test_wrong_socks_password_fails_cleanly(self):
         socks = _Socks5()
+        self.addCleanup(socks.close)
         proxy = ytnode.parse_proxy(f"socks5://u:wrong@127.0.0.1:{socks.port}")
         with self.assertRaises(OSError) as caught:
             ytnode.open_tunnel(proxy, "127.0.0.1", 1, timeout=5)
@@ -679,28 +697,41 @@ class TunnelTests(unittest.TestCase):
 
     def test_http_connect_tunnel(self):
         echo = _Echo()
+        self.addCleanup(echo.close)
         seen = []
         listener = socket.socket()
+        self.addCleanup(listener.close)
         listener.bind(("127.0.0.1", 0))
         listener.listen()
 
         def proxy_server():
             conn, _ = listener.accept()
-            head = ytnode._read_head(conn)
-            seen.append(head)
-            upstream = socket.create_connection(("127.0.0.1", echo.port))
-            conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
-            threading.Thread(target=ytnode._splice, args=(upstream, conn), daemon=True).start()
-            ytnode._splice(conn, upstream)
+            upstream = None
+            other = None
+            try:
+                head = ytnode._read_head(conn)
+                seen.append(head)
+                upstream = socket.create_connection(("127.0.0.1", echo.port))
+                conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                other = threading.Thread(target=ytnode._splice, args=(upstream, conn), daemon=True)
+                other.start()
+                ytnode._splice(conn, upstream)
+            finally:
+                if other is not None:
+                    other.join(timeout=1)
+                if upstream is not None:
+                    upstream.close()
+                conn.close()
 
-        threading.Thread(target=proxy_server, daemon=True).start()
+        proxy_thread = threading.Thread(target=proxy_server, daemon=True)
+        proxy_thread.start()
         proxy = ytnode.parse_proxy(f"http://me:pw@127.0.0.1:{listener.getsockname()[1]}")
         with ytnode.open_tunnel(proxy, "www.youtube.com", 443, timeout=5) as sock:
             sock.sendall(b"hello")
             self.assertEqual(sock.recv(10), b"hello")
+        proxy_thread.join(timeout=2)
         self.assertTrue(seen[0].startswith(b"CONNECT www.youtube.com:443 HTTP/1.1"))
         self.assertIn(b"Proxy-Authorization: Basic bWU6cHc=", seen[0])
-        listener.close()
 
 
 class _Handler:

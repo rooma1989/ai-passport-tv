@@ -335,7 +335,7 @@ class DownloaderTests(unittest.TestCase):
             # only the film left to push out: the read-ahead is not stored
             self.now[0] += 1
             tee = self.cache.pre_tee(snips[2], 1000, "开头2")
-            tee.write(b"\8" * 1000)
+            tee.write(b"\x08" * 1000)
             tee.close()
             self.assertEqual(self.runs(of=film), [[0, 3000]])
             self.assertEqual(self.runs(of=snips[2]), [[0, 1000]], "not stored")
