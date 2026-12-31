@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.4.2
+
+- **视频章节打点与跨平台时间轴书签**（`server/relay/library.py`、`server/relay/bookmarks.py`、`server/selfhost/backup.py`、电脑版）。新增 `GET /api/library/chapters/<id>` 提取片库 MKV/MP4 内封章节并支持简介 `MM:SS` / `H:MM:SS` 时间戳解析，进度条悬停显示章节名并绘制章节刻度；新增按用户保存的跨平台书签（`bookmarks/<id>.json`，`0700`/`0600`，纳入设置备份），播放器按 `B` 键记笔记打金色书签针，「片库 → 书签」支持统一回顾与直达秒级进度。
+- **双语对照字幕与在线字幕搜索挂载**（`server/relay/subsearch.py`、电脑版）。支持主副双语字幕同屏渲染（`#pcSub2`，副字幕独立调节透明度与导入第二份本地 `.srt`/`.ass`/`.vtt`）；新增合规的 OpenSubtitles v1 / 射手网 Assrt 在线字幕搜索与拉取（密钥存 `secrets/` `0600` 不回显、严格 SSRF 与 zip-slip 防护、自动 UTF-8/`gb18030` 转 WebVTT），结果一键设为主/副字幕。
+- **夜间人声增强音效、A-B 复读与逐帧步进**（电脑版）。基于懒加载 `Web Audio API` 提供 `关闭 / 深夜模式 / 人声增强 / 影院低音 / 响度均衡` 五档预设（默认关闭零开销、跨域自动回退）；支持 `[` / `]` / `\` 设置 A-B 区间高亮循环复读，以及 `,` / `.` 逐帧前后微调。
+- **画面色彩护眼微调与 `0.5×–3.0×` 精细变速**（电脑版）。速度档位扩展至 `0.5×–3.0×`（开启变调保护），支持自定义长按 `→` 快进倍率（`2× / 2.5× / 3×`）；控制条新增「视听」菜单（`#pcFx`），内置色彩预设与亮度/对比度/饱和度/暖色护眼微调（默认「标准」零 CSS filter 保证 Safari 全屏硬件层）。
+
 ## v0.4.1
 
 - **追剧更新日历与 macOS 原生通知**（`server/relay/watchcal.py`、`macos/RooTVApp`、电脑版）。新增纯本地/缓存聚合的追剧日历（`GET /api/updates/calendar`，多集入库按剧按日合并），接入「片库 → 日历」时间线与来源筛选；新增 macOS `UNUserNotificationCenter` 原生通知桥接（浏览器端降级 Web `Notification`），发现新更新推送不重复提醒，点击通知直达对应页面。

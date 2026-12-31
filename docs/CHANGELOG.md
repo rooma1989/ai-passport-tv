@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.4.2
+
+- **Video chapters & cross-platform timeline bookmarks** (`server/relay/library.py`, `server/relay/bookmarks.py`, `server/selfhost/backup.py`, PC console). Added `GET /api/library/chapters/<id>` for MKV/MP4 embedded chapters plus description timestamp parsing, drawing chapter ticks and showing active chapter names in the seek tooltip; added per-user timeline bookmarks (`bookmarks/<id>.json`, `0700`/`0600`, included in backups) with `B` hotkey note pins on the seekbar and a Library → Bookmarks tab.
+- **Dual bilingual subtitles & online subtitle search** (`server/relay/subsearch.py`, PC console). Added simultaneous primary + secondary subtitle rendering (`#pcSub2` with adjustable opacity and second local file import); added OpenSubtitles v1 / Assrt API search and fetch (`secrets/` `0600`, SSRF & zip-slip safe, auto UTF-8/`gb18030` → WebVTT) with 1-click mount as primary or secondary track.
+- **Web Audio night/voice EQ, A-B loop & frame stepping** (PC console). Added a lazy Web Audio EQ/compressor engine (`off` / `night` / `voice` / `bass` / `loudness`, zero overhead when off, CORS-safe fallback); added `[` / `]` / `\` A-B repeat loop with seekbar range highlight and `,` / `.` frame-by-frame stepping.
+- **Video color/eye-care presets & `0.5×–3.0×` fine speed** (PC console). Expanded playback rates to `0.5×–3.0×` with pitch preservation and configurable hold-`→` boost (`2× / 2.5× / 3×`); added `#pcFx` Audio/Video menu with color presets and brightness/contrast/saturation/warmth sliders (default strictly emits no CSS `filter`).
+
 ## v0.4.1
 
 - **Watch Calendar & macOS native notifications** (`server/relay/watchcal.py`, `macos/RooTVApp`, PC console). Added a zero-outbound local/cached Watch Calendar (`GET /api/updates/calendar`, collapsing multi-episode library additions per show and day) under Library → Calendar with source filters; wired macOS `UNUserNotificationCenter` notifications (with Web `Notification` fallback) for deduplicated update alerts that deep-link into the app on click.
