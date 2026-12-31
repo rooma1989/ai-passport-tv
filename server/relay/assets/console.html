@@ -200,6 +200,7 @@
         <nav class="chips ssub" id="libNav" aria-label="片库分类"></nav>
         <div class="lpane" data-pane="local">
           <div id="libBox"></div>
+          <input type="file" id="libArtFile" accept="image/jpeg,image/png,image/webp" hidden>
         </div>
         <div class="lpane" data-pane="pansou" hidden>
           <div id="pansouBox"></div>
@@ -223,6 +224,9 @@
         </div>
         <div class="lpane" data-pane="favs" hidden>
           <div id="favsBox"></div>
+        </div>
+        <div class="lpane" data-pane="playlists" hidden>
+          <div id="plBox"></div>
         </div>
         <div class="lpane" data-pane="douban" hidden>
           <div id="dbBox"></div>
@@ -516,7 +520,7 @@
       <div class="pcctl" id="pcCtl">
         <div class="pcseek" id="pcSeek" role="slider" tabindex="0" aria-label="播放进度" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
           <div class="rail"><i class="buf" id="pcBuf"></i><i class="cur" id="pcCur"></i><b class="knob" id="pcKnob"></b></div>
-          <span class="tip" id="pcTip" hidden></span>
+          <div class="tip" id="pcTip" hidden><img class="pctip-img" id="pcTipImg" alt="" hidden><span class="pctip-time" id="pcTipTime">0:00</span></div>
         </div>
         <div class="pcrow">
           <button class="pcb" id="pcPlay" aria-label="暂停" title="暂停（空格 / K）" data-ic="pause"></button>
@@ -660,6 +664,12 @@
     <div class="grab" aria-hidden="true"></div>
     <div class="shh"><div style="flex:1;min-width:0"><h2 id="cnSheetTitle">视频详情</h2><p class="hint" id="cnSheetSub"></p></div><button class="iconbtn" data-close aria-label="关闭" data-ic="x" data-ics="18"></button></div>
     <div class="shb" id="cnSheetBody"></div>
+  </div>
+
+  <div id="plSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="plSheetTitle" hidden>
+    <div class="grab" aria-hidden="true"></div>
+    <div class="shh"><div style="flex:1;min-width:0"><h2 id="plSheetTitle">加入片单</h2><p class="hint" id="plSheetSub"></p></div><button class="iconbtn" data-close aria-label="关闭" data-ic="x" data-ics="18"></button></div>
+    <div class="shb" id="plSheetBody"></div>
   </div>
 
   <div id="modal" role="dialog" aria-modal="true" hidden></div>

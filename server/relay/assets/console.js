@@ -151,6 +151,7 @@ const IC = {
   keys: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M8 14h8"/>',
   refresh: '<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/>',
   camera: '<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.2-2h5.6L16 6h1.5A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.4"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.7"/><path d="M21 16l-5-5-6 6-2-2-5 5"/>',
   star: '<path d="M12 3.5l2.6 5.3 5.9.86-4.25 4.14 1 5.86L12 16.9l-5.25 2.76 1-5.86L3.5 9.66l5.9-.86z"/>',
 };
 const ic = (n, s = 20) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ""}</svg>`;
@@ -1738,7 +1739,7 @@ $("homeHintOk").onclick = () => {
 // ======================================================================= 抽屉、弹窗
 
 let lastFocus = null;
-const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet"];
+const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet", "plSheet"];
 function anyOverlay() { return SHEETS.some((id) => !$(id).hidden) || !$("modal").hidden; }
 function openSheet(node) {
   if (!anyOverlay()) lastFocus = document.activeElement;
@@ -4097,6 +4098,118 @@ function pcSkipNow() {
   pcSeek(target);
 }
 // 拖动、连按时只改进度条、时间和气泡（下一帧画一次），不走整个 renderPc。tip：气泡跟着滑块（键盘时）。
+function seekPreviewBucket(sec, duration) {
+  const dur = Number.isFinite(duration) && duration > 0 ? duration : 0;
+  let t = Number.isFinite(sec) && sec > 0 ? sec : 0;
+  if (dur > 0) t = Math.min(t, Math.max(0, dur - 1));
+  const step = dur > 7200 ? 15 : dur > 1800 ? 10 : 5;
+  return Math.round(t / step) * step;
+}
+function seekTipLeft(x, width, tipWidth) {
+  const w = Number.isFinite(width) && width > 0 ? width : 0;
+  const half = Math.max(24, (Number.isFinite(tipWidth) && tipWidth > 0 ? tipWidth : 48) / 2);
+  if (w <= half * 2) return w / 2;
+  return Math.min(w - half, Math.max(half, x));
+}
+function formatBytes(bytes) {
+  const b = Number(bytes) || 0;
+  if (b <= 0) return "—";
+  if (b >= 1024 * 1024 * 1024) return (b / (1024 * 1024 * 1024)).toFixed(b >= 10 * 1024 * 1024 * 1024 ? 1 : 2) + " GB";
+  if (b >= 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + " MB";
+  if (b >= 1024) return Math.round(b / 1024) + " KB";
+  return Math.round(b) + " B";
+}
+function formatBitrate(bps) {
+  const b = Number(bps) || 0;
+  if (b <= 0) return "";
+  if (b >= 1000 * 1000) return (b / (1000 * 1000)).toFixed(b >= 10 * 1000 * 1000 ? 1 : 2) + " Mbps";
+  return Math.round(b / 1000) + " kbps";
+}
+function mediaTechBadges(d) {
+  if (!d || !d.ok) return [];
+  const v = d.video || {}, badges = [];
+  if (v.resolution) badges.push({ text: v.resolution, cls: "res" });
+  if (v.codec) badges.push({ text: String(v.codec).toUpperCase(), cls: "" });
+  if (v.hdr) badges.push({ text: v.hdr, cls: "hdr" });
+  if (v.bit_depth && v.bit_depth > 8) badges.push({ text: v.bit_depth + "-bit", cls: "" });
+  if (v.fps && v.fps > 0) badges.push({ text: v.fps + " fps", cls: "" });
+  const br = formatBitrate(d.bitrate);
+  if (br) badges.push({ text: (d.bitrate_estimated ? "≈" : "") + br, cls: "" });
+  if (d.size > 0) badges.push({ text: formatBytes(d.size), cls: "" });
+  const a0 = (d.audios || [])[0];
+  if (a0 && a0.label) badges.push({ text: a0.label, cls: "" });
+  return badges;
+}
+function pcLibraryId() {
+  const id = watching && watching.again && watching.again.library && watching.again.id;
+  return typeof id === "string" && /^[0-9a-f]{16}$/.test(id) ? id : "";
+}
+let pcPreviewTimer = 0, pcPreviewWant = "";
+const pcPreviewCache = new Map();
+function pcPreviewHideImg() {
+  const img = $("pcTipImg"), bubble = $("pcTip");
+  if (img) { img.hidden = true; img.removeAttribute("src"); }
+  if (bubble) bubble.classList.remove("has-img");
+}
+function pcPreviewUpdate(at, xPos) {
+  const bubble = $("pcTip"), img = $("pcTipImg"), bar = $("pcSeek"), timeEl = $("pcTipTime");
+  if (!bubble || !bar) return;
+  const dur = watching ? watching.duration || 0 : 0;
+  if (timeEl) timeEl.textContent = clock(at);
+  else bubble.textContent = clock(at);
+  const iid = pcLibraryId();
+  if (!iid || !dur) {
+    pcPreviewWant = "";
+    clearTimeout(pcPreviewTimer);
+    pcPreviewHideImg();
+    bubble.style.left = seekTipLeft(xPos, bar.clientWidth, bubble.offsetWidth) + "px";
+    return;
+  }
+  const bucket = seekPreviewBucket(at, dur);
+  const url = `api/library/preview/${iid}?t=${bucket}`;
+  let bucketMap = pcPreviewCache.get(iid);
+  if (!bucketMap) { bucketMap = new Map(); pcPreviewCache.set(iid, bucketMap); }
+  const cached = bucketMap.get(bucket);
+  const place = () => { bubble.style.left = seekTipLeft(xPos, bar.clientWidth, bubble.offsetWidth) + "px"; };
+  if (cached === "ok" && img) {
+    clearTimeout(pcPreviewTimer);
+    pcPreviewWant = url;
+    if (img.getAttribute("src") !== url) img.src = url;
+    img.hidden = false;
+    bubble.classList.add("has-img");
+    place();
+    return;
+  }
+  if (cached === "fail") {
+    clearTimeout(pcPreviewTimer);
+    pcPreviewWant = "";
+    pcPreviewHideImg();
+    place();
+    return;
+  }
+  place();
+  if (pcPreviewWant === url) return;
+  pcPreviewWant = url;
+  clearTimeout(pcPreviewTimer);
+  pcPreviewTimer = setTimeout(() => {
+    if (!watching || pcLibraryId() !== iid || pcPreviewWant !== url) return;
+    const probe = new Image();
+    probe.onload = () => {
+      bucketMap.set(bucket, "ok");
+      if (pcPreviewWant === url && img && !bubble.hidden) {
+        img.src = url;
+        img.hidden = false;
+        bubble.classList.add("has-img");
+        bubble.style.left = seekTipLeft(xPos, bar.clientWidth, bubble.offsetWidth) + "px";
+      }
+    };
+    probe.onerror = () => {
+      bucketMap.set(bucket, "fail");
+      if (pcPreviewWant === url) { pcPreviewHideImg(); place(); }
+    };
+    probe.src = url;
+  }, 120);
+}
 let previewFrame = 0, tipTimer = 0;
 function seekPreview(pos, tip) {
   if (previewFrame) return;
@@ -4111,10 +4224,9 @@ function seekPreview(pos, tip) {
     if (!tip) return;
     const bubble = $("pcTip"), bar = $("pcSeek");
     bubble.hidden = false;
-    bubble.textContent = clock(at);
-    bubble.style.left = Math.min(bar.clientWidth - 24, Math.max(24, frac * bar.clientWidth)) + "px";
+    pcPreviewUpdate(at, frac * bar.clientWidth);
     clearTimeout(tipTimer);
-    tipTimer = setTimeout(() => { if (!$("pcSeek").classList.contains("drag")) bubble.hidden = true; }, 900);
+    tipTimer = setTimeout(() => { if (!$("pcSeek").classList.contains("drag")) { bubble.hidden = true; pcPreviewHideImg(); } }, 900);
   });
 }
 
@@ -5614,11 +5726,11 @@ function pcActive() {
     return Math.min(1, Math.max(0, (event.clientX - r.left) / r.width)) * (watching ? watching.duration || 0 : 0);
   };
   const showTip = (event) => {
-    if (!watching || !watching.duration || !watching.seekable) { tip.hidden = true; return; }
+    if (!watching || !watching.duration || !watching.seekable) { tip.hidden = true; pcPreviewHideImg(); return; }
     const r = bar.getBoundingClientRect();
+    const xPos = Math.min(r.width, Math.max(0, event.clientX - r.left));
     tip.hidden = false;
-    tip.textContent = clock(at(event));
-    tip.style.left = Math.min(r.width - 24, Math.max(24, event.clientX - r.left)) + "px";
+    pcPreviewUpdate(at(event), xPos);
   };
   bar.addEventListener("pointerdown", (event) => {
     if (!watching || !watching.seekable || !watching.duration || event.button > 0) return;
@@ -5641,6 +5753,7 @@ function pcActive() {
     drag = false;
     bar.classList.remove("drag");
     tip.hidden = true;
+    clearTimeout(pcPreviewTimer); pcPreviewWant = ""; pcPreviewHideImg();
     if (!watching) return;
     const prev = watching.preview;
     const raw = cancel ? null : at(event);
@@ -5654,7 +5767,7 @@ function pcActive() {
   bar.addEventListener("pointerup", (event) => end(event, false));
   bar.addEventListener("pointercancel", (event) => end(event, true));
   bar.addEventListener("lostpointercapture", (event) => { if (drag) end(event, false); });
-  bar.addEventListener("pointerleave", () => { if (!drag) tip.hidden = true; });
+  bar.addEventListener("pointerleave", () => { if (!drag) { tip.hidden = true; clearTimeout(pcPreviewTimer); pcPreviewWant = ""; pcPreviewHideImg(); } });
   bar.addEventListener("keydown", (event) => {
     if (!watching || !watching.seekable) return;
     if (event.key === "Home") { event.preventDefault(); event.stopPropagation(); pcSeek(0); }
@@ -12886,6 +12999,7 @@ function openCNSheet(item) {
           ${secondaryBrowserBtn}
           ${nativeBtn}
           <button type="button" class="btn sm" data-cn-fav="${esc(item.id)}">${ic("star", 15)}${faved ? "取消收藏" : "收藏视频"}</button>
+          <button type="button" class="btn sm" data-cn-pl="${esc(item.id)}">${ic("list", 15)}+ 片单</button>
           <button type="button" class="btn sm${liked ? " liked" : ""}" data-cn-like="${esc(item.id)}">${liked ? "已点赞" : "点赞"}</button>
         </div>
       </div>
@@ -13092,6 +13206,19 @@ document.addEventListener("click", (event) => {
         if (!$("cnSheet").hidden) openCNSheet(it);
         if (isCNSite(route) && cn[route].tab === "fav") renderCNPage(route);
       });
+    }
+    return;
+  }
+  const plBtn = event.target.closest("[data-cn-pl]");
+  if (plBtn) {
+    const it = cnItemCache.get(plBtn.dataset.cnPl);
+    const p = it && cnPlayPayload(it, 0);
+    if (p) {
+      openPlaylistPicker(plCanonical({
+        source: p.site, id: p.id, title: it.title || p.title, subtitle: cnPlatLabel(p.site),
+        art: p.art ? { url: p.art, ratio: "poster" } : undefined,
+        play: p.play, url: p.url,
+      }));
     }
     return;
   }
@@ -13656,7 +13783,326 @@ if ($("pansouBox")) {
   });
 }
 
-const LIB_TABS = [["local", "我的片库", "lib"], ["pansou", "网盘找片", "search"], ["web", "网址片源", "link"], ["history", "历史", "hist"], ["favs", "收藏", "star"], ["douban", "豆瓣", "star"]];
+// ---- 跨平台自定义片单（#10，对接 server/relay/playlists.py） ----
+const PL_SITE_LABELS = {
+  library: "片库", bilibili: "B 站", youtube: "YouTube",
+  qq: "腾讯视频", youku: "优酷", iqiyi: "爱奇艺", mgtv: "芒果 TV",
+  web: "网址", cast: "投屏",
+};
+const plSiteLabel = (s) => PL_SITE_LABELS[String(s || "").toLowerCase()] || String(s || "视频");
+function plCanonical(x) {
+  if (!x || typeof x !== "object") return null;
+  const play = x.play && typeof x.play === "object" ? x.play : null;
+  let site = String(x.source || (play && play.site) || (play && play.kind) || "").toLowerCase();
+  if (site === "feed" || site === "history") site = String((play && play.site) || "").toLowerCase();
+  if (site === "cnplat") site = String((play && play.site) || "").toLowerCase();
+  if (!PL_SITE_LABELS[site]) return null;
+  let rawId = String((play && (play.id || play.item || play.url)) || x.id || x.url || "").trim();
+  if (!rawId) return null;
+  const safeId = rawId.slice(0, 175).replace(/[^A-Za-z0-9:_./=%?-]/g, "_");
+  const key = `${site}:${safeId}`.slice(0, 200);
+  const art = (x.art && typeof x.art === "object" ? x.art.url : (typeof x.art === "string" ? x.art : "")) || "";
+  const ratio = (x.art && typeof x.art === "object" ? x.art.ratio : x.ratio) || "";
+  return {
+    key,
+    site,
+    title: String(x.title || "").trim().slice(0, 120) || "未命名视频",
+    subtitle: String(x.subtitle || "").trim().slice(0, 160),
+    art: String(art || "").trim(),
+    ratio: (ratio === "wide" || ratio === "poster" || ratio === "square") ? ratio : "",
+    duration: Number(x.duration || 0) > 0 ? Math.round(Number(x.duration)) : 0,
+    play: play || { kind: site === "library" ? "library" : "feed", site, id: rawId },
+    open: x.open && typeof x.open === "object" ? x.open : null,
+    url: String(x.url || (play && play.url) || "").trim(),
+  };
+}
+function plReorderKeys(items, index, delta) {
+  const keys = (items || []).map((it) => it.key);
+  const next = index + delta;
+  if (index < 0 || index >= keys.length || next < 0 || next >= keys.length) return keys;
+  const tmp = keys[index];
+  keys[index] = keys[next];
+  keys[next] = tmp;
+  return keys;
+}
+const plState = { list: [], loaded: false, busy: false, at: 0, error: "", activeId: "", creating: false, editing: false, pickItem: null };
+async function loadPlaylists(force) {
+  if (plState.busy) return;
+  if (!force && plState.loaded && Date.now() - plState.at < 8000) {
+    if (route === "lib" && libTab === "playlists") renderPlaylists();
+    return;
+  }
+  plState.busy = true;
+  plState.error = "";
+  if (route === "lib" && libTab === "playlists" && !plState.loaded) renderPlaylists();
+  try {
+    const ans = await call("GET", "api/playlists");
+    plState.busy = false;
+    if (!ans || !ans.ok) {
+      plState.error = (ans && ans.error) || "读取片单失败";
+    } else {
+      plState.list = Array.isArray(ans.playlists) ? ans.playlists : [];
+      plState.loaded = true;
+      plState.at = Date.now();
+    }
+  } catch (error) {
+    plState.busy = false;
+    if (error instanceof SignedOut) { signedOut(); return; }
+    plState.error = "网络不通";
+  }
+  if (route === "lib" && libTab === "playlists") renderPlaylists();
+  if ($("plSheet") && !$("plSheet").hidden && plState.pickItem) renderPlaylistPicker();
+}
+function openPlaylists() {
+  renderPlaylists();
+  loadPlaylists(false);
+}
+function plCoverHTML(covers) {
+  const cs = (covers || []).filter(Boolean).slice(0, 4);
+  if (!cs.length) return `<div class="pl-cover"><span class="pl-ph">${ic("list", 30)}</span></div>`;
+  const cls = cs.length === 1 ? " n1" : cs.length === 2 ? " n2" : "";
+  return `<div class="pl-cover${cls}">${cs.map((u) => `<img src="${esc(u)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`).join("")}</div>`;
+}
+function plPlayItem(it, queueAfter) {
+  if (!it) return;
+  const playObj = it.play && typeof it.play === "object" ? it.play : null;
+  if (playObj && playObj.kind === "cnplat") {
+    playCNItem({
+      id: "pl:" + it.key,
+      raw_id: playObj.id || it.key,
+      site: it.site,
+      title: it.title,
+      subtitle: it.subtitle,
+      art: it.art,
+      url: it.url || playObj.url || "",
+      episodes: [],
+    }, 0, canCastCNToPc() ? "pc_cn" : "official");
+    return;
+  }
+  if (!playObj) { toast("该条目缺少播放信息", true); return; }
+  if (Array.isArray(queueAfter) && queueAfter.length) {
+    playCtx.list = queueAfter.map((q) => ({
+      id: "pl:" + q.key, title: q.title, subtitle: q.subtitle || plSiteLabel(q.site),
+      art: q.art ? { url: q.art, ratio: q.ratio || "wide" } : undefined,
+      play: q.play,
+    }));
+    playCtx.current = playCtx.list[0];
+  }
+  play(playObj, null, it.title, it.art || "");
+}
+function renderPlaylists() {
+  const box = $("plBox");
+  if (!box || route !== "lib" || libTab !== "playlists") return;
+  if (plState.busy && !plState.loaded) { box.innerHTML = `<p class="hint">正在加载片单…</p>`; return; }
+  if (plState.error && !plState.loaded) {
+    box.innerHTML = `<p class="hint bad">${esc(plState.error)}</p><button type="button" class="ghost sm" data-pl-refresh="1">重试</button>`;
+    return;
+  }
+  const active = plState.activeId ? plState.list.find((p) => p.id === plState.activeId) : null;
+  if (active) {
+    const items = active.items || [];
+    const editForm = plState.editing ? `<form class="pl-form" id="plEditForm" autocomplete="off">
+      <input type="text" name="name" class="field" maxlength="60" required value="${esc(active.name)}" placeholder="片单名称">
+      <textarea name="desc" class="field" maxlength="200" rows="2" placeholder="简介（可选）">${esc(active.desc || "")}</textarea>
+      <div class="inline"><button type="submit" class="btn pri sm">保存</button><button type="button" class="ghost sm" data-pl-edit="0">取消</button></div>
+    </form>` : "";
+    const rows = items.length ? items.map((it, idx) => {
+      const thumb = it.art ? `<img src="${esc(it.art)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : "";
+      const sub = [it.subtitle, it.duration > 0 ? clock(it.duration) : ""].filter(Boolean).join(" · ");
+      return `<div class="pl-row">
+        <button type="button" class="pl-row-play" data-pl-play="${idx}">
+          <span class="pl-row-art">${thumb}</span>
+          <span class="pl-row-tx"><b>${esc(it.title)}</b><small><span class="pl-badge">${esc(plSiteLabel(it.site))}</span>${esc(sub || "点击播放")}</small></span>
+        </button>
+        <div class="pl-row-acts">
+          <button type="button" class="ghost sm" data-pl-move="${idx}" data-pl-dir="-1"${idx === 0 ? " disabled" : ""} title="上移" aria-label="上移">↑</button>
+          <button type="button" class="ghost sm" data-pl-move="${idx}" data-pl-dir="1"${idx === items.length - 1 ? " disabled" : ""} title="下移" aria-label="下移">↓</button>
+          <button type="button" class="ghost sm red" data-pl-rm="${esc(it.key)}" title="移出片单" aria-label="移出片单">移除</button>
+        </div>
+      </div>`;
+    }).join("") : `<div class="fav-empty"><b>片单还是空的</b>在任意视频卡片上右键或点击「+ 片单」即可跨平台收录到这里。</div>`;
+    box.innerHTML = `<div class="pl-head">
+      <div class="pl-head-l">
+        <button type="button" class="ghost sm" data-pl-back="1">${ic("back", 16)}全部片单</button>
+        <h2>${esc(active.name)}</h2>
+        <span class="hint">${items.length} 条${active.desc ? " · " + esc(active.desc) : ""}</span>
+      </div>
+      <div class="inline">
+        ${items.length ? `<button type="button" class="btn pri sm" data-pl-playall="1">${ic("play", 15)}全部连播</button>` : ""}
+        <button type="button" class="ghost sm" data-pl-edit="${plState.editing ? "0" : "1"}">编辑</button>
+        <button type="button" class="ghost sm red" data-pl-del="${esc(active.id)}">删除片单</button>
+      </div>
+    </div>${editForm}<div class="pl-items">${rows}</div>`;
+    return;
+  }
+  const createForm = plState.creating ? `<form class="pl-form" id="plCreateForm" autocomplete="off">
+    <input type="text" name="name" class="field" maxlength="60" required placeholder="片单名称（例如：周末必看、学习收藏）">
+    <textarea name="desc" class="field" maxlength="200" rows="2" placeholder="简介（可选）"></textarea>
+    <div class="inline"><button type="submit" class="btn pri sm">创建</button><button type="button" class="ghost sm" data-pl-create="0">取消</button></div>
+  </form>` : "";
+  const cards = plState.list.length ? `<div class="pl-grid">${plState.list.map((p) => {
+    const sub = [p.count + " 条", p.updated_at ? ago(p.updated_at) : ""].filter(Boolean).join(" · ");
+    return `<button type="button" class="pl-card" data-pl-open="${esc(p.id)}">${plCoverHTML(p.covers)}<b>${esc(p.name)}</b><small>${esc(p.desc || sub)}</small></button>`;
+  }).join("")}</div>` : `<div class="fav-empty"><b>还没有自定义片单</b>点击「新建片单」，把片库、B 站、YouTube、腾讯/优酷/爱奇艺/芒果 TV 的内容编排在一起。</div>`;
+  box.innerHTML = `<div class="pl-head">
+    <div class="pl-head-l"><h2>我的片单</h2><span class="hint">${plState.list.length} 个片单</span></div>
+    <div class="inline">
+      <button type="button" class="btn pri sm" data-pl-create="${plState.creating ? "0" : "1"}">${ic("plus", 15)}新建片单</button>
+      <button type="button" class="ghost sm" data-pl-refresh="1">刷新</button>
+    </div>
+  </div>${createForm}${cards}`;
+}
+function openPlaylistPicker(item) {
+  if (!item) return;
+  plState.pickItem = item;
+  const sheet = $("plSheet");
+  if (!sheet) return;
+  $("plSheetTitle").textContent = "加入片单";
+  $("plSheetSub").textContent = item.title || "";
+  openSheet(sheet);
+  renderPlaylistPicker();
+  if (!plState.loaded) loadPlaylists(false);
+}
+function renderPlaylistPicker() {
+  const body = $("plSheetBody"), item = plState.pickItem;
+  if (!body || !item) return;
+  if (plState.busy && !plState.loaded) { body.innerHTML = `<p class="hint">正在加载片单…</p>`; return; }
+  const rows = plState.list.length ? `<div class="pl-pick-list">${plState.list.map((p) => {
+    const has = (p.items || []).some((x) => x.key === item.key);
+    return `<button type="button" class="pl-pick-btn" data-pl-add="${esc(p.id)}"${has ? " disabled" : ""}><b>${esc(p.name)}</b><small>${has ? "已收录" : p.count + " 条"}</small></button>`;
+  }).join("")}</div>` : `<p class="hint" style="margin-bottom:10px">还没有片单，在下方直接新建并加入。</p>`;
+  body.innerHTML = `${rows}<form class="pl-quick" id="plQuickForm" autocomplete="off"><input type="text" name="name" class="field" maxlength="60" required placeholder="新建片单名称并立即加入"><button type="submit" class="btn pri sm">新建并加入</button></form>`;
+}
+function plReplaceLocal(updated) {
+  if (!updated || !updated.id) return;
+  const idx = plState.list.findIndex((p) => p.id === updated.id);
+  if (idx >= 0) plState.list[idx] = updated;
+  else plState.list.unshift(updated);
+}
+if ($("plBox")) {
+  $("plBox").addEventListener("click", async (event) => {
+    const t = event.target.closest("button");
+    if (!t) return;
+    const ds = t.dataset;
+    if (ds.plRefresh) { loadPlaylists(true); return; }
+    if (ds.plCreate !== undefined) { plState.creating = ds.plCreate === "1"; renderPlaylists(); return; }
+    if (ds.plOpen) { plState.activeId = ds.plOpen; plState.editing = false; renderPlaylists(); return; }
+    if (ds.plBack) { plState.activeId = ""; plState.editing = false; renderPlaylists(); return; }
+    if (ds.plEdit !== undefined) { plState.editing = ds.plEdit === "1"; renderPlaylists(); return; }
+    const active = plState.list.find((p) => p.id === plState.activeId);
+    if (ds.plDel) {
+      if (t.dataset.sure !== "1") {
+        t.dataset.sure = "1"; t.textContent = "确定删除？";
+        setTimeout(() => { if (t.isConnected) { t.dataset.sure = ""; t.textContent = "删除片单"; } }, 4000);
+        return;
+      }
+      try {
+        const ans = await call("POST", "api/playlists/delete", { id: ds.plDel });
+        if (ans && ans.ok) {
+          plState.list = plState.list.filter((p) => p.id !== ds.plDel);
+          plState.activeId = ""; plState.editing = false;
+          toast("已删除片单");
+          renderPlaylists();
+        } else toast((ans && ans.error) || "删除失败", true);
+      } catch (_) { toast("网络不通", true); }
+      return;
+    }
+    if (ds.plPlayall && active && (active.items || []).length) {
+      const queueable = active.items.filter((x) => x.play && x.play.kind !== "cnplat");
+      plPlayItem(active.items[0], queueable.length ? queueable : null);
+      return;
+    }
+    if (ds.plPlay !== undefined && active) {
+      const idx = Number(ds.plPlay);
+      const it = (active.items || [])[idx];
+      if (it) {
+        const rest = active.items.slice(idx).filter((x) => x.play && x.play.kind !== "cnplat");
+        plPlayItem(it, rest.length ? rest : null);
+      }
+      return;
+    }
+    if (ds.plMove !== undefined && active) {
+      const idx = Number(ds.plMove), dir = Number(ds.plDir || 0);
+      const keys = plReorderKeys(active.items, idx, dir);
+      try {
+        const ans = await call("POST", "api/playlists/reorder", { id: active.id, keys });
+        if (ans && ans.ok && ans.playlist) { plReplaceLocal(ans.playlist); renderPlaylists(); }
+        else toast((ans && ans.error) || "排序失败", true);
+      } catch (_) { toast("网络不通", true); }
+      return;
+    }
+    if (ds.plRm && active) {
+      try {
+        const ans = await call("POST", "api/playlists/remove", { id: active.id, key: ds.plRm });
+        if (ans && ans.ok && ans.playlist) { plReplaceLocal(ans.playlist); toast("已移出片单"); renderPlaylists(); }
+        else toast((ans && ans.error) || "移除失败", true);
+      } catch (_) { toast("网络不通", true); }
+    }
+  });
+  $("plBox").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.target, fd = new FormData(form);
+    const name = String(fd.get("name") || "").trim(), desc = String(fd.get("desc") || "").trim();
+    if (!name) return;
+    if (form.id === "plCreateForm") {
+      try {
+        const ans = await call("POST", "api/playlists/create", { name, desc });
+        if (ans && ans.ok && ans.playlist) {
+          plReplaceLocal(ans.playlist);
+          plState.creating = false;
+          toast("已创建片单「" + ans.playlist.name + "」");
+          renderPlaylists();
+        } else toast((ans && ans.error) || "创建失败", true);
+      } catch (_) { toast("网络不通", true); }
+    } else if (form.id === "plEditForm" && plState.activeId) {
+      try {
+        const ans = await call("POST", "api/playlists/update", { id: plState.activeId, name, desc });
+        if (ans && ans.ok && ans.playlist) {
+          plReplaceLocal(ans.playlist);
+          plState.editing = false;
+          toast("已保存修改");
+          renderPlaylists();
+        } else toast((ans && ans.error) || "保存失败", true);
+      } catch (_) { toast("网络不通", true); }
+    }
+  });
+}
+if ($("plSheetBody")) {
+  $("plSheetBody").addEventListener("click", async (event) => {
+    const btn = event.target.closest("[data-pl-add]");
+    if (!btn || !plState.pickItem) return;
+    const pid = btn.dataset.plAdd;
+    btn.disabled = true;
+    try {
+      const ans = await call("POST", "api/playlists/add", { id: pid, item: plState.pickItem });
+      if (ans && ans.ok && ans.playlist) {
+        plReplaceLocal(ans.playlist);
+        toast(ans.already ? "已经在「" + ans.playlist.name + "」里了" : "已加入「" + ans.playlist.name + "」");
+        closeSheets(true);
+        if (route === "lib" && libTab === "playlists") renderPlaylists();
+      } else { btn.disabled = false; toast((ans && ans.error) || "加入失败", true); }
+    } catch (_) { btn.disabled = false; toast("网络不通", true); }
+  });
+  $("plSheetBody").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (event.target.id !== "plQuickForm" || !plState.pickItem) return;
+    const name = String(new FormData(event.target).get("name") || "").trim();
+    if (!name) return;
+    try {
+      const made = await call("POST", "api/playlists/create", { name });
+      if (!made || !made.ok || !made.playlist) { toast((made && made.error) || "创建失败", true); return; }
+      const added = await call("POST", "api/playlists/add", { id: made.playlist.id, item: plState.pickItem });
+      if (added && added.ok && added.playlist) {
+        plReplaceLocal(added.playlist);
+        toast("已创建并加入「" + added.playlist.name + "」");
+        closeSheets(true);
+        if (route === "lib" && libTab === "playlists") renderPlaylists();
+      } else toast((added && added.error) || "加入失败", true);
+    } catch (_) { toast("网络不通", true); }
+  });
+}
+
+const LIB_TABS = [["local", "我的片库", "lib"], ["pansou", "网盘找片", "search"], ["web", "网址片源", "link"], ["history", "历史", "hist"], ["favs", "收藏", "star"], ["playlists", "片单", "list"], ["douban", "豆瓣", "star"]];
 const HIST_KINDS = [["all", "全部"], ["video", "视频"], ["pgc", "剧集·番剧"], ["yt", "YouTube"], ["lib", "片库"]];
 // ---- 片库播放历史的几个纯函数（tests/console_libhist_test.mjs 截出这一段单独测）----
 // 片库的一行 → 「历史」那样的一条（histRow 画）：标题「X医生 · 第 2 季 第 5 集」（片库里这部剧不止一季才写第几季），
@@ -13703,6 +14149,7 @@ function libNav() {
   if (cur === "history") { renderHist(); loadHist(false); loadLibHist(false); }
   if (cur === "pansou") { openPanSou(); }
   if (cur === "favs") { openFavs(); }
+  if (cur === "playlists") { openPlaylists(); }
   if (cur === "web") { webOpen(); loadWebLib(false); }
   if (cur === "local") {
     renderLib(); loadLib(false); loadDrive();
@@ -13995,7 +14442,10 @@ const lib = { data: null, busy: false, at: 0, q: "", show: "", item: "", season:
               browse: { source: "", dir: "", sort: "recent", data: null, busy: false, error: "" },
               recent: { items: null, busy: false, error: "", at: 0 },
               dirPick: null,
-              batch: { on: false, ids: new Set(), show: "", season: "1", startEp: "1", busy: false } };
+              batch: { on: false, ids: new Set(), show: "", season: "1", startEp: "1", busy: false },
+              detailsCache: new Map(), detailsOpen: {},
+              dup: { data: null, busy: false, error: "" },
+              artPending: null };
 async function loadLibDirs(sid, relDir) {
   const dp = lib.dirPick || { sid, name: "", dir: "", breadcrumbs: [], dirs: [], selected: new Set(), busy: false, saving: false, error: "" };
   dp.sid = sid;
@@ -14426,27 +14876,34 @@ function libInfoHTML(o, playHTML) {
   const acts = o.pending ? "" : admin && online ? (m
     ? `<button class="ghost sm" data-libmatch="${esc(o.key)}">改匹配</button><button class="ghost sm" data-librefresh="${esc(o.key)}">重新取资料</button><button class="ghost sm red" data-libunmatch="${esc(o.key)}">不匹配</button>`
     : `<button class="btn sm" data-libmatch="${esc(o.key)}">${libTmdb() ? "手动匹配" : "匹配豆瓣"}</button><button class="ghost sm" data-librefresh="${esc(o.key)}">自动找一次</button>${!libTmdb() ? `<button class="ghost sm" type="button" data-libtmdb="${lib.tmdbForm ? "0" : "1"}">配置 TMDB</button>` : ""}`) : "";
+  const artBtns = admin && o.key && !o.pending
+    ? `<button class="ghost sm" type="button" data-libart-up="${esc(o.key)}" data-libart-slot="poster">上传海报</button><button class="ghost sm" type="button" data-libart-up="${esc(o.key)}" data-libart-slot="backdrop">上传背景</button>${(o.custom_poster || o.custom_backdrop) ? `<button class="ghost sm red" type="button" data-libart-del="${esc(o.key)}" data-libart-slot="all">恢复默认图</button>` : ""}`
+    : "";
+  const plBtn = o.id && !o.pending && (!o.episodes || !o.episodes.length)
+    ? `<button class="ghost sm" type="button" data-libpl="${esc(o.id)}">${ic("list", 14)}+ 片单</button>`
+    : "";
   const plot = m && m.plot ? m.plot : o.plot || "";
   const matchBox = lib.match && lib.match.key === o.key ? libMatchHTML() : "";
   const tmdbBox = admin && online && lib.tmdbForm ? `<div class="lformbox">${libTmdbHTML()}</div>` : "";
+  const techBox = o.techHTML || "";
   const box = matchBox + tmdbBox;
-  return infoHTML({ title: o.title, art: o.art, orig: m && m.original && m.original !== o.title ? m.original : "",
+  return infoHTML({ title: o.title, art: o.art, backdrop: o.backdrop || "", orig: m && m.original && m.original !== o.title ? m.original : "",
                     facts: facts.map((f) => /^<(b|span) /.test(String(f)) ? f : esc(f)),
                     people: m ? people("导演", m.directors) + people("主演", (m.actors || []).slice(0, 5)) : "",
-                    plot, more: lib.more, moreKey: "libmore", state, acts: (playHTML || "") + acts, box });
+                    plot, more: lib.more, moreKey: "libmore", state, acts: (playHTML || "") + plBtn + acts + artBtns, extra: techBox, box });
 }
 // 资料页的头，片库、剧集、UP 主三处共用一个样子：左边海报（UP 主是圆头像），右边标题、原名、一行事实（已经转义好的
 // HTML）、人、简介（三行以上折起来，moreKey 是「展开」按钮的 data-…）、看到哪儿的进度线、提示、按钮。
 function infoHTML(o) {
-  const pr = o.progress;
-  return `<div class="linfo${o.round ? " round" : ""}"><span class="lpost">${o.round ? avatarSVG(o.title, 200) : art(o.title, "p", { title: o.title })}${imgTag(o.art)}</span>
+  const pr = o.progress, bg = o.backdrop ? `<div class="linfo-bg" style="background-image:url('${esc(o.backdrop)}')" aria-hidden="true"></div>` : "";
+  return `<div class="linfo${o.round ? " round" : ""}${o.backdrop ? " has-backdrop" : ""}">${bg}<span class="lpost">${o.round ? avatarSVG(o.title, 200) : art(o.title, "p", { title: o.title })}${imgTag(o.art)}</span>
     <div class="linx"><h2>${esc(o.title)}</h2>${o.orig ? `<p class="lorig">${esc(o.orig)}</p>` : ""}
     ${o.facts && o.facts.length ? `<p class="lfacts">${o.facts.join('<i aria-hidden="true">·</i>')}</p>` : ""}
     ${o.people || ""}
     ${o.plot ? `<p class="lplot${o.more ? " open" : ""}">${esc(o.plot)}</p>${o.plot.length > 24 ? `<button class="lmore" data-${o.moreKey}="1" aria-expanded="${!!o.more}">${o.more ? "收起" : "展开"}</button>` : ""}` : ""}
     ${pr ? `<div class="dprog"><span class="dbar" aria-hidden="true"><i style="width:${(Math.min(1, Math.max(0, pr.pct)) * 100).toFixed(1)}%"></i></span><small>${esc(pr.text)}</small></div>` : ""}
     ${o.state ? `<p class="hint lstate">${esc(o.state)}</p>` : ""}
-    ${o.acts ? `<div class="inline lacts">${o.acts}</div>` : ""}${o.box || ""}</div></div>`;
+    ${o.acts ? `<div class="inline lacts">${o.acts}</div>` : ""}${o.extra || ""}${o.box || ""}</div></div>`;
 }
 function libMatchHTML() {
   const M = lib.match, both = libTmdb();
@@ -14506,7 +14963,9 @@ function libEpisode(c) {
   const list = open ? `<div class="lvers" role="group" aria-label="${esc(c.title)}的版本">${vs.map((v) => {
     const vid = reg({ id: "lib:" + v.id, title: v.show + " " + v.title, subtitle: v.show, art: { url: v.art, ratio: "wide" },
                       play: { kind: "library", id: v.id, playable: v.playable } });
-    return `<button class="lver${v.playable ? "" : " dead"}" data-play="${esc(vid)}" data-k="lvp-${esc(v.id)}" title="${esc((v.folder ? v.folder + "/" : "") + v.file)}"><b>${esc(libVersionLabel(v))}</b><small>${esc([v.file, v.playable ? "" : "放不了", libCached(v)].filter(Boolean).join(" · "))}</small></button>`;
+    const tOpen = !!lib.detailsOpen[v.id];
+    const tPanel = tOpen ? `<div class="ltech-inline">${libTechHTML(v.id, true)}</div>` : "";
+    return `<div class="lver-wrap"><div class="lver-head"><button class="lver${v.playable ? "" : " dead"}" data-play="${esc(vid)}" data-k="lvp-${esc(v.id)}" title="${esc((v.folder ? v.folder + "/" : "") + v.file)}"><b>${esc(libVersionLabel(v))}</b><small>${esc([v.file, v.playable ? "" : "放不了", libCached(v)].filter(Boolean).join(" · "))}</small></button><button type="button" class="ghost sm lver-tech" data-libtech="${esc(v.id)}" aria-expanded="${tOpen}">详情</button></div>${tPanel}</div>`;
   }).join("")}</div>` : "";
   if (!verBtn && !thumb) return row;
   return `<div class="lerow">${row}${verBtn}${thumb}</div>${list}`;
@@ -14863,6 +15322,103 @@ function libRecentHTML() {
     return `<div class="lfile"><span class="lfthumb">${thumb}</span><span class="lftx"><b title="${esc(x.file || x.title)}">${esc(head)}</b><small>${esc(meta)}</small></span><span class="lfacts">${playBtn}${jump}${dirBtn}</span></div>`;
   }).join("")}</div>`;
 }
+async function loadLibDetails(iid) {
+  if (!iid || !/^[0-9a-f]{16}$/.test(iid)) return;
+  const cached = lib.detailsCache.get(iid);
+  if (cached && (cached.loading || cached.data)) return;
+  lib.detailsCache.set(iid, { loading: true, data: null, error: "" });
+  try {
+    const ans = await call("GET", "api/library/details/" + iid);
+    if (ans && ans.ok) lib.detailsCache.set(iid, { loading: false, data: ans, error: "" });
+    else lib.detailsCache.set(iid, { loading: false, data: null, error: (ans && ans.error) || "读取失败" });
+  } catch (error) {
+    if (error instanceof SignedOut) { signedOut(); return; }
+    lib.detailsCache.set(iid, { loading: false, data: null, error: "网络不通" });
+  }
+  if (route === "lib" && libTab === "local") renderLib();
+}
+function libTechHTML(iid, forceOpen) {
+  const entry = lib.detailsCache.get(iid);
+  const open = !!forceOpen || !!lib.detailsOpen[iid];
+  if (!entry) return `<div class="ltech-wrap"><div class="ltech-badges"><button type="button" class="ghost sm ltech-toggle" data-libtech="${esc(iid)}">媒体技术详情</button></div></div>`;
+  if (entry.loading) return `<div class="ltech-wrap"><p class="hint">正在读取媒体信息…</p></div>`;
+  if (!entry.data) return `<div class="ltech-wrap"><p class="hint">${esc(entry.error || "暂无媒体信息")}</p></div>`;
+  const d = entry.data, v = d.video || {}, badges = mediaTechBadges(d);
+  const badgeHTML = badges.map((b) => `<span class="ltech-pill${b.cls ? " " + b.cls : ""}">${esc(b.text)}</span>`).join("");
+  let panel = "";
+  if (open) {
+    const resStr = v.width && v.height ? `${v.width}×${v.height}${v.resolution ? " (" + v.resolution + ")" : ""}` : (v.resolution || "—");
+    const vidStr = [v.codec ? String(v.codec).toUpperCase() : "", v.profile || "", v.pix_fmt || "", v.bit_depth ? v.bit_depth + "-bit" : ""].filter(Boolean).join(" · ") || "—";
+    const brStr = d.bitrate > 0 ? (d.bitrate_estimated ? "≈" : "") + formatBitrate(d.bitrate) : "—";
+    const rows = [
+      ["分辨率", resStr],
+      ["视频编码", vidStr],
+      ["动态范围", v.hdr || "SDR"],
+      ["帧率", v.fps ? v.fps + " fps" : "—"],
+      ["总码率", brStr],
+      ["文件体积", formatBytes(d.size)],
+      ["时长", d.duration > 0 ? clock(d.duration) : "—"],
+      ["来源", d.source || "—"],
+    ];
+    const auds = (d.audios || []).length
+      ? `<ul class="ltech-list">${(d.audios || []).map((a, idx) => `<li><b>音轨 ${idx + 1}</b><span>${esc([a.label, a.bitrate ? formatBitrate(a.bitrate) : "", a.default ? "默认" : ""].filter(Boolean).join(" · "))}</span></li>`).join("")}</ul>`
+      : "";
+    const subs = (d.subtitles || []).length
+      ? `<ul class="ltech-list">${(d.subtitles || []).map((s, idx) => `<li><b>字幕 ${idx + 1}</b><span>${esc([s.label, s.source === "sidecar" ? "外挂" : "内封"].filter(Boolean).join(" · "))}</span></li>`).join("")}</ul>`
+      : "";
+    panel = `<div class="ltech-panel"><dl class="ltech-grid">${rows.map(([k, val]) => `<div><dt>${esc(k)}</dt><dd>${esc(val)}</dd></div>`).join("")}</dl>${auds}${subs}<p class="ltech-path">${esc((d.folder ? d.folder + "/" : "") + (d.file || d.path || ""))}</p></div>`;
+  }
+  const toggleBtn = forceOpen ? "" : `<button type="button" class="ghost sm ltech-toggle" data-libtech="${esc(iid)}" aria-expanded="${open}">${open ? "收起详情" : "媒体详情"}</button>`;
+  return `<div class="ltech-wrap">${forceOpen ? "" : `<div class="ltech-badges">${badgeHTML}${toggleBtn}</div>`}${panel}</div>`;
+}
+async function loadLibDuplicates(force) {
+  if (lib.dup.busy) return;
+  if (!force && lib.dup.data) { renderLib(); return; }
+  lib.dup.busy = true;
+  lib.dup.error = "";
+  renderLib();
+  try {
+    const ans = await call("GET", "api/library/duplicates");
+    lib.dup.busy = false;
+    if (!ans || !ans.ok) lib.dup.error = (ans && ans.error) || "读取重复列表失败";
+    else lib.dup.data = ans;
+  } catch (error) {
+    lib.dup.busy = false;
+    if (error instanceof SignedOut) { signedOut(); return; }
+    lib.dup.error = "网络不通";
+  }
+  if (route === "lib" && libTab === "local") renderLib();
+}
+function libDuplicatesHTML() {
+  if (lib.dup.busy) return `<p class="hint">正在检测重复视频…</p>`;
+  if (lib.dup.error) return `<p class="hint bad">${esc(lib.dup.error)}</p><button type="button" class="ghost sm" data-libduprefresh="1">重试</button>`;
+  const d = lib.dup.data;
+  if (!d) return `<p class="hint">正在加载…</p>`;
+  const admin = !!d.admin;
+  if (!d.groups || !d.groups.length) {
+    return `<div class="ldup-sum"><b>未发现重复视频，片库很干净</b><button type="button" class="ghost sm" data-libduprefresh="1">重新检测</button></div>`;
+  }
+  const sum = `<div class="ldup-sum"><b>共 ${d.total_groups} 组重复 · ${d.total_extra_files} 个冗余文件 · 可释放 ${esc(formatBytes(d.reclaimable_bytes))}</b><button type="button" class="ghost sm" data-libduprefresh="1">重新检测</button></div>`;
+  const body = d.groups.map((g) => {
+    const sub = [g.kind === "movie" ? "电影" : g.kind === "episode" ? "剧集" : "视频", g.year || "", g.season != null && g.episode != null ? `S${String(g.season).padStart(2, "0")}E${String(g.episode).padStart(2, "0")}` : "", `可释放 ${formatBytes(g.reclaimable_bytes)}`].filter(Boolean).join(" · ");
+    const cards = (g.items || []).map((it) => {
+      const meta = [it.resolution || "", (it.ext || "").toUpperCase(), formatBytes(it.size), it.source || "", it.playable ? "" : "放不了"].filter(Boolean).join(" · ");
+      const act = it.can_trash && admin
+        ? `<button type="button" class="ghost sm red" data-libtrash="${esc(it.id)}">移到废纸篓</button>`
+        : it.can_trash ? `<span class="hint">需管理员清理</span>` : `<span class="hint">网盘文件请到网盘清理</span>`;
+      return `<div class="ldup-card${it.recommended_keep ? " keep" : ""}"><div class="ldup-ctop"><b>${esc(it.title || it.file)}</b>${it.recommended_keep ? `<span class="ldup-keep">推荐保留</span>` : ""}</div><div class="ldup-meta">${esc(meta)}</div><div class="ldup-file">${esc((it.folder ? it.folder + "/" : "") + (it.file || it.path || ""))}</div><div class="ldup-acts">${act}</div></div>`;
+    }).join("");
+    return `<section class="ldup-group"><div class="ldup-ghead"><h3>${esc(g.title)}</h3><small class="hint">${esc(sub)}</small></div><div class="ldup-items">${cards}</div></section>`;
+  }).join("");
+  return sum + body;
+}
+function triggerLibArtUpload(key, slot) {
+  const inp = $("libArtFile");
+  if (!inp || !key) return;
+  lib.artPending = { key, slot };
+  inp.value = "";
+  inp.click();
+}
 let lastLibView = "";
 function renderLib() {
   if (route !== "lib" || libTab !== "local") return;
@@ -14889,7 +15445,11 @@ function renderLib() {
       if (rows.length) {
         const row = libSeason(show);
         const eps = show.episodes.filter((e) => (e.season || 1) === row.n);
-        o += libInfoHTML(Object.assign({}, show, { key: row.key, meta: row.meta, art: row.art || show.art, title: row.title || show.title + " 第 " + row.n + " 季",
+        o += libInfoHTML(Object.assign({}, show, { key: row.key, meta: row.meta, art: row.art || show.art,
+                                                   backdrop: row.backdrop || show.backdrop || "",
+                                                   custom_poster: !!(row.custom_poster || show.custom_poster),
+                                                   custom_backdrop: !!(row.custom_backdrop || show.custom_backdrop),
+                                                   title: row.title || show.title + " 第 " + row.n + " 季",
                                                    year: row.year || (row.n === rows[0].n ? show.year : null), guess: libSeasonGuess(show, row.n), have: libHave(row.count) }), libAsgActs(show));
         o += libAsgPanel("show:" + show.id);
         o += `<div class="chips lseasons" role="group" aria-label="选季">${rows.map((r) => `<button type="button" data-libseason="${r.n}" aria-pressed="${r.n === row.n}">第 ${r.n} 季</button>`).join("")}</div>`;
@@ -14910,9 +15470,10 @@ function renderLib() {
       o += `<div class="lshow"><button class="ghost sm" data-libback="1">${ic("back", 16)}全部</button>${folderBtn}</div>`;
       const where = [(item.ext || "").toUpperCase(), item.source, (item.folder ? item.folder + "/" : "") + (item.file || "")].filter(Boolean).join(" · ");
       const toShow = admin && item.kind === "video" ? `<button class="ghost sm" data-asgopen="item:${esc(item.id)}" data-k="asg-item">归到一部剧</button>` : "";
-      o += libInfoHTML(Object.assign({}, item, { sub: where }), play + toShow);
+      o += libInfoHTML(Object.assign({}, item, { sub: where, techHTML: libTechHTML(item.id, false) }), play + toShow);
       o += libAsgPanel("item:" + item.id);
       o += libMoreHTML(libDetailDid(), true);
+      if (!lib.detailsCache.has(item.id)) setTimeout(() => loadLibDetails(item.id), 0);
     } else {
       if (!lib.going) { lib.show = ""; lib.item = ""; }
       const regularShows = d.shows.filter((s) => !s.pending);
@@ -14928,9 +15489,10 @@ function renderLib() {
       const manageOpen = admin && (lib.manage || lib.form || drive.open || lib.tmdbForm || (lib.dirPick && lib.dirPick.sid));
       const scanBadge = d.scan.running ? `<span class="lscanpill">正在扫描 · ${d.scan.walked || 0}</span>`
         : d.scan.queued ? '<span class="lscanpill">排队扫描中…</span>' : "";
+      const dupBtn = `<button type="button" class="ghost sm${lib.view === "duplicates" ? " on" : ""}" data-libview="duplicates" aria-pressed="${lib.view === "duplicates"}">重复清理</button>`;
       const manageBtn = admin ? `<button type="button" class="ghost sm" data-libmanage="${manageOpen ? "0" : "1"}" aria-expanded="${!!manageOpen}">${ic("sliders", 15)}管理片库</button>` : "";
       o += `<div class="lhead"><div class="chips lviewchips" role="group" aria-label="片库视图">${views.map(([vid, label, cnt]) =>
-        `<button type="button" data-libview="${vid}" aria-pressed="${lib.view === vid}">${label}${cnt ? ` <em>${cnt}</em>` : ""}</button>`).join("")}</div><div class="lheadr">${scanBadge}${manageBtn}</div></div>`;
+        `<button type="button" data-libview="${vid}" aria-pressed="${lib.view === vid}">${label}${cnt ? ` <em>${cnt}</em>` : ""}</button>`).join("")}</div><div class="lheadr">${scanBadge}${dupBtn}${manageBtn}</div></div>`;
       if (manageOpen) {
         const onlineBtn = `<button class="ghost sm" data-libonline="${d.online ? "0" : "1"}" aria-pressed="${!!d.online}" title="从豆瓣（填了密钥时还有备用的 TMDB）取片名、海报、评分和简介（不登录，只发片名）">在线资料：${d.online ? "开" : "关"}</button>`;
         const tm = d.tmdb || {};
@@ -14956,6 +15518,8 @@ function renderLib() {
       } else if (lib.view === "recent") {
         o += libRecentHTML();
         if (libAsgOpen("videos") || (lib.asg && lib.asg.from.startsWith("item:"))) o += libAsgPanel(lib.asg.from);
+      } else if (lib.view === "duplicates") {
+        o += libDuplicatesHTML();
       } else if (lib.view === "pending") {
         if (unmatchedCount) {
           const tmdbHintBtn = !libTmdb() ? `<button type="button" class="ghost sm" data-libtmdb="${lib.tmdbForm ? "0" : "1"}">配置 TMDB 备用资料</button>` : "";
@@ -15275,6 +15839,31 @@ async function libBatchSubmit(btn) {
   await loadLib(true);
   loadHome(true);
 }
+const libArtInp = $("libArtFile");
+if (libArtInp) {
+  libArtInp.addEventListener("change", () => {
+    const pending = lib.artPending;
+    lib.artPending = null;
+    const file = libArtInp.files && libArtInp.files[0];
+    libArtInp.value = "";
+    if (!pending || !file) return;
+    if (file.size > 6 * 1024 * 1024) { toast("图片不能超过 6 MB", true); return; }
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type || "")) { toast("仅支持 JPG、PNG 或 WebP 图片", true); return; }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = String(reader.result || "");
+      const ans = await libAdmin("api/admin/library/artwork", { key: pending.key, slot: pending.slot, data: dataUrl });
+      if (ans && ans.ok) {
+        toast(pending.slot === "backdrop" ? "背景图已更新" : "海报已更新");
+        lib.at = 0;
+        await loadLib(true);
+        loadHome(true);
+      }
+    };
+    reader.onerror = () => toast("读取图片失败", true);
+    reader.readAsDataURL(file);
+  });
+}
 $("libBox").addEventListener("input", (event) => {
   const el = event.target;
   if (!el) return;
@@ -15347,7 +15936,51 @@ $("libBox").addEventListener("click", async (event) => {
     if (lib.view !== "pending") lib.batch.on = false;
     if (lib.view === "folders") loadLibBrowse(lib.browse.source, lib.browse.dir, lib.browse.sort);
     else if (lib.view === "recent") loadLibRecent(false);
+    else if (lib.view === "duplicates") loadLibDuplicates(false);
     else renderLib();
+    return;
+  }
+  if (ds.libduprefresh) { loadLibDuplicates(true); return; }
+  if (ds.libtech) {
+    const iid = ds.libtech;
+    lib.detailsOpen[iid] = !lib.detailsOpen[iid];
+    renderLib();
+    if (!lib.detailsCache.has(iid)) loadLibDetails(iid);
+    return;
+  }
+  if (ds.libartUp) { triggerLibArtUpload(ds.libartUp, ds.libartSlot || "poster"); return; }
+  if (ds.libpl && lib.data) {
+    const it = (lib.data.movies || []).concat(lib.data.videos || []).find((c) => c.id === ds.libpl);
+    if (it) {
+      openPlaylistPicker(plCanonical({
+        source: "library", id: it.id, title: it.title,
+        subtitle: it.year ? String(it.year) : "片库",
+        art: it.art ? { url: it.art, ratio: "poster" } : undefined,
+        play: { kind: "library", id: it.id, playable: it.playable !== false },
+      }));
+    }
+    return;
+  }
+  if (ds.libartDel) {
+    const key = ds.libartDel, slot = ds.libartSlot || "all";
+    const ans = await libAdmin("api/admin/library/artwork/delete", { key, slot }, t);
+    if (ans && ans.ok) { toast("已恢复默认图片"); lib.at = 0; await loadLib(true); loadHome(true); }
+    return;
+  }
+  if (ds.libtrash) {
+    if (t.dataset.sure !== "1") {
+      t.dataset.sure = "1";
+      t.textContent = "确认移入废纸篓？";
+      setTimeout(() => { if (t.isConnected) { t.dataset.sure = ""; t.textContent = "移到废纸篓"; } }, 4000);
+      return;
+    }
+    const ans = await libAdmin("api/admin/library/trash-file", { id: ds.libtrash }, t);
+    if (ans && ans.ok) {
+      toast("已移到废纸篓：" + (ans.trash_name || ""));
+      lib.at = 0;
+      await Promise.all([loadLib(true), loadLibDuplicates(true)]);
+      loadHome(true);
+    }
     return;
   }
   if (ds.libmanage !== undefined) { lib.manage = ds.libmanage === "1"; renderLib(); return; }
@@ -16741,12 +17374,16 @@ function ctxBuildActions(target) {
         acts.push({ icon: "lib", label: "查看详情", run: () => { lib.item = x.play.id; lib.show = ""; location.hash = "#/lib/local"; } });
       }
       if (fc) acts.push({ icon: "star", label: faved ? "取消收藏" : "收藏视频", run: () => toggleFavorite(x) });
+      const plc = plCanonical(x);
+      if (plc) acts.push({ icon: "list", label: "加入片单…", run: () => openPlaylistPicker(plc) });
       acts.push({ sep: true });
       acts.push({ icon: "x", label: "删除这条观看记录", danger: true, run: () => removeContinueItem(x.id) });
     } else if (isFeed) {
       acts.push({ icon: "play", label: "播放", run: () => pressed(playCard, play(x.play, null, x.title, x.art && x.art.url)) });
       if (canQueuePc) acts.push(queuePcAct());
       if (fc) acts.push({ icon: "star", label: faved ? "取消收藏" : "收藏视频", run: () => toggleFavorite(x) });
+      const plc = plCanonical(x);
+      if (plc) acts.push({ icon: "list", label: "加入片单…", run: () => openPlaylistPicker(plc) });
       if (x.creator && (x.creator.id || x.creator.name)) {
         acts.push({ icon: "up", label: `打开「${x.creator.name || "作者"}」`, run: () => openCreatorFromItem(x) });
       }
@@ -16765,6 +17402,8 @@ function ctxBuildActions(target) {
       acts.push({ icon: "play", label: "播放", run: () => pressed(playCard, play(x.play, null, x.title, x.art && x.art.url)) });
       if (canQueuePc) acts.push(queuePcAct());
       if (fc) acts.push({ icon: "star", label: faved ? "取消收藏" : "收藏视频", run: () => toggleFavorite(x) });
+      const plc = plCanonical(x);
+      if (plc) acts.push({ icon: "list", label: "加入片单…", run: () => openPlaylistPicker(plc) });
     }
     return { title: x.title || "", items: acts };
   }
@@ -16776,6 +17415,8 @@ function ctxBuildActions(target) {
     if (s && s.key && isAdmin()) {
       const matched = s.meta && s.meta.state === "matched";
       acts.push({ icon: "search", label: matched ? "修改匹配" : "手动匹配海报", run: () => openLibMatch(s.key) });
+      acts.push({ icon: "image", label: "上传海报", run: () => triggerLibArtUpload(s.key, "poster") });
+      acts.push({ icon: "image", label: "上传背景", run: () => triggerLibArtUpload(s.key, "backdrop") });
     }
     return { title: s ? s.title : "", items: acts };
   }
@@ -16784,11 +17425,41 @@ function ctxBuildActions(target) {
     const iid = libItemCard.dataset.libitem;
     const c = lib.data && ((lib.data.movies || []).concat(lib.data.videos || [])).find((i) => i.id === iid);
     const acts = [{ icon: "lib", label: "查看详情", run: () => libItemCard.click() }];
+    if (c) {
+      acts.push({
+        icon: "list",
+        label: "加入片单…",
+        run: () => openPlaylistPicker(plCanonical({
+          source: "library", id: c.id, title: c.title,
+          subtitle: c.year ? String(c.year) : "片库",
+          art: c.art ? { url: c.art, ratio: "poster" } : undefined,
+          play: { kind: "library", id: c.id, playable: c.playable !== false },
+        })),
+      });
+    }
     if (c && c.key && isAdmin()) {
       const matched = c.meta && c.meta.state === "matched";
       acts.push({ icon: "search", label: matched ? "修改匹配" : "手动匹配海报", run: () => openLibMatch(c.key) });
+      acts.push({ icon: "image", label: "上传海报", run: () => triggerLibArtUpload(c.key, "poster") });
+      acts.push({ icon: "image", label: "上传背景", run: () => triggerLibArtUpload(c.key, "backdrop") });
     }
     return { title: c ? c.title : "", items: acts };
+  }
+  const cnCard = target.closest("[data-cn-open]");
+  if (cnCard) {
+    const it = cnItemCache.get(cnCard.dataset.cnOpen);
+    if (!it) return null;
+    const acts = [{ icon: "play", label: "打开详情", run: () => openCNSheet(it) }];
+    const p = cnPlayPayload(it, 0);
+    if (p) {
+      const plc = plCanonical({
+        source: p.site, id: p.id, title: it.title || p.title, subtitle: cnPlatLabel(p.site),
+        art: p.art ? { url: p.art, ratio: "poster" } : undefined,
+        play: p.play, url: p.url,
+      });
+      if (plc) acts.push({ icon: "list", label: "加入片单…", run: () => openPlaylistPicker(plc) });
+    }
+    return { title: it.title || cnPlatLabel(it.site), items: acts };
   }
   const serCard = target.closest("[data-series]");
   if (serCard) {
@@ -17301,6 +17972,9 @@ async function refreshCurrentPage() {
       if (favs.tab === "bilibili") await loadBiliFavs(false, true);
       else if (favs.tab === "youtube") { favs.yt.polls = 0; await loadYtFavs(false, true); }
       else { await loadFavs(true); toast("已刷新收藏"); }
+    } else if (libTab === "playlists") {
+      await loadPlaylists(true);
+      toast("已刷新片单");
     } else if (libTab === "douban") {
       await loadDb(true);
       toast("已刷新豆瓣榜单");
