@@ -6624,13 +6624,33 @@ function partyComputeDrift(hostPos, updatedAt, serverNow, paused, rate, localPos
   return { target, drift, action: "ok", rateAdj: r };
 }
 function parseActionRoute(hash) {
-  const clean = String(hash || "").replace(/^#?\/?/, "").split("?")[0];
+  const raw = String(hash || "");
+  const qIdx = raw.indexOf("?");
+  const pathPart = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+  const queryPart = qIdx >= 0 ? raw.slice(qIdx + 1) : "";
+  const clean = pathPart.replace(/^#?\/?/, "");
   if (!clean) return null;
   const parts = clean.split("/").filter(Boolean);
   if (parts[0] === "action" && parts[1]) {
     const name = parts[1].toLowerCase();
-    if (["continue", "tv-mode", "mute-tv", "pause-pc", "vault-lock"].includes(name)) {
+    if (["continue", "tv-mode", "mute-tv", "pause-pc", "vault-lock", "play-clipboard", "pomodoro-toggle", "mini-mode"].includes(name)) {
       return { type: "action", name };
+    }
+    if (name === "search") {
+      let q = "";
+      if (queryPart) {
+        for (const kv of queryPart.split("&")) {
+          const eq = kv.indexOf("=");
+          const k = eq >= 0 ? kv.slice(0, eq) : kv;
+          if (k.toLowerCase() === "q") {
+            const val = (eq >= 0 ? kv.slice(eq + 1) : "").replace(/\+/g, " ");
+            try { q = decodeURIComponent(val).trim(); } catch (_) { q = val.trim(); }
+            if (q.length > 120) q = q.slice(0, 120).trim();
+            break;
+          }
+        }
+      }
+      return { type: "action", name: "search", q };
     }
     return null;
   }
@@ -6831,6 +6851,55 @@ function normalizeSubPosStroke(pos, stroke) {
 }
 // ---- 组合15纯函数到此 ----
 
+// ---- 组合16纯函数（tests/console_combo16_test.mjs 截出这一段单独测）----
+function formatMenuPomoLabel(state) {
+  if (!state || typeof state !== "object" || !state.running) return "";
+  const raw = state.remainSec != null ? state.remainSec : state.remaining_sec;
+  const sec = Number(raw);
+  if (!Number.isFinite(sec) || sec < 0) return "";
+  const total = Math.floor(sec);
+  const m = Math.floor(total / 60);
+  const r = total % 60;
+  return `🍅 ${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+function parseSearchActionQuery(raw) {
+  if (raw == null) return "";
+  let s = String(raw).trim();
+  if (!s) return "";
+  const qIdx = s.indexOf("?");
+  if (qIdx >= 0) {
+    const qsPart = s.slice(qIdx + 1);
+    let found = "";
+    for (const kv of qsPart.split("&")) {
+      const eq = kv.indexOf("=");
+      const k = eq >= 0 ? kv.slice(0, eq) : kv;
+      if (k.toLowerCase() === "q") {
+        found = (eq >= 0 ? kv.slice(eq + 1) : "").replace(/\+/g, " ");
+        break;
+      }
+    }
+    s = found;
+  } else if (/^q=/i.test(s) || /(^|&)q=/i.test(s)) {
+    let found = "";
+    for (const kv of s.split("&")) {
+      const eq = kv.indexOf("=");
+      const k = eq >= 0 ? kv.slice(0, eq) : kv;
+      if (k.toLowerCase() === "q") {
+        found = (eq >= 0 ? kv.slice(eq + 1) : "").replace(/\+/g, " ");
+        break;
+      }
+    }
+    s = found;
+  } else if (/^#?\/?action\/search\/?$/i.test(s)) {
+    return "";
+  }
+  try { s = decodeURIComponent(s); } catch (_) {}
+  s = s.trim();
+  if (s.length > 120) s = s.slice(0, 120).trim();
+  return s;
+}
+// ---- 组合16纯函数到此 ----
+
 const SUB_POS_LIST = [["low", "低"], ["mid", "中"], ["high", "高"]];
 const SUB_STROKE_LIST = [["normal", "标准"], ["bold", "加粗"]];
 function loadAutoDualSub() {
@@ -6962,6 +7031,57 @@ function closePcJumpPop(restoreFocus) {
     });
   }
 })();
+function postRootvWindow(payload) {
+  try {
+    const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rootvWindow;
+    if (h && typeof h.postMessage === "function") {
+      h.postMessage(payload);
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+window.addEventListener("rootv-mini-mode", (e) => {
+  const d = e && e.detail;
+  const enabled = typeof d === "boolean" ? d : !!(d && d.enabled);
+  document.documentElement.classList.toggle("rootv-macos-mini", enabled);
+  if (watching) renderPc();
+});
+window.addEventListener("rootv-open-local-file", async (e) => {
+  const d = e && e.detail;
+  const path = String(typeof d === "string" ? d : (d && d.path) || "").trim();
+  if (!path) { toast("未提供本地文件路径", true); return; }
+  try {
+    const ans = await call("POST", "api/local/open-file", { path });
+    if (!ans || !ans.ok || !ans.url) {
+      toast((ans && ans.error) || "打开本地文件失败", true);
+      return;
+    }
+    const title = ans.name || path.split(/[\\/]/).pop() || "本地视频";
+    const item = { kind: "direct", url: ans.url, title };
+    openDirect({
+      sid: ans.sid || ("local-" + Date.now()),
+      mode: ans.mode || "vod",
+      url: ans.url,
+      channel: "local",
+      kind: "vod",
+      name: title,
+      title,
+      start: 0,
+      duration: Number(ans.duration) || 0,
+      seekable: ans.seekable !== false,
+      bounded: ans.bounded !== false,
+      routes: 1,
+      route: 0,
+      lines: [],
+      audios: [],
+      audio: 0,
+    }, { group: "local", item });
+  } catch (err) {
+    if (err instanceof SignedOut) signedOut();
+    else toast((err && err.message) || "打开本地文件失败", true);
+  }
+});
 window.addEventListener("rootv-open-url", (e) => {
   const raw = e && e.detail && (typeof e.detail === "string" ? e.detail : e.detail.url);
   const url = String(raw || "").trim();
@@ -21570,6 +21690,57 @@ async function runActionRoute(act) {
     await vaultLock(true);
     return;
   }
+  if (act.name === "play-clipboard") {
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        const txt = String((await navigator.clipboard.readText()) || "").trim();
+        if (/^https?:\/\//i.test(txt) || /^BV[0-9A-Za-z]{10}$/.test(txt)) {
+          const url = /^BV[0-9A-Za-z]{10}$/.test(txt) ? "https://www.bilibili.com/video/" + txt : txt;
+          window.dispatchEvent(new CustomEvent("rootv-open-url", { detail: { url } }));
+          toast("已读取剪贴板链接，正在打开…");
+          return;
+        }
+      }
+    } catch (_) {}
+    location.hash = "#/search";
+    setTimeout(() => {
+      const inp = $("bsQuery");
+      if (inp) inp.focus();
+    }, 80);
+    toast("请粘贴视频链接后按回车播放");
+    return;
+  }
+  if (act.name === "pomodoro-toggle") {
+    if (isGuest()) { toast("请先登录再使用番茄钟", true); return; }
+    try { await loadCompanionBundle(); } catch (_) {}
+    if (!comp.state) await loadCompanionState(true);
+    const cur = comp.state || {};
+    const p = cur.pomodoro || {};
+    if (cur.mode !== "pomodoro") {
+      await compSetMode("pomodoro");
+      await compPomoAction("start");
+      toast("已开启番茄钟专注");
+    } else if (p.running) {
+      await compPomoAction("pause");
+      toast("已暂停番茄钟");
+    } else {
+      await compPomoAction("start");
+      toast("已继续番茄钟专注");
+    }
+    return;
+  }
+  if (act.name === "mini-mode") {
+    if (postRootvWindow({ action: "toggleMiniMode" })) return;
+    const next = !document.documentElement.classList.contains("rootv-macos-mini");
+    document.documentElement.classList.toggle("rootv-macos-mini", next);
+    toast(next ? "已开启悬浮迷你窗预览" : "已退出悬浮迷你窗");
+    return;
+  }
+  if (act.name === "search") {
+    const q = parseSearchActionQuery(act.q != null ? act.q : "");
+    openCmdk(q);
+    return;
+  }
 }
 
 // ---- #9 私密片库保险箱 ----
@@ -21654,11 +21825,7 @@ async function vaultRemoveItem(key) {
   } catch (_) { toast("移出失败", true); }
 }
 function postNativeVault(payload) {
-  try {
-    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rootvWindow) {
-      window.webkit.messageHandlers.rootvWindow.postMessage(payload);
-    }
-  } catch (_) {}
+  postRootvWindow(payload);
 }
 window.addEventListener("rootv-vault-bio", async (e) => {
   const d = (e && e.detail) || {};
@@ -21913,7 +22080,7 @@ if ($("partySheetBody")) {
 }
 
 // ---- #11 ESP32 小电视深度伴侣（UI 与 Web Audio 白噪音见 console-companion.js）----
-const comp = { state: null, tickTimer: 0, pfTimer: 0, mirrorAt: 0, noiseCtx: null, noiseStop: null, noiseKind: "off" };
+const comp = { state: null, tickTimer: 0, pfTimer: 0, mirrorAt: 0, noiseCtx: null, noiseStop: null, noiseKind: "off", lastPomoTickKey: "" };
 
 function stopAmbientNoise() {
   if (window.__rootvCompanion) { window.__rootvCompanion.stopAmbientNoise(); return; }
@@ -21938,22 +22105,38 @@ async function loadCompanionState(quiet) {
     if (!quiet && !(e instanceof SignedOut)) toast("读取伴侣状态失败", true);
   }
 }
+function syncMenuPomodoroTick() {
+  const st = comp.state || {};
+  if (window.__rootvCompanion && typeof window.__rootvCompanion.emitPomodoroTick === "function") {
+    window.__rootvCompanion.emitPomodoroTick(st);
+    return;
+  }
+  const running = !!(st.mode === "pomodoro" && st.pomodoro && st.pomodoro.running);
+  const label = running ? formatMenuPomoLabel({ running: true, remainSec: st.pomodoro.remaining_sec }) : "";
+  const key = `${running ? 1 : 0}|${label}`;
+  if (key === comp.lastPomoTickKey) return;
+  comp.lastPomoTickKey = key;
+  postRootvWindow({ action: "pomodoroTick", running, label });
+}
 function compSyncTimers() {
   clearInterval(comp.tickTimer);
   comp.tickTimer = 0;
   const st = comp.state;
   if (st && st.mode === "pomodoro" && st.pomodoro && st.pomodoro.running) {
     if (st.pomodoro.noise && st.pomodoro.noise !== "off" && comp.noiseKind !== st.pomodoro.noise) startAmbientNoise(st.pomodoro.noise);
+    syncMenuPomodoroTick();
     comp.tickTimer = setInterval(() => {
       const p = comp.state && comp.state.pomodoro;
-      if (!p || !p.running) return;
+      if (!p || !p.running) { syncMenuPomodoroTick(); return; }
       p.remaining_sec = Math.max(0, Math.round((Number(p.ends_at) || 0) - Date.now() / 1000));
       const elClock = $("compPomoClock");
       if (elClock) elClock.textContent = formatPomodoroClock(p.remaining_sec);
+      syncMenuPomodoroTick();
       if (p.remaining_sec <= 0) loadCompanionState(true);
     }, 1000);
-  } else if (comp.noiseKind !== "off") {
-    stopAmbientNoise();
+  } else {
+    if (comp.noiseKind !== "off") stopAmbientNoise();
+    syncMenuPomodoroTick();
   }
 }
 function compPushMirror() {
@@ -22017,6 +22200,7 @@ function cmdkBuildItems() {
     push({ group: "快捷操作", icon: "lock", title: "锁定私密保险箱", subtitle: "立即锁定全部会话的保险箱", keywords: "vault lock baoxian 上锁", run: () => vaultLock(true) });
     push({ group: "快捷操作", icon: "users", title: "创建一起看房间", subtitle: "生成 6 位房号与家人同步观影", keywords: "party watchparty yiqikan 观影房", run: () => { openPartySheet(); partyCreate(); } });
   }
+  push({ group: "快捷操作", icon: "tv", title: "悬浮迷你置顶窗", subtitle: "将播放器切换为无边框置顶迷你小窗", keywords: "mini float pin 悬浮 迷你 置顶 小窗", run: () => runActionRoute({ type: "action", name: "mini-mode" }) });
   push({ group: "快捷操作", icon: "tv", title: "切换客厅 TV 模式", subtitle: isTvMode() ? "当前已开启 · 点击退出（⇧T）" : "切换 10 英尺大字遥控视图（⇧T）", keywords: "tv mode 客厅 大字", run: () => { const next = !isTvMode(); applyTvMode(next); toast(next ? "已开启客厅 TV 模式（Esc 退出）" : "已退出客厅 TV 模式"); } });
   push({ group: "快捷操作", icon: "moon", title: "切换深色 / 浅色外观", subtitle: document.documentElement.dataset.theme === "light" ? "当前浅色 · 切换到深色" : "当前深色 · 切换到浅色", keywords: "theme dark light 外观 主题 深色 浅色", run: () => { const next = document.documentElement.dataset.theme === "light" ? "dark" : "light"; lsSet("rootv.theme", next); applyTheme(next); toast(next === "light" ? "已切换到浅色外观" : "已切换到深色外观"); } });
   push({ group: "快捷操作", icon: "sun", title: "切换节能模式", subtitle: isPowerSave() ? "当前已开启 · 恢复毛玻璃与动效" : "降低 MacBook 耗电与发热", keywords: "power save 节能 省电", run: () => { const next = !isPowerSave(); applyPowerSave(next); toast(next ? "已开启节能模式" : "已关闭节能模式"); } });
@@ -22221,13 +22405,13 @@ function cmdkRunAt(idx) {
   if (typeof it.run === "function") it.run();
 }
 
-function openCmdk() {
+function openCmdk(prefill) {
   if ($("app").hidden) return;
   const sheet = $("cmdkSheet"), input = $("cmdkInput");
   if (!sheet || !input) return;
   cmdkState.items = cmdkBuildItems();
   cmdkState.active = 0;
-  input.value = "";
+  input.value = typeof prefill === "string" ? prefill : "";
   renderCmdkList();
   openSheet(sheet);
   input.focus({ preventScroll: true });

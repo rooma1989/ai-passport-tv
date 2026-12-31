@@ -28,6 +28,43 @@
     { id: "remote", title: "手机遥控面板", desc: "直达遥控与伴侣控制界面", hash: "#/remote", url: "rootv://remote" },
   ];
 
+  let lastPomoTickKey = "";
+  function postNativeBridge(payload) {
+    if (typeof postRootvWindow === "function") return postRootvWindow(payload);
+    try {
+      const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rootvWindow;
+      if (h && typeof h.postMessage === "function") {
+        h.postMessage(payload);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+  function emitPomodoroTick(st) {
+    const s = st || (typeof comp !== "undefined" && comp && comp.state) || {};
+    const p = s.pomodoro || {};
+    const running = !!(s.mode === "pomodoro" && p.running);
+    let label = "";
+    if (running) {
+      if (typeof formatMenuPomoLabel === "function") {
+        label = formatMenuPomoLabel({ running: true, remainSec: p.remaining_sec });
+      } else {
+        const sec = Number(p.remaining_sec);
+        if (Number.isFinite(sec) && sec >= 0) {
+          const total = Math.floor(sec);
+          label = `🍅 ${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+        }
+      }
+    }
+    const key = `${running ? 1 : 0}|${label}`;
+    const holder = typeof comp !== "undefined" && comp ? comp : null;
+    const prev = holder ? (holder.lastPomoTickKey || "") : lastPomoTickKey;
+    if (key === prev) return false;
+    if (holder) holder.lastPomoTickKey = key;
+    else lastPomoTickKey = key;
+    return postNativeBridge({ action: "pomodoroTick", running, label });
+  }
+
   function copyQuickText(text, label) {
     hapticTap(10);
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -153,6 +190,7 @@
         <div class="vault-acts"><button type="button" class="ghost sm" data-pf-act="prev">上一张</button><button type="button" class="ghost sm" data-pf-act="next">下一张</button><button type="button" class="btn pri sm" data-pf-full="1"${cur && cur.poster ? "" : " disabled"}>全屏相框</button></div></div></div>`;
     }
     box.innerHTML = `<div class="comp-head"><div><h2>ESP32 小电视伴侣</h2><small>桌面联动 · 专注番茄钟与白噪音 · 片库海报相框</small></div>${modesHTML}</div><div class="comp-body">${bodyHTML}</div>`;
+    emitPomodoroTick(st);
   }
 
   function bindCompanionEvents() {
@@ -194,5 +232,6 @@
     openPhotoFrame,
     closePhotoFrame,
     renderCompanionCard,
+    emitPomodoroTick,
   };
 })();
