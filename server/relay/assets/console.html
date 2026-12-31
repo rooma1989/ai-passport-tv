@@ -316,6 +316,18 @@
             <div class="li"><span class="ico" data-ic="tv" data-ics="18"></span><span class="tx">记住「播放到」<small>关掉后每次播放先问播到哪</small></span><button class="sw" role="switch" aria-checked="true" id="rememberSw" aria-label="记住「播放到」"></button></div>
             <div class="li"><span class="ico" data-ic="moon" data-ics="18"></span><span class="tx">外观</span>
               <span class="segc" role="group" aria-label="外观"><button data-theme-pick="dark" aria-pressed="true">深色</button><button data-theme-pick="light" aria-pressed="false">浅色</button></span></div>
+            <div class="li" id="accentRow"><span class="ico" data-ic="sun" data-ics="18"></span><span class="tx">强调色<small>切换全局主题强调色</small></span>
+              <span class="accent-swatches" role="group" aria-label="强调色">
+                <button type="button" class="accent-btn" data-accent-pick="coral" aria-pressed="true" aria-label="珊瑚橙" title="珊瑚橙"><i class="accent-dot"></i></button>
+                <button type="button" class="accent-btn" data-accent-pick="ocean" aria-pressed="false" aria-label="海湾蓝" title="海湾蓝"><i class="accent-dot"></i></button>
+                <button type="button" class="accent-btn" data-accent-pick="emerald" aria-pressed="false" aria-label="翡翠绿" title="翡翠绿"><i class="accent-dot"></i></button>
+                <button type="button" class="accent-btn" data-accent-pick="violet" aria-pressed="false" aria-label="暮光紫" title="暮光紫"><i class="accent-dot"></i></button>
+                <button type="button" class="accent-btn" data-accent-pick="amber" aria-pressed="false" aria-label="琥珀金" title="琥珀金"><i class="accent-dot"></i></button>
+                <button type="button" class="accent-btn" data-accent-pick="rose" aria-pressed="false" aria-label="玫瑰红" title="玫瑰红"><i class="accent-dot"></i></button>
+              </span></div>
+            <div class="li" id="densityRow"><span class="ico" data-ic="sliders" data-ics="18"></span><span class="tx">卡片密度<small>调整海报墙与频道网格间距</small></span>
+              <span class="segc" role="group" aria-label="卡片密度"><button type="button" data-density-pick="compact" aria-pressed="false">紧凑</button><button type="button" data-density-pick="comfortable" aria-pressed="true">舒适</button><button type="button" data-density-pick="spacious" aria-pressed="false">宽松</button></span></div>
+            <div class="li" id="kidsModeRow"><span class="ico" data-ic="shield" data-ics="18"></span><span class="tx">儿童模式 <span class="kids-badge" id="kidsModeBadge">已开启</span><small id="kidsModeSummary">按标签筛选适合孩子的内容，并支持每日观看时长限制</small></span><button type="button" class="ghost sm" id="kidsSetupBtn">设置</button></div>
             <div class="li" id="powerSaveRow"><span class="ico" data-ic="moon" data-ics="18"></span><span class="tx">节能模式<small>关闭毛玻璃模糊、环境光与 3D 动效，降低 MacBook 耗电与发热</small></span><button class="sw" role="switch" aria-checked="false" id="powerSaveSw" aria-label="节能模式"></button></div>
             <div class="li" id="tvModeRow"><span class="ico" data-ic="tv" data-ics="18"></span><span class="tx">客厅 TV 模式<small>10 英尺大字与方向键遥控焦点（快捷键 Shift+T）</small></span><button class="sw" role="switch" aria-checked="false" id="tvModeSw" aria-label="客厅 TV 模式"></button></div>
             <div class="li" id="landFullRow"><span class="ico" data-ic="full" data-ics="18"></span><span class="tx">手机横屏自动全屏<small>在手机上播放时横屏自动切换全屏体验</small></span><button class="sw" role="switch" aria-checked="false" id="landFullSw" aria-label="手机横屏自动全屏"></button></div>
@@ -754,6 +766,71 @@
         <span class="cmdk-tip">⌘K / Ctrl+K</span>
       </div>
     </div>
+  </div>
+
+  <div id="kidsSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="kidsSheetTitle" hidden>
+    <div class="grab" aria-hidden="true"></div>
+    <div class="shh"><div style="flex:1;min-width:0"><h2 id="kidsSheetTitle">儿童模式设置</h2><p class="hint">启用后隐藏私密保险箱，仅显示允许的内容并统计每日观看时长</p></div><button type="button" class="iconbtn" data-close aria-label="关闭" data-ic="x" data-ics="18"></button></div>
+    <div class="shb">
+      <div class="kids-form">
+        <div class="kids-row">
+          <div><label for="kidsEnabledSw">启用儿童模式</label><p class="hint" style="margin:2px 0 0">开启后需要家长 PIN 码才能修改或退出</p></div>
+          <button type="button" class="sw" role="switch" aria-checked="false" id="kidsEnabledSw" aria-label="启用儿童模式"></button>
+        </div>
+        <div class="kids-field">
+          <label for="kidsDailyLimit">每日观看时长上限</label>
+          <select id="kidsDailyLimit" class="field">
+            <option value="30">30 分钟</option>
+            <option value="60">60 分钟</option>
+            <option value="90">90 分钟</option>
+            <option value="120">120 分钟</option>
+            <option value="0">不限</option>
+          </select>
+        </div>
+        <div class="kids-field">
+          <label for="kidsTagsInput">允许的分类 / 标签（逗号分隔，留空表示全部允许）</label>
+          <input type="text" id="kidsTagsInput" class="field" maxlength="200" placeholder="例如：动画, 少儿, 纪录片, 央视">
+        </div>
+        <div class="kids-pin-grid">
+          <div class="kids-field">
+            <label for="kidsCurPin">当前家长 PIN（修改或关闭时填写）</label>
+            <input type="password" id="kidsCurPin" class="field" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="当前 PIN">
+          </div>
+          <div class="kids-field">
+            <label for="kidsNewPin">新家长 PIN（首次设置或改密）</label>
+            <input type="password" id="kidsNewPin" class="field" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="4–12 位数字">
+          </div>
+        </div>
+        <p class="kids-msg" id="kidsSheetMsg" aria-live="polite"></p>
+        <div class="kids-actions">
+          <button type="button" class="ghost sm" id="kidsResetTodayBtn">重置今日时长</button>
+          <button type="button" class="btn pri sm" id="kidsSaveBtn">保存设置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="kidsLockOverlay" role="dialog" aria-modal="true" aria-labelledby="kidsLockTitle" hidden>
+    <div class="kids-lock-card">
+      <div class="kids-lock-ico" aria-hidden="true">🌙</div>
+      <h2 id="kidsLockTitle">今日观看时间到啦</h2>
+      <p id="kidsLockDesc">眼睛需要休息一下。如需继续观看，请由家长输入 PIN 码解锁或重置今日时长。</p>
+      <input type="password" id="kidsUnlockPin" class="field" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="输入家长 PIN">
+      <p class="kids-msg" id="kidsLockMsg" aria-live="polite"></p>
+      <div class="kids-lock-btns">
+        <button type="button" class="btn pri sm" id="kidsUnlockBtn">解锁并重置今日时长</button>
+        <button type="button" class="ghost sm" id="kidsDisableBtn">关闭儿童模式</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="epgReminderToast" role="status" aria-live="polite" hidden>
+    <div class="epg-rem-tx">
+      <b id="epgRemTitle">开播提醒</b>
+      <small id="epgRemSub"></small>
+    </div>
+    <button type="button" class="btn pri sm" id="epgRemSwitch">去观看</button>
+    <button type="button" class="iconbtn" id="epgRemClose" aria-label="忽略提醒" data-ic="x" data-ics="16"></button>
   </div>
 
   <button type="button" id="scrollTopBtn" class="scroll-top-btn" aria-label="回到顶部" title="回到顶部" hidden><span data-ic="upc" data-ics="20"></span></button>

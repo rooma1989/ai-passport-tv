@@ -451,6 +451,18 @@ function applyTheme(theme) {
 applyTheme(lsGet("rootv.theme", "dark"));
 for (const b of qsa("[data-theme-pick]")) b.onclick = () => { lsSet("rootv.theme", b.dataset.themePick); applyTheme(b.dataset.themePick); };
 
+// ---- 强调色与卡片密度 (#13) ----
+function applyAccent(accent) {
+  const id = normalizeAccent(accent);
+  document.documentElement.dataset.accent = id;
+  for (const b of qsa("[data-accent-pick]")) b.setAttribute("aria-pressed", String(b.dataset.accentPick === id));
+}
+function applyDensity(density) {
+  const id = normalizeDensity(density);
+  document.documentElement.dataset.density = id;
+  for (const b of qsa("[data-density-pick]")) b.setAttribute("aria-pressed", String(b.dataset.densityPick === id));
+}
+
 // ---- MacBook 节能模式 (#25)：关闭毛玻璃模糊、环境光与 3D 动效，降低耗电与发热 ----
 function isPowerSave() { return lsGet("rootv.powerSave", "0") === "1"; }
 function applyPowerSave(on, syncAmb = true) {
@@ -1067,6 +1079,8 @@ function showApp() {
   scheduleNotifyPoll();
   if (!isGuest()) {
     loadVaultStatus(true);
+    loadKidsStatus(true);
+    scheduleEpgReminderPoll();
     loadCompanionState(true);
     const initAct = parseActionRoute(location.hash);
     if (initAct) setTimeout(() => runActionRoute(initAct), 200);
@@ -2891,6 +2905,10 @@ function lostWhy() {
 function sourceGone(player, why) {
   if (!watching || watching.player !== player) return;
   const first = !lost.gone;
+  if (first && watching.kind === "live" && watching.mode === "direct" && (watching.routes || 1) > 1
+      && tryLiveFailover(watching.channel, watching.lines || [], watching.route || 0, why)) {
+    return;
+  }
   lost.gone = true;
   if (why) lost.why = why;
   if (first && !lost.trying) {
@@ -4385,6 +4403,10 @@ const reopened = {};
 const REOPEN_WINDOW_MS = 120000;
 function routeReopen(answer, text) {
   if (!watching || watching.kind !== "live") return false;
+  if (watching.mode === "direct" && (answer.routes || watching.routes || 1) > 1
+      && tryLiveFailover(answer.channel || watching.channel, answer.lines || watching.lines || [], answer.route ?? watching.route ?? 0, text)) {
+    return true;
+  }
   const id = answer.channel || "", now = Date.now(), seen = reopened[id];
   const count = seen && now - seen.at < REOPEN_WINDOW_MS ? seen.n + 1 : 1;
   if (count > Math.max(1, answer.routes || 1)) return false;
@@ -6900,6 +6922,69 @@ function parseSearchActionQuery(raw) {
 }
 // ---- 组合16纯函数到此 ----
 
+// ---- 组合17纯函数（tests/console_combo17_test.mjs 截出这一段单独测）----
+const VALID_ACCENTS = ["coral", "ocean", "emerald", "violet", "amber", "rose"];
+const VALID_DENSITIES = ["compact", "comfortable", "spacious"];
+function normalizeAccent(v) {
+  const s = typeof v === "string" ? v.trim().toLowerCase() : "";
+  return VALID_ACCENTS.includes(s) ? s : "coral";
+}
+function normalizeDensity(v) {
+  const s = typeof v === "string" ? v.trim().toLowerCase() : "";
+  return VALID_DENSITIES.includes(s) ? s : "comfortable";
+}
+function kidsItemAllowed(item, allowedTags) {
+  if (!Array.isArray(allowedTags)) return true;
+  const tags = allowedTags.map((t) => String(t || "").trim().toLowerCase()).filter(Boolean);
+  if (!tags.length) return true;
+  if (!item || typeof item !== "object") return false;
+  const parts = [];
+  for (const k of ["genres", "tags", "group", "category", "channel", "title"]) {
+    const val = item[k];
+    if (Array.isArray(val)) {
+      for (const x of val) if (x != null && String(x).trim()) parts.push(String(x).trim().toLowerCase());
+    } else if (val != null && String(val).trim()) {
+      parts.push(String(val).trim().toLowerCase());
+    }
+  }
+  if (!parts.length) return false;
+  return tags.some((t) => parts.some((p) => p.includes(t)));
+}
+function pickNextFailoverLine(lines, triedIdx, curIdx) {
+  if (!Array.isArray(lines) || !lines.length) return -1;
+  const tried = new Set(Array.isArray(triedIdx) ? triedIdx : []);
+  if (typeof curIdx === "number" && curIdx >= 0) tried.add(curIdx);
+  const candidates = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (tried.has(i)) continue;
+    const entry = lines[i];
+    const obj = entry && typeof entry === "object" ? entry : null;
+    const bad = !!(obj && (obj.bad === true || obj.ok === false || obj.status === "bad" || obj.status === "fail" || obj.status === "error"));
+    const healthy = !!(obj && (obj.ok === true || obj.status === "ok"));
+    const rawMs = obj ? (obj.latency_ms != null ? obj.latency_ms : obj.ms) : null;
+    const ms = Number.isFinite(Number(rawMs)) && Number(rawMs) > 0 ? Number(rawMs) : Infinity;
+    candidates.push({ i, bad, healthy, ms });
+  }
+  if (!candidates.length) return -1;
+  candidates.sort((a, b) => {
+    if (a.bad !== b.bad) return a.bad ? 1 : -1;
+    if (a.healthy !== b.healthy) return a.healthy ? -1 : 1;
+    if (a.ms !== b.ms) return a.ms - b.ms;
+    return a.i - b.i;
+  });
+  return candidates[0].i;
+}
+function formatReminderLead(startSec, nowSec) {
+  const s = Number(startSec);
+  const n = Number(nowSec);
+  if (!Number.isFinite(s) || !Number.isFinite(n)) return "";
+  const diff = s - n;
+  if (diff <= 0) return "已开播";
+  if (diff <= 60) return "即将开播";
+  return "还有 " + Math.ceil(diff / 60) + " 分钟";
+}
+// ---- 组合17纯函数到此 ----
+
 const SUB_POS_LIST = [["low", "低"], ["mid", "中"], ["high", "高"]];
 const SUB_STROKE_LIST = [["normal", "标准"], ["bold", "加粗"]];
 function loadAutoDualSub() {
@@ -9101,6 +9186,9 @@ function sameVideo(w, answer) {
 function openDirect(answer, ctx) {
   ctx = ctx || {};
   if (!ctx.reconnect) lostReset();
+  if (answer.channel && !ctx.failover && !ctx.reconnect && !ctx.seek && !ctx.again) {
+    delete liveTriedLines[answer.channel];
+  }
   const same = watching && watching.mode === "direct" && watching.sid === answer.sid && !ctx.again;
   if (same) switched();      // 还是正在放的那一路（又点了同一个台）
   if (!same && !ctx.seek && !ctx.reconnect && pcWantBig() && !macPipOn) pcSetBig(true, false);
@@ -9512,6 +9600,12 @@ async function handlePcRemoteCmd(cmd) {
       const flat = data.groups.flatMap((g) => g.channels || []);
       const first = flat.find((c) => !isRelay(c.id)) || flat[0];
       if (first) await playOnPc({ kind: "channel", channel: first.id }, first.name || "");
+    }
+  } else if (a === "search") {
+    const q = String(p.query || "").trim().slice(0, 120);
+    if (q) {
+      openCmdk(q);
+      toast("手机推送搜索：「" + q + "」");
     }
   } else if (a === "volume") {
     const v = $("watchVideo");
@@ -10412,22 +10506,25 @@ function renderChannels() {
   prepareGroupSoon();
   const grid = $("channels");
   const current = shownGroup();
-  const shown = current ? current.channels.map((c) => epgNow(c.id)) : [];
-  const sig = JSON.stringify([group, liveFilter, current, data.now.channel, data.now.online, pending, watching && watching.channel, adjusting,
-                              Math.floor(Date.now() / 60000), shown, deviceId(), data.live_status]);
+  const visibleChannels = current
+    ? (kids.enabled ? current.channels.filter((c) => kidsItemAllowed(Object.assign({}, c, { group: current.name || group || "" }), kids.allowed_tags)) : current.channels)
+    : [];
+  const shown = visibleChannels.map((c) => epgNow(c.id));
+  const sig = JSON.stringify([group, liveFilter, visibleChannels, data.now.channel, data.now.online, pending, watching && watching.channel, adjusting,
+                              Math.floor(Date.now() / 60000), shown, deviceId(), data.live_status, kids.enabled]);
   if (sig === channelsSig && grid.childElementCount) return;
   channelsSig = sig;
   const fk = focusKey();
   grid.replaceChildren();
   if (!current) return;
-  if (current.found && !current.channels.length) {
+  if (current.found && !visibleChannels.length) {
     grid.appendChild(el("p", "hint", "没有名字里带「" + liveFilter + "」的台"));
     return;
   }
   const sites = relaySites();
   const movable = movableGroup(group) && !current.found;
   const nowS = Date.now() / 1000;
-  current.channels.forEach((c, i) => {
+  visibleChannels.forEach((c, i) => {
     const air = !pending && c.id === data.now.channel && data.now.online;
     const going = pending && pending.kind === "switch" && c.id === pending.channel;
     const pc = watching && watching.mode === "direct" && watching.channel === c.id;
@@ -10664,12 +10761,15 @@ $("guide").addEventListener("click", (event) => {
 let popFrom = null;
 function openGuidePop(anchor, c, p) {
   const pop = $("gpop"), nowS = Date.now() / 1000, cur = epgNow(c.id).now;
-  const past = p.end <= nowS, mins = Math.round((p.end - p.start) / 60), wait = Math.max(1, Math.round((p.start - nowS) / 60));
+  const past = p.end <= nowS, future = p.start > nowS, mins = Math.round((p.end - p.start) / 60), wait = Math.max(1, Math.round((p.start - nowS) / 60));
   const waitText = wait >= 60 ? Math.floor(wait / 60) + " 小时" + (wait % 60 ? " " + (wait % 60) + " 分钟" : "") : wait + " 分钟";
+  const existingRem = future && !isGuest() ? epgRemFind(c.id, p.start) : null;
   pop.innerHTML = `<div class="gpc">${pad(c.n)} · ${esc(c.name)}</div><h4 id="gpopT">${esc(p.title)}</h4>`
     + `<div class="gpt">${dayLabel(p.start).replace(/ 周.$/, "")} ${hm(p.start)}–${hm(p.end)} · ${mins} 分钟</div>`
     + `<p>${past ? "已经播完，暂时不能回看。" : hm(p.start) + " 开始，还有 " + waitText + "。到时候再来点它，或者现在先看这个台正在播的。"}</p>`
-    + `<div class="actions"><button class="btn pri sm" data-popplay>${ic("play", 16)}看这个台现在播的${cur ? `<small>${esc(cur.title)}</small>` : ""}</button><button class="btn sm" data-popclose>关闭</button></div>`;
+    + `<div class="actions"><button class="btn pri sm" data-popplay>${ic("play", 16)}看这个台现在播的${cur ? `<small>${esc(cur.title)}</small>` : ""}</button>`
+    + (future && !isGuest() ? `<button class="btn sm" data-poprem>${ic("bell", 15)}${existingRem ? "取消提醒" : "开播提醒"}</button>` : "")
+    + `<button class="btn sm" data-popclose>关闭</button></div>`;
   popFrom = anchor;
   pop.hidden = false;
   const r = anchor.getBoundingClientRect(), pw = Math.min(340, innerWidth - 24);
@@ -10678,6 +10778,15 @@ function openGuidePop(anchor, c, p) {
   pop.style.left = Math.max(12, Math.min(innerWidth - pw - 12, r.left + Math.min(r.width, 300) / 2 - pw / 2)) + "px";
   pop.style.top = Math.max(12, below ? r.bottom + 8 : r.top - 8 - ph) + "px";
   pop.querySelector("[data-popplay]").onclick = () => { closeGuidePop(true); playChannel(c); };
+  const remBtn = pop.querySelector("[data-poprem]");
+  if (remBtn) {
+    remBtn.onclick = async () => {
+      remBtn.disabled = true;
+      const ok = await toggleEpgReminder(c, p, existingRem);
+      remBtn.disabled = false;
+      if (ok) closeGuidePop(true);
+    };
+  }
   pop.querySelector("[data-popclose]").onclick = () => closeGuidePop(true);
   pop.querySelector("[data-popplay]").focus({ preventScroll: true });
 }
@@ -17483,8 +17592,9 @@ let libTab = "", libNavHTML = "", histTimer = 0;
 function libNav() {
   if (!me) return;
   const want = route === "lib" ? routeParts()[1] || "" : "";
-  const cur = LIB_TABS.some(([id]) => id === want) ? want : "local";
-  const html = LIB_TABS.map(([id, t, i]) => `<a href="#/lib/${id}" data-k="lib-${id}"${id === cur ? ' aria-current="page"' : ""}>${ic(i, 16)}${t}</a>`).join("");
+  const tabs = kids.enabled ? LIB_TABS.filter(([id]) => id !== "vault") : LIB_TABS;
+  const cur = tabs.some(([id]) => id === want) ? want : "local";
+  const html = tabs.map(([id, t, i]) => `<a href="#/lib/${id}" data-k="lib-${id}"${id === cur ? ' aria-current="page"' : ""}>${ic(i, 16)}${t}</a>`).join("");
   if (html !== libNavHTML) {
     const k = focusKey();
     $("libNav").innerHTML = libNavHTML = html;
@@ -20222,13 +20332,15 @@ function renderHome() {
   } else if (!homeData.guest && L.enabled && !(homeData.library_recent || []).length) {
     shelfMap.library = shelf("私人片库", "", `<a class="card soon" href="#/lib/local"><span class="art"><span>${ic("lib", 30)}${L.admin ? "添加片库来源" : "还没有片库"}</span></span><span class="t">私人片库</span><span class="s">${L.admin ? "勾选网盘目录或电脑文件夹" : "请管理员添加"}</span></a>`);
   }
-  if (homeData.live_now.length) shelfMap.live = shelf("直播 · 正在播", homeData.epg ? "节目信息来自节目单（EPG）" : "", homeData.live_now.map(cardLive).join(""), "", "", "live");
+  const liveNowVis = kids.enabled ? (homeData.live_now || []).filter((x) => kidsItemAllowed(x, kids.allowed_tags)) : (homeData.live_now || []);
+  if (liveNowVis.length) shelfMap.live = shelf("直播 · 正在播", homeData.epg ? "节目信息来自节目单（EPG）" : "", liveNowVis.map(cardLive).join(""), "", "", "live");
   const favsVis = vaultFilterList(favs.items || [], (x) => (favCanonical(x) ? favCanonical(x).key : x.id));
   if (!homeData.guest && favsVis.length) {
     SHELF.favs = { title: "我的收藏", items: () => favsVis, card: cardFeed, link: ["#/lib/favs", "全部收藏"] };
     shelfMap.favs = shelf("我的收藏", favsVis.length + " 个本地收藏", favsVis.slice(0, 16).map(cardFeed).join(""), "#/lib/favs", "全部收藏", "favs");
   }
-  if (!homeData.guest && homeData.series_updates.length) shelfMap.series = shelf("剧集追更", "B 站与 YouTube 更新", homeData.series_updates.map(cardSeries).join(""), "#/series", "全部剧集", "series");
+  const seriesUpVis = kids.enabled ? (homeData.series_updates || []).filter((x) => kidsItemAllowed(x, kids.allowed_tags)) : (homeData.series_updates || []);
+  if (!homeData.guest && seriesUpVis.length) shelfMap.series = shelf("剧集追更", "B 站与 YouTube 更新", seriesUpVis.map(cardSeries).join(""), "#/series", "全部剧集", "series");
   shelfMap.feeds = feedShelves();
   let onbHTML = "";
   if (!homeData.guest) {
@@ -20239,7 +20351,8 @@ function renderHome() {
         ${liteRoute("series", EDITION) === "series" ? `<a href="#/series"><b>${ic("series")}加一部剧</b><p>番剧、多集视频、合集、播放列表都行，按顺序播，接着上次的地方。</p></a>` : ""}
         ${homeData.library && homeData.library.enabled ? `<a href="#/lib/local"><b>${ic("lib")}我的片库</b><p>网盘或电脑上的电影、剧集和家庭视频。</p></a>` : ""}</div>`;
     } else if (homeData.creator_updates.length) {
-      shelfMap.creators = shelf("UP 主更新", homeData.creator_updates.length + " 个没看的视频", homeData.creator_updates.map(cardVideo).join(""), "", "", "creators");
+      const crVis = kids.enabled ? homeData.creator_updates.filter((x) => kidsItemAllowed(x, kids.allowed_tags)) : homeData.creator_updates;
+      if (crVis.length) shelfMap.creators = shelf("UP 主更新", crVis.length + " 个没看的视频", crVis.map(cardVideo).join(""), "", "", "creators");
     }
     if ((homeData.library_wished || []).length) shelfMap.wished = shelf("想看的片子到了", "豆瓣「想看」里的，片库里有了", homeData.library_wished.map(cardWish).join(""), "#/lib/douban", "想看");
     if ((webLib.items || []).length) shelfMap.weblib = shelf("私人网址片源", "手工收藏的影视网页与直链", webLib.items.slice(0, 12).map(webLibCard).join(""), "#/lib/web", "管理网址");
@@ -21754,7 +21867,9 @@ function vaultHasTouchID() {
   return !!(window.__rootvNativeCaps && window.__rootvNativeCaps.vaultTouchID);
 }
 function vaultFilterList(items, keyFn) {
-  return vaultFilterItems(items, vault.hiddenSet, keyFn);
+  const afterVault = vaultFilterItems(items, vault.hiddenSet, keyFn);
+  if (!kids.enabled) return afterVault;
+  return afterVault.filter((x) => kidsItemAllowed(x, kids.allowed_tags));
 }
 async function loadVaultStatus(quiet) {
   if (isGuest()) return;
@@ -22196,13 +22311,20 @@ function cmdkBuildItems() {
 
   // 快捷操作（零网络请求，复用现有运行时函数）
   push({ group: "快捷操作", icon: "play", title: "继续观看", subtitle: "一键续播最近观看的节目", keywords: "continue resume jixu 续播", run: () => runActionRoute({ type: "action", name: "continue" }) });
-  if (!guest) {
+  if (!guest && !kids.enabled) {
     push({ group: "快捷操作", icon: "lock", title: "锁定私密保险箱", subtitle: "立即锁定全部会话的保险箱", keywords: "vault lock baoxian 上锁", run: () => vaultLock(true) });
+    push({ group: "快捷操作", icon: "users", title: "创建一起看房间", subtitle: "生成 6 位房号与家人同步观影", keywords: "party watchparty yiqikan 观影房", run: () => { openPartySheet(); partyCreate(); } });
+  } else if (!guest && kids.enabled) {
     push({ group: "快捷操作", icon: "users", title: "创建一起看房间", subtitle: "生成 6 位房号与家人同步观影", keywords: "party watchparty yiqikan 观影房", run: () => { openPartySheet(); partyCreate(); } });
   }
   push({ group: "快捷操作", icon: "tv", title: "悬浮迷你置顶窗", subtitle: "将播放器切换为无边框置顶迷你小窗", keywords: "mini float pin 悬浮 迷你 置顶 小窗", run: () => runActionRoute({ type: "action", name: "mini-mode" }) });
   push({ group: "快捷操作", icon: "tv", title: "切换客厅 TV 模式", subtitle: isTvMode() ? "当前已开启 · 点击退出（⇧T）" : "切换 10 英尺大字遥控视图（⇧T）", keywords: "tv mode 客厅 大字", run: () => { const next = !isTvMode(); applyTvMode(next); toast(next ? "已开启客厅 TV 模式（Esc 退出）" : "已退出客厅 TV 模式"); } });
   push({ group: "快捷操作", icon: "moon", title: "切换深色 / 浅色外观", subtitle: document.documentElement.dataset.theme === "light" ? "当前浅色 · 切换到深色" : "当前深色 · 切换到浅色", keywords: "theme dark light 外观 主题 深色 浅色", run: () => { const next = document.documentElement.dataset.theme === "light" ? "dark" : "light"; lsSet("rootv.theme", next); applyTheme(next); toast(next === "light" ? "已切换到浅色外观" : "已切换到深色外观"); } });
+  push({ group: "快捷操作", icon: "sun", title: "切换强调色", subtitle: "轮换珊瑚橙 / 海湾蓝 / 翡翠绿 / 暮光紫 / 琥珀金 / 玫瑰红", keywords: "accent color theme 强调色 主题色 颜色", run: () => { const cur = normalizeAccent(document.documentElement.dataset.accent); const next = VALID_ACCENTS[(VALID_ACCENTS.indexOf(cur) + 1) % VALID_ACCENTS.length]; lsSet("rootv.accent", next); applyAccent(next); toast("已切换强调色"); } });
+  push({ group: "快捷操作", icon: "sliders", title: "切换卡片密度", subtitle: "轮换紧凑 / 舒适 / 宽松海报墙间距", keywords: "density grid compact spacious 卡片密度 间距 紧凑 宽松", run: () => { const cur = normalizeDensity(document.documentElement.dataset.density); const next = VALID_DENSITIES[(VALID_DENSITIES.indexOf(cur) + 1) % VALID_DENSITIES.length]; lsSet("rootv.density", next); applyDensity(next); toast("已切换卡片密度：" + (next === "compact" ? "紧凑" : next === "spacious" ? "宽松" : "舒适")); } });
+  if (!guest) {
+    push({ group: "快捷操作", icon: "shield", title: "儿童模式设置", subtitle: kids.enabled ? "已开启 · 点击管理时长与允许标签" : "设置每日时长上限与家长 PIN 码", keywords: "kids mode parent pin 儿童模式 家长 限制", run: () => openKidsSheet() });
+  }
   push({ group: "快捷操作", icon: "sun", title: "切换节能模式", subtitle: isPowerSave() ? "当前已开启 · 恢复毛玻璃与动效" : "降低 MacBook 耗电与发热", keywords: "power save 节能 省电", run: () => { const next = !isPowerSave(); applyPowerSave(next); toast(next ? "已开启节能模式" : "已关闭节能模式"); } });
   if (!guest) {
     push({ group: "快捷操作", icon: "bell", title: "打开小电视伴侣 / 番茄钟", subtitle: "桌面联动 · 专注计时与海报相框", keywords: "companion pomodoro 伴侣 番茄钟 白噪音", run: () => { location.hash = "#/devices"; setTimeout(() => { const c = $("companionCard"); if (c) c.scrollIntoView({ behavior: isPowerSave() ? "instant" : "smooth", block: "center" }); }, 140); } });
@@ -22280,6 +22402,7 @@ function cmdkBuildItems() {
   ];
   for (const [base, title, icon, hash, keywords] of navs) {
     if (guest && !GUEST_ROUTES.includes(base)) continue;
+    if (kids.enabled && hash === "#/lib/vault") continue;
     push({ group: "快速导航", icon, title, subtitle: hash, keywords, run: () => { location.hash = hash; } });
   }
 
@@ -22599,6 +22722,333 @@ if ($("healthCheckBtn")) $("healthCheckBtn").addEventListener("click", () => { l
       });
     }).catch(() => {});
   }
+}
+
+// ---- Combo 17 运行时：强调色/密度引导、儿童模式 (#12)、直播自动切线与 EPG 开播提醒 (#8) ----
+applyAccent(lsGet("rootv.accent", "coral"));
+applyDensity(lsGet("rootv.density", "comfortable"));
+for (const b of qsa("[data-accent-pick]")) b.onclick = () => {
+  const id = normalizeAccent(b.dataset.accentPick);
+  lsSet("rootv.accent", id);
+  applyAccent(id);
+};
+for (const b of qsa("[data-density-pick]")) b.onclick = () => {
+  const id = normalizeDensity(b.dataset.densityPick);
+  lsSet("rootv.density", id);
+  applyDensity(id);
+};
+
+// #12 儿童模式
+const kids = {
+  configured: false,
+  enabled: false,
+  daily_limit_min: 0,
+  used_sec: 0,
+  remaining_sec: 0,
+  limit_reached: false,
+  allowed_tags: [],
+  loaded: false,
+  hbTimer: 0,
+  sheetEnabled: false,
+};
+function syncKidsUI() {
+  document.documentElement.classList.toggle("rootv-kids-mode", !!kids.enabled);
+  const sum = $("kidsModeSummary");
+  if (sum) {
+    if (!kids.enabled) {
+      sum.textContent = "按标签筛选适合孩子的内容，并支持每日观看时长限制";
+    } else {
+      const lim = Number(kids.daily_limit_min) || 0;
+      const usedMin = Math.floor((Number(kids.used_sec) || 0) / 60);
+      const tagsTxt = Array.isArray(kids.allowed_tags) && kids.allowed_tags.length
+        ? " · 仅限：" + kids.allowed_tags.join("、")
+        : "";
+      sum.textContent = (lim > 0 ? `今日已看 ${usedMin} / ${lim} 分钟` : `今日已看 ${usedMin} 分钟（不限时长）`) + tagsTxt;
+    }
+  }
+  if (kids.enabled && route === "lib" && libTab === "vault") {
+    location.hash = "#/lib/local";
+  }
+}
+function enforceKidsLock() {
+  if (!kids.enabled || !kids.limit_reached) {
+    const ov = $("kidsLockOverlay");
+    if (ov) ov.hidden = true;
+    return;
+  }
+  const v = $("watchVideo");
+  if (v && !v.paused) {
+    try { v.pause(); } catch (_) {}
+  }
+  const ov = $("kidsLockOverlay");
+  if (ov) {
+    ov.hidden = false;
+    const msg = $("kidsLockMsg");
+    if (msg) { msg.textContent = ""; msg.classList.remove("bad"); }
+    const pin = $("kidsUnlockPin");
+    if (pin) { pin.value = ""; pin.focus({ preventScroll: true }); }
+  }
+}
+function stopKidsHeartbeat() {
+  if (kids.hbTimer) { clearInterval(kids.hbTimer); kids.hbTimer = 0; }
+}
+function scheduleKidsHeartbeat() {
+  stopKidsHeartbeat();
+  if (!kids.enabled || isGuest()) return;
+  kids.hbTimer = setInterval(async () => {
+    if (!kids.enabled || isGuest() || document.hidden) return;
+    if (!watching || pcPaused()) return;
+    try {
+      const res = await call("POST", "api/kids/heartbeat", { delta_sec: 30 });
+      if (res && res.ok !== false) applyKidsStatus(res);
+    } catch (_) {}
+  }, 30000);
+}
+function applyKidsStatus(st) {
+  if (!st || typeof st !== "object") return;
+  kids.configured = !!st.configured;
+  kids.enabled = !!st.enabled;
+  kids.daily_limit_min = Number(st.daily_limit_min) || 0;
+  kids.used_sec = Number(st.used_sec) || 0;
+  kids.remaining_sec = Number(st.remaining_sec) || 0;
+  kids.limit_reached = !!st.limit_reached;
+  kids.allowed_tags = Array.isArray(st.allowed_tags) ? st.allowed_tags.map((x) => String(x || "").trim()).filter(Boolean) : [];
+  kids.loaded = true;
+  syncKidsUI();
+  enforceKidsLock();
+  if (kids.enabled) scheduleKidsHeartbeat();
+  else stopKidsHeartbeat();
+  if (route === "home" && homeData) renderHome();
+  if (route === "live") { channelsSig = ""; renderChannels(); }
+  if (route === "lib") {
+    libNavHTML = "";
+    libNav();
+    if (libTab === "local") renderLib();
+    if (libTab === "favs") renderFavs();
+  }
+}
+async function loadKidsStatus(quiet) {
+  if (isGuest()) return;
+  try {
+    const st = await call("GET", "api/kids/status");
+    if (st && st.ok !== false) applyKidsStatus(st);
+  } catch (e) {
+    if (!quiet && !(e instanceof SignedOut)) toast("读取儿童模式状态失败", true);
+  }
+}
+function openKidsSheet() {
+  const sheet = $("kidsSheet");
+  if (!sheet) return;
+  kids.sheetEnabled = !!kids.enabled;
+  const sw = $("kidsEnabledSw");
+  if (sw) sw.setAttribute("aria-checked", String(kids.sheetEnabled));
+  const lim = $("kidsDailyLimit");
+  if (lim) lim.value = String([30, 60, 90, 120, 0].includes(Number(kids.daily_limit_min)) ? Number(kids.daily_limit_min) : 0);
+  const tags = $("kidsTagsInput");
+  if (tags) tags.value = (kids.allowed_tags || []).join(", ");
+  const curPin = $("kidsCurPin"), newPin = $("kidsNewPin"), msg = $("kidsSheetMsg");
+  if (curPin) curPin.value = "";
+  if (newPin) newPin.value = "";
+  if (msg) { msg.textContent = ""; msg.classList.remove("bad"); }
+  openSheet(sheet);
+}
+if ($("kidsSetupBtn")) $("kidsSetupBtn").onclick = () => openKidsSheet();
+if ($("kidsEnabledSw")) $("kidsEnabledSw").onclick = () => {
+  kids.sheetEnabled = !kids.sheetEnabled;
+  $("kidsEnabledSw").setAttribute("aria-checked", String(kids.sheetEnabled));
+};
+if ($("kidsSaveBtn")) $("kidsSaveBtn").onclick = async () => {
+  const msg = $("kidsSheetMsg");
+  const lim = Number(($("kidsDailyLimit") && $("kidsDailyLimit").value) || 0);
+  const rawTags = String(($("kidsTagsInput") && $("kidsTagsInput").value) || "");
+  const allowed_tags = rawTags.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+  const pin = String(($("kidsCurPin") && $("kidsCurPin").value) || "").trim();
+  const new_pin = String(($("kidsNewPin") && $("kidsNewPin").value) || "").trim();
+  const body = { enabled: kids.sheetEnabled, daily_limit_min: lim, allowed_tags };
+  if (pin) body.pin = pin;
+  if (new_pin) body.new_pin = new_pin;
+  try {
+    const res = await call("POST", "api/kids/config", body);
+    if (!res || res.ok === false) {
+      if (msg) { msg.textContent = (res && res.error) || "保存失败"; msg.classList.add("bad"); }
+      return;
+    }
+    applyKidsStatus(res);
+    closeSheets();
+    toast(kids.enabled ? "儿童模式已更新" : "儿童模式已关闭");
+  } catch (e) {
+    if (msg) { msg.textContent = (e && e.message) || "网络不通"; msg.classList.add("bad"); }
+  }
+};
+if ($("kidsResetTodayBtn")) $("kidsResetTodayBtn").onclick = async () => {
+  const msg = $("kidsSheetMsg");
+  const pin = String(($("kidsCurPin") && $("kidsCurPin").value) || "").trim();
+  try {
+    const res = await call("POST", "api/kids/reset-today", pin ? { pin } : {});
+    if (!res || res.ok === false) {
+      if (msg) { msg.textContent = (res && res.error) || "重置失败"; msg.classList.add("bad"); }
+      return;
+    }
+    applyKidsStatus(res);
+    if (msg) { msg.textContent = "今日观看时长已重置"; msg.classList.remove("bad"); }
+    toast("今日观看时长已重置");
+  } catch (e) {
+    if (msg) { msg.textContent = (e && e.message) || "网络不通"; msg.classList.add("bad"); }
+  }
+};
+if ($("kidsUnlockBtn")) $("kidsUnlockBtn").onclick = async () => {
+  const pin = String(($("kidsUnlockPin") && $("kidsUnlockPin").value) || "").trim();
+  const msg = $("kidsLockMsg");
+  try {
+    const res = await call("POST", "api/kids/reset-today", { pin });
+    if (!res || res.ok === false) {
+      if (msg) { msg.textContent = (res && res.error) || "PIN 码不正确"; msg.classList.add("bad"); }
+      return;
+    }
+    applyKidsStatus(res);
+    toast("已重置今日时长，可以继续观看了");
+  } catch (e) {
+    if (msg) { msg.textContent = (e && e.message) || "网络不通"; msg.classList.add("bad"); }
+  }
+};
+if ($("kidsDisableBtn")) $("kidsDisableBtn").onclick = async () => {
+  const pin = String(($("kidsUnlockPin") && $("kidsUnlockPin").value) || "").trim();
+  const msg = $("kidsLockMsg");
+  try {
+    const res = await call("POST", "api/kids/config", { enabled: false, pin });
+    if (!res || res.ok === false) {
+      if (msg) { msg.textContent = (res && res.error) || "PIN 码不正确"; msg.classList.add("bad"); }
+      return;
+    }
+    applyKidsStatus(res);
+    toast("已关闭儿童模式");
+  } catch (e) {
+    if (msg) { msg.textContent = (e && e.message) || "网络不通"; msg.classList.add("bad"); }
+  }
+};
+
+// #8 直播自动切线
+const liveTriedLines = {};
+function tryLiveFailover(channelId, lines, curRoute, reason) {
+  if (!watching || !channelId) return false;
+  const total = Math.max(Array.isArray(lines) ? lines.length : 0, watching.routes || 0);
+  if (total < 2) return false;
+  const now = Date.now();
+  const rec = liveTriedLines[channelId];
+  const tried = rec && now - rec.at < REOPEN_WINDOW_MS ? rec.tried : new Set();
+  tried.add(curRoute);
+  const arr = Array.from({ length: total }, (_, i) => (Array.isArray(lines) && lines[i] != null ? lines[i] : {}));
+  const next = pickNextFailoverLine(arr, Array.from(tried), curRoute);
+  if (next < 0) return false;
+  tried.add(next);
+  liveTriedLines[channelId] = { tried, at: now };
+  toast("线路卡顿，已自动切换至备用线路");
+  switching(watching.name || channelId, reason || "线路卡顿，正在切换至备用线路…");
+  setTimeout(() => {
+    if (!watching || watching.channel !== channelId) return;
+    startDirect(Object.assign({}, watching.again, { route: next }), { group: watching.group, again: true, failover: true });
+  }, 200);
+  return true;
+}
+
+// #8 EPG 开播提醒
+const epgRem = { items: [], seenDue: new Set(), timer: 0, active: null };
+function epgRemFind(channelId, startSec) {
+  const s = Number(startSec);
+  return epgRem.items.find((r) => r && (r.channel_id || r.channel) === channelId && Math.abs(Number(r.start) - s) < 60) || null;
+}
+function showEpgReminderBanner(rem) {
+  if (!rem) return;
+  const box = $("epgReminderToast");
+  if (!box) return;
+  epgRem.active = rem;
+  const cid = rem.channel_id || rem.channel || "";
+  const lead = formatReminderLead(rem.start, Date.now() / 1000);
+  const t = $("epgRemTitle"), s = $("epgRemSub");
+  if (t) t.textContent = (rem.title || "节目即将开播") + (lead ? " · " + lead : "");
+  if (s) s.textContent = [rem.channel_name || cid, rem.start ? hm(rem.start) : ""].filter(Boolean).join(" · ");
+  box.hidden = false;
+  try {
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      new Notification("小鼠电视 · 开播提醒", {
+        body: (rem.channel_name || cid) + "：" + (rem.title || "") + (lead ? "（" + lead + "）" : ""),
+      });
+    }
+  } catch (_) {}
+}
+function hideEpgReminderBanner() {
+  const box = $("epgReminderToast");
+  if (box) box.hidden = true;
+  epgRem.active = null;
+}
+if ($("epgRemClose")) $("epgRemClose").onclick = () => hideEpgReminderBanner();
+if ($("epgRemSwitch")) $("epgRemSwitch").onclick = () => {
+  const rem = epgRem.active;
+  hideEpgReminderBanner();
+  const cid = rem && (rem.channel_id || rem.channel);
+  if (!cid) return;
+  const ch = data && Array.isArray(data.groups)
+    ? data.groups.flatMap((g) => g.channels || []).find((x) => x.id === cid)
+    : null;
+  if (ch) playChannel(ch);
+  else playOnPc({ kind: "channel", channel: cid }, rem.channel_name || cid);
+};
+async function toggleEpgReminder(c, p, existing) {
+  try {
+    if (existing) {
+      const res = await call("POST", "api/epg/reminders/delete", { id: existing.id });
+      if (!res || res.ok === false) { toast((res && res.error) || "取消提醒失败", true); return false; }
+      epgRem.items = epgRem.items.filter((r) => r !== existing && r.id !== existing.id);
+      toast("已取消开播提醒");
+      return true;
+    }
+    const res = await call("POST", "api/epg/reminders/add", {
+      channel_id: c.id,
+      channel_name: c.name || c.id,
+      title: p.title || "",
+      start: p.start,
+      end: p.end || 0,
+    });
+    if (!res || res.ok === false) { toast((res && res.error) || "设置提醒失败", true); return false; }
+    const created = res.item || res.reminder || { id: res.id || (c.id + ":" + p.start), channel_id: c.id, channel_name: c.name || c.id, title: p.title || "", start: p.start, end: p.end || 0 };
+    if (!res.duplicate) epgRem.items.push(created);
+    toast(res.duplicate ? "该节目已设置提醒" : "已添加开播提醒");
+    return true;
+  } catch (e) {
+    toast((e && e.message) || "操作失败", true);
+    return false;
+  }
+}
+async function pollEpgReminders() {
+  if (isGuest() || !(data && data.epg)) return;
+  try {
+    const res = await call("GET", "api/epg/reminders");
+    if (!res || res.ok === false) return;
+    if (Array.isArray(res.items || res.reminders)) {
+      epgRem.items = res.items || res.reminders;
+    }
+    const due = Array.isArray(res.due) ? res.due : [];
+    const fresh = due.filter((r) => {
+      const key = r && (r.id || ((r.channel_id || r.channel) + ":" + r.start));
+      if (!key || epgRem.seenDue.has(key)) return false;
+      epgRem.seenDue.add(key);
+      return true;
+    });
+    if (fresh.length) {
+      showEpgReminderBanner(fresh[0]);
+      for (const r of fresh) {
+        if (r && r.id) call("POST", "api/epg/reminders/ack", { id: r.id }).catch(() => {});
+      }
+    }
+  } catch (_) {}
+}
+function scheduleEpgReminderPoll() {
+  if (epgRem.timer) { clearInterval(epgRem.timer); epgRem.timer = 0; }
+  if (isGuest()) return;
+  pollEpgReminders();
+  epgRem.timer = setInterval(() => {
+    if (!document.hidden && !isGuest() && data && data.epg) pollEpgReminders();
+  }, 60000);
 }
 
 // ======================================================================= 开始
