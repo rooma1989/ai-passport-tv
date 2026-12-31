@@ -14,7 +14,7 @@ GET /api/search/local?q=（web.py，要登录）一次回答几段，每段里�
 谁能看到什么和原来一样：访客（扫设备码进来的）只有直播台和节目单（首页、直播页他们本来就看得到）；
 片库只给登录的家里人，而且只在自建 / 电脑客户端（relay.library）；订阅是每个人自己的。
 全在内存里比，不上网、不写盘，页面边打字边问（停手一下就问，见 console.js 的 aggSearch）。
-拼音首字母要拼音表（新依赖），没有做。
+拼音首字母匹配走内置纯标准库 pinyin 模块（GBK 一级字区间表 + 高频二级字/繁体字覆盖表），排在原文匹配之后。
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ import os
 import re
 import unicodedata
 
-from . import epg, home
+from . import epg, home, pinyin
 from .state import is_fav
 from .tenants import Caller, NotFound
 
@@ -44,8 +44,9 @@ EPG_PER_CHANNEL = 80
 SECTIONS = (("live", "直播台"), ("epg", "正在播和即将播出"), ("library", "片库"),
             ("series", "剧集与番剧"), ("up", "UP 主"))
 
-# 像不像：越小越像。EXACT 原样相同（规整后），PREFIX 开头相同，INSIDE 名字里有，WORDS 几个词都有（不连着）。
-EXACT, PREFIX, INSIDE, WORDS = 0, 1, 2, 3
+# 像不像：越小越像。EXACT 原样相同（规整后），PREFIX 开头相同，INSIDE 名字里有，WORDS 几个词都有（不连着），
+# PINYIN_PREFIX / PINYIN_INSIDE 为拼音首字母前缀/包含匹配（排在原文匹配之后）。
+EXACT, PREFIX, INSIDE, WORDS, PINYIN_PREFIX, PINYIN_INSIDE = 0, 1, 2, 3, 4, 5
 
 _PUNCT = re.compile(r"[\s\-_·•・．.,，。、|:：;；/\\'\"!！?？()（）\[\]【】《》<>〈〉「」『』+＋~～#＃&＆*]+")
 
@@ -71,6 +72,7 @@ class Query:
         key, _dropped = epg.key_of(text)
         # 台名的规整只在像台名的时候用（「CCTV5」「湖南卫视」）；去掉的太多（只剩一两个字）就不用。
         self.key = key if key and len(key) >= 2 else ""
+        self._pinyin = pinyin.is_pinyin_query(self.flat)
 
     def __bool__(self) -> bool:
         return bool(self.flat)
@@ -84,6 +86,7 @@ class Query:
             flat = norm(name)
             if not flat:
                 continue
+            found = None
             if flat == self.flat or (channel and self.key and epg.key_of(name)[0] == self.key):
                 found = EXACT
             elif flat.startswith(self.flat):
@@ -92,7 +95,13 @@ class Query:
                 found = INSIDE
             elif len(self.words) > 1 and all(word in flat for word in self.words):
                 found = WORDS
-            else:
+            elif self._pinyin:
+                py = pinyin.initials(name)
+                if py.startswith(self.flat):
+                    found = PINYIN_PREFIX
+                elif self.flat in py:
+                    found = PINYIN_INSIDE
+            if found is None:
                 continue
             if best is None or found < best:
                 best = found
