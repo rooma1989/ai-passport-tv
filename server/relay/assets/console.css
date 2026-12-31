@@ -2759,6 +2759,25 @@ html.rootv-macos-pip #pcwin .pcmsg-mascot { width: 38px; height: 38px; }
 #pcwin .pcmenu .pcfx-reset { display: inline-flex; width: auto; grid-template-columns: none; padding: 2px 8px; font-size: 11.5px; border-radius: 6px; background: rgba(255,255,255,.08); color: rgba(235,235,245,.85); }
 #pcwin .pcmenu .pcfx-reset:hover { background: rgba(255,255,255,.16); }
 
+/* ==== Combo 11: #2 播放器定时休眠指示标签 ==== */
+#pcwin .pctxt.pcsleep {
+  background: rgba(255,107,61,.22);
+  color: #ffd4c4;
+  border: 1px solid rgba(255,107,61,.45);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  padding: 0 9px;
+}
+#pcwin .pctxt.pcsleep:hover { background: rgba(255,107,61,.34); }
+#pcwin.compact .pcrow #pcSleepTag { padding: 0 7px; font-size: 11.5px; }
+:root[data-theme=light] #pcwin.rail .pcsidectl .pctxt.pcsleep {
+  background: rgba(255,107,61,.14);
+  color: #c2410c;
+  border-color: rgba(255,107,61,.38);
+}
+:root[data-theme=light] #pcwin.rail .pcsidectl .pctxt.pcsleep:hover { background: rgba(255,107,61,.22); }
+
 .bm-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; flex-wrap: wrap; }
 .bm-bar p { margin: 0; font-size: 13px; color: var(--label-3); }
 .bm-list { display: flex; flex-direction: column; gap: 8px; }

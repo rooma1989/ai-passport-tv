@@ -183,14 +183,32 @@
   .pcctrl-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 10px 0 4px; box-shadow: inset 0 1px 0 var(--sep); }
   .pcctrl-row .btn { width: 100%; height: 42px; font-size: 13.5px; margin-top: 0; }
   .pcctrl-row .btn[aria-pressed="true"] { background: var(--brand); color: #fff; }
+  /* Combo 11: #4 手机遥控离线提示条、外观切换与快捷锁/控制台入口 */
+  #top .tr { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .rtheme-btn { width: 40px; height: 40px; flex: none; border-radius: 999px; background: var(--fill); color: var(--label); display: grid; place-items: center; }
+  .rtheme-btn:hover { background: var(--fill-2); }
+  .rnet-banner { top: calc(env(safe-area-inset-top, 0px) + 8px); max-width: calc(100vw - 24px); z-index: 80; }
+  .rquick-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+  .rquick-row .btn { width: 100%; height: 46px; font-size: 14px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
+  .rquick-lock { background: rgba(255,90,78,.12); color: var(--bad); border: 1px solid rgba(255,90,78,.28); }
+  .rquick-console { background: var(--fill); color: var(--label); border: 1px solid var(--sep); }
+  :root[data-theme=light] .rscreen .prog { background: rgba(0,0,0,.10); }
+  :root[data-theme=light] .rscreen .rdev { color: var(--label-3); }
+  :root[data-theme=light] .rtheme-btn { background: var(--fill-2); color: var(--label); }
+  :root[data-theme=light] #usePcBtn { background: rgba(255,107,61,.12); border-color: rgba(255,107,61,.32); color: #c2410c; }
+  :root[data-theme=light] .rquick-lock { background: rgba(220,38,38,.09); color: #b91c1c; border-color: rgba(220,38,38,.24); }
+  :root[data-theme=light] .rquick-console { background: var(--bg-2); color: var(--label); border-color: var(--sep); }
+  :root[data-theme=light] .pcstop-row .btn { background: rgba(220,38,38,.09); color: #b91c1c; }
+  :root[data-theme=light] .shb p.warn { background: rgba(255,179,64,.22); }
 </style>
 </head>
 <body>
 <div id="app" class="m onremote">
+  <div id="netBanner" class="net-banner rnet-banner" role="status" aria-live="polite" hidden><span class="net-dot" aria-hidden="true"></span><span id="netBannerText">当前网络已断开，恢复后将自动重连</span></div>
   <!-- 顶栏：字标，右边是「遥控哪台」（不止一台时点开选；只有一台时只显示它在不在线）。 -->
   <header id="top">
     <div class="tl"><span class="rbrand"><img src="icon-180.png" width="26" height="26" alt="">RooTV</span></div>
-    <div class="tr"><button class="tchip" id="tvchip" aria-haspopup="dialog" hidden><span class="dot off"></span><span class="nm" id="tvname"></span><small id="tvauto"></small></button></div>
+    <div class="tr"><button type="button" class="iconbtn rtheme-btn" id="themeToggle" aria-label="切换深色或浅色外观" title="切换外观"><span data-ic="sun" data-ics="18"></span></button><button class="tchip" id="tvchip" aria-haspopup="dialog" hidden><span class="dot off"></span><span class="nm" id="tvname"></span><small id="tvauto"></small></button></div>
   </header>
   <main id="main">
     <div id="view">
@@ -272,6 +290,10 @@
         </div>
         <div class="list nolite" id="petsBox" style="margin-top:14px">
           <button class="li pets-li" id="petline"><span class="pv"><img class="pix" id="petface" width="32" height="32" alt=""></span><span class="tx">宠物<small>等待、暂停、出错时它出现在电视上</small></span><em id="petname">--</em><i class="chev" aria-hidden="true">›</i></button>
+        </div>
+        <div class="rquick-row noguest" id="rQuickRow">
+          <button type="button" class="btn sm rquick-lock" id="rVaultLock">一键锁保险箱</button>
+          <a class="btn sm rquick-console" id="rConsoleLink" href="console#/home">完整控制台</a>
         </div>
       </section>
 
@@ -562,6 +584,44 @@ function toast(text, bad) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { node.className = ""; }, 2600);
 }
+
+function hapticTap(ms = 10) {
+  try {
+    if (navigator && typeof navigator.vibrate === "function") navigator.vibrate(ms);
+  } catch (e) {}
+}
+
+function normalizeRemoteTheme(v) {
+  return v === "light" ? "light" : "dark";
+}
+function applyRemoteTheme(theme) {
+  const t = normalizeRemoteTheme(theme);
+  document.documentElement.dataset.theme = t;
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.content = t === "light" ? "#f2f2f6" : "#0b0b0d";
+  const metaScheme = document.querySelector('meta[name="color-scheme"]');
+  if (metaScheme) metaScheme.content = t;
+  const btn = $("themeToggle");
+  if (btn) {
+    btn.innerHTML = ic(t === "light" ? "moon" : "sun", 18);
+    btn.setAttribute("aria-label", t === "light" ? "切换到深色外观" : "切换到浅色外观");
+    btn.title = t === "light" ? "切换到深色外观" : "切换到浅色外观";
+  }
+}
+(() => {
+  let saved = "dark";
+  try { saved = localStorage.getItem("rootv.theme") || "dark"; } catch (e) {}
+  applyRemoteTheme(saved);
+  if ($("themeToggle")) {
+    $("themeToggle").onclick = () => {
+      hapticTap(8);
+      const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+      try { localStorage.setItem("rootv.theme", next); } catch (e) {}
+      applyRemoteTheme(next);
+      toast(next === "light" ? "已切换到浅色外观" : "已切换到深色外观");
+    };
+  }
+})();
 
 async function call(method, path, body) {
   const options = { method, credentials: "same-origin", headers: {} };
@@ -2757,11 +2817,12 @@ async function control(path, body) {
   toast("已跳到 " + clock(answer.position) + "，小电视马上接上");
   startPending(data.now.channel, data.now.name, answer.at, true, "seek", answer.position);
 }
-$("back").onclick = () => control("api/seek", { delta: -30 });
-$("fwd").onclick = () => control("api/seek", { delta: 30 });
-$("next").onclick = () => control("api/next");
-$("prev").onclick = () => control("api/previous");
+$("back").onclick = () => { hapticTap(); control("api/seek", { delta: -30 }); };
+$("fwd").onclick = () => { hapticTap(); control("api/seek", { delta: 30 }); };
+$("next").onclick = () => { hapticTap(); control("api/next"); };
+$("prev").onclick = () => { hapticTap(); control("api/previous"); };
 $("pause").onclick = () => {
+  hapticTap();
   if (pcActive()) {
     const st = pcInfo().state || {};
     control(st.paused ? "api/resume" : "api/pause");
@@ -2802,9 +2863,28 @@ $("openFullApp").onclick = () => {
   try { localStorage.removeItem("remote.classic"); } catch (e) {}
   location.href = "console#/home";
 };
+if ($("rConsoleLink")) {
+  $("rConsoleLink").onclick = () => {
+    hapticTap(8);
+    try { localStorage.removeItem("remote.classic"); } catch (e) {}
+  };
+}
+if ($("rVaultLock")) {
+  $("rVaultLock").onclick = async () => {
+    hapticTap(15);
+    if (data && data.me && data.me.role === "guest") return;
+    try {
+      const answer = await call("POST", "api/vault/lock", { all: true, all_sessions: true });
+      if (answer && answer.ok) toast("已锁定保险箱");
+      else toast((answer && answer.error) || "保险箱未启用或暂不可用", true);
+    } catch (e) {
+      toast("当前无法锁定保险箱，请稍后重试", true);
+    }
+  };
+}
 $("pcStopBtn").onclick = () => pcCommand("stop", {}, "已关闭电脑播放窗口");
-$("chUp").onclick = () => stepTv(-1);
-$("chDown").onclick = () => stepTv(1);
+$("chUp").onclick = () => { hapticTap(); stepTv(-1); };
+$("chDown").onclick = () => { hapticTap(); stepTv(1); };
 $("seek").addEventListener("input", () => { dragging = true; $("pos").textContent = clock(Number($("seek").value)); });
 $("seek").addEventListener("change", () => {
   dragging = false;
@@ -2838,6 +2918,30 @@ async function setDevice(body) {
     // 小电视收到后会报回新值；先等一下再允许刷新覆盖。
     setTimeout(() => { adjusting_dial = ""; refresh(); }, 1500);
   }
+}
+
+{
+  const netBanner = $("netBanner"), netText = $("netBannerText");
+  let netHideTimer = 0;
+  window.addEventListener("offline", () => {
+    clearTimeout(netHideTimer);
+    if (!netBanner || !netText) return;
+    netText.textContent = "当前网络已断开，恢复后将自动重连";
+    netBanner.classList.add("is-offline");
+    netBanner.classList.remove("is-online");
+    netBanner.hidden = false;
+  });
+  window.addEventListener("online", () => {
+    clearTimeout(netHideTimer);
+    if (netBanner && netText) {
+      netText.textContent = "网络已恢复，正在同步…";
+      netBanner.classList.remove("is-offline");
+      netBanner.classList.add("is-online");
+      netBanner.hidden = false;
+      netHideTimer = setTimeout(() => { if (netBanner) netBanner.hidden = true; }, 2500);
+    }
+    refresh();
+  });
 }
 
 refresh();

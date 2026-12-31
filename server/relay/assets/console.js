@@ -79,14 +79,39 @@ function siteTag(site) { return site === "youtube" ? "YouTube" : "B 站"; }
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
 class SignedOut extends Error {}
+const GET_ETAG_CACHE = new Map();
+function clearApiEtagCache() { GET_ETAG_CACHE.clear(); }
 async function call(method, path, body) {
   const options = { method, credentials: "same-origin", headers: {} };
+  const isGet = method === "GET" && body === undefined;
+  if (isGet && GET_ETAG_CACHE.has(path)) {
+    options.headers["If-None-Match"] = GET_ETAG_CACHE.get(path).etag;
+  }
   if (body !== undefined) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
   }
   const response = await fetch(path, options);
-  if (response.status === 404) throw new SignedOut("登录已失效");
+  if (response.status === 404) {
+    clearApiEtagCache();
+    throw new SignedOut("登录已失效");
+  }
+  if (isGet && response.status === 304 && GET_ETAG_CACHE.has(path)) {
+    return JSON.parse(GET_ETAG_CACHE.get(path).raw);
+  }
+  if (isGet && response.status === 200) {
+    const etag = response.headers && response.headers.get ? response.headers.get("ETag") : "";
+    if (etag) {
+      const raw = await response.text();
+      if (GET_ETAG_CACHE.has(path)) GET_ETAG_CACHE.delete(path);
+      else if (GET_ETAG_CACHE.size >= 32) {
+        const oldest = GET_ETAG_CACHE.keys().next().value;
+        if (oldest !== undefined) GET_ETAG_CACHE.delete(oldest);
+      }
+      GET_ETAG_CACHE.set(path, { etag, raw });
+      return JSON.parse(raw);
+    }
+  }
   return response.json();
 }
 async function busy(btn, work) {
@@ -838,6 +863,7 @@ function recoveryNotice(notice) {
 }
 
 function showLogin() {
+  clearApiEtagCache();
   if (watching) stopWatch();
   stopLanAuth();
   closeSheets();
@@ -3682,7 +3708,7 @@ function checkAutoSkip() {
     return;
   }
   const next = nextPart();
-  if (next && $("pcUpNext").hidden && shouldTriggerOutro(pos, dur, showOutroSec(watching), true, watching._outroTriggered)) {
+  if (next && $("pcUpNext").hidden && pcSleep.mode !== "ep" && shouldTriggerOutro(pos, dur, showOutroSec(watching), true, watching._outroTriggered)) {
     watching._outroTriggered = true;
     showUpNext(next);
   }
@@ -4938,6 +4964,16 @@ function watchEnded() {
     const cur = watching.parts.items[watching.parts.current - 1];
     if (cur) cur.watched = true;
   }
+  if (pcSleep.mode === "ep") {
+    clearPcSleepTimer(true);
+    hideUpNext();
+    const v = $("watchVideo");
+    if (v && !v.paused) v.pause();
+    renderPc();
+    watchSay("已播完本集，已停止连播", false);
+    toast("已播完本集，已停止连播");
+    return;
+  }
   const sid = watching.sid;
   renderPc();
   endChoices().then(({ prev, next }) => {
@@ -5009,7 +5045,7 @@ function renderPc() {
   $("pcSubs").classList.toggle("on", subs.n >= 0 || (!!subs.extName && subs.n === -2) || pcSub2.cues.length > 0);
   if ($("pcFx")) {
     $("pcFx").hidden = watching.kind !== "video" && !audioFxEnabled();
-    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(loadVideoFx()) || pcAb.a != null || pcAb.b != null);
+    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(loadVideoFx()) || pcAb.a != null || pcAb.b != null || pcSleep.mode !== "off");
   }
   if ($("pcMark")) {
     $("pcMark").hidden = !pcMediaKey();
@@ -5879,7 +5915,7 @@ function closeMenu() {
 }
 document.addEventListener("pointerdown", (event) => {
   const menu = $("pcMenu");
-  if (!menu.hidden && !menu.contains(event.target) && !(event.target && event.target.closest && event.target.closest("#pcRate, #pcQuality, #pcSubs, #pcAudio, #pcSkip, #pcFx, #watchLine"))) closeMenu();
+  if (!menu.hidden && !menu.contains(event.target) && !(event.target && event.target.closest && event.target.closest("#pcRate, #pcQuality, #pcSubs, #pcAudio, #pcSkip, #pcFx, #pcSleepTag, #watchLine"))) closeMenu();
 }, true);
 // YouTube 的 DASH 还没放起来就出错（浏览器放不了、取不到索引）：改要合体的 360p 文件（没有时中转给 HLS）。
 function dashFallback(why) {
@@ -6465,6 +6501,104 @@ function shouldShowScrollTop(scrollTop, threshold = 600) {
 }
 // ---- 组合10纯函数到此 ----
 
+// ---- 组合11纯函数（tests/console_combo11_test.mjs 截出这一段单独测）----
+function sleepTimerFormat(mode, remainSec) {
+  if (!mode || mode === "off") return "";
+  if (mode === "ep") return "播完本集";
+  if (mode === "min") {
+    const s = Math.max(0, Math.ceil(Number(remainSec) || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+  }
+  return "";
+}
+function sleepFadeVolume(baseVol, remainSec, fadeSec = 5) {
+  const base = Math.min(1, Math.max(0, Number.isFinite(Number(baseVol)) ? Number(baseVol) : 1));
+  const fade = Math.max(0, Number(fadeSec) || 0);
+  const rem = Number(remainSec);
+  if (!Number.isFinite(rem) || fade <= 0) return base;
+  if (rem > fade) return base;
+  if (rem <= 0) return 0;
+  return Math.min(1, Math.max(0, base * (rem / fade)));
+}
+function remoteNormalizeTheme(v) {
+  return v === "light" ? "light" : "dark";
+}
+// ---- 组合11纯函数到此 ----
+
+// ---- Combo 11 运行时：播放器定时休眠 + 渐弱淡出 ----
+const pcSleep = { mode: "off", endsAt: 0, savedVol: null, timer: 0, minutes: 0 };
+function syncPcSleepTag() {
+  const tag = $("pcSleepTag");
+  const remain = pcSleep.mode === "min" ? Math.max(0, (pcSleep.endsAt - Date.now()) / 1000) : 0;
+  const label = sleepTimerFormat(pcSleep.mode, remain);
+  if (tag) {
+    tag.hidden = !label;
+    tag.textContent = label ? "🌙 " + label : "";
+  }
+  if ($("pcFx") && watching) {
+    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(loadVideoFx()) || pcAb.a != null || pcAb.b != null || pcSleep.mode !== "off");
+  }
+}
+function clearPcSleepTimer(restoreVol = true) {
+  if (pcSleep.timer) {
+    clearInterval(pcSleep.timer);
+    pcSleep.timer = 0;
+  }
+  const saved = pcSleep.savedVol;
+  pcSleep.mode = "off";
+  pcSleep.endsAt = 0;
+  pcSleep.savedVol = null;
+  pcSleep.minutes = 0;
+  if (restoreVol && saved != null && $("watchVideo")) {
+    $("watchVideo").volume = Math.min(1, Math.max(0, saved));
+  }
+  syncPcSleepTag();
+}
+function setPcSleepTimer(mode, minutes) {
+  clearPcSleepTimer(true);
+  if (!mode || mode === "off") {
+    toast("已关闭定时休眠");
+    return;
+  }
+  if (mode === "ep") {
+    pcSleep.mode = "ep";
+    syncPcSleepTag();
+    toast("已设定：播完本集自动暂停");
+    return;
+  }
+  if (mode === "min") {
+    const mins = Math.max(1, Math.round(Number(minutes) || 0));
+    const v = $("watchVideo");
+    pcSleep.mode = "min";
+    pcSleep.minutes = mins;
+    pcSleep.endsAt = Date.now() + mins * 60 * 1000;
+    pcSleep.savedVol = v ? Math.min(1, Math.max(0, Number.isFinite(v.volume) ? v.volume : 1)) : 1;
+    syncPcSleepTag();
+    pcSleep.timer = setInterval(() => {
+      if (pcSleep.mode !== "min") return;
+      const rem = Math.max(0, (pcSleep.endsAt - Date.now()) / 1000);
+      const vid = $("watchVideo");
+      if (rem <= 0) {
+        const sv = pcSleep.savedVol;
+        clearPcSleepTimer(false);
+        if (watching && !pcPaused()) pcTogglePlay();
+        else if (vid && !vid.paused) vid.pause();
+        if (vid && sv != null) vid.volume = Math.min(1, Math.max(0, sv));
+        if (watching) renderPc();
+        toast("定时休眠已到，已暂停播放");
+        return;
+      }
+      if (rem <= 5 && vid && pcSleep.savedVol != null) {
+        vid.volume = sleepFadeVolume(pcSleep.savedVol, rem, 5);
+      }
+      syncPcSleepTag();
+    }, 1000);
+    toast("已设定 " + mins + " 分钟后定时休眠");
+  }
+}
+
 // ---- Combo 7 运行时状态与交互：章节/书签、双语副字幕/在线搜字幕、音效 EQ、A-B 复读、逐帧、画面色彩、长按倍速 ----
 const HOLD_RATES = [2, 2.5, 3];
 const AUDIO_FX_PRESETS = [
@@ -6524,7 +6658,7 @@ function applyVideoFx(cfg, persist) {
   const v = $("watchVideo");
   if (v) v.style.filter = buildVideoFilter(clean);
   if ($("pcFx") && watching) {
-    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(clean) || pcAb.a != null || pcAb.b != null);
+    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(clean) || pcAb.a != null || pcAb.b != null || pcSleep.mode !== "off");
   }
   return clean;
 }
@@ -6999,6 +7133,42 @@ function buildFxMenu(menu) {
     }
     menu.appendChild(chList);
   }
+
+  const sepSleep = el("div"); sepSleep.className = "pcmenu-sep"; menu.appendChild(sepSleep);
+  const sleepLbl = el("div"); sleepLbl.className = "pcmenu-label"; sleepLbl.textContent = "定时休眠"; menu.appendChild(sleepLbl);
+  const sleepRow = el("div"); sleepRow.className = "pcmenu-row";
+  const sleepOpts = [
+    ["off", 0, "关闭"],
+    ["min", 15, "15 分"],
+    ["min", 30, "30 分"],
+    ["min", 60, "60 分"],
+    ["ep", 0, "播完本集"],
+  ];
+  const syncSleepBtns = () => {
+    for (const btn of sleepRow.querySelectorAll("button")) {
+      const m = btn.dataset.mode, min = Number(btn.dataset.min || 0);
+      const active = m === "off"
+        ? pcSleep.mode === "off"
+        : m === "ep"
+          ? pcSleep.mode === "ep"
+          : (pcSleep.mode === "min" && pcSleep.minutes === min);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+  };
+  for (const [mode, mins, label] of sleepOpts) {
+    const b = el("button");
+    b.type = "button";
+    b.textContent = label;
+    b.dataset.mode = mode;
+    b.dataset.min = String(mins);
+    b.onclick = () => {
+      setPcSleepTimer(mode, mins);
+      syncSleepBtns();
+    };
+    sleepRow.appendChild(b);
+  }
+  syncSleepBtns();
+  menu.appendChild(sleepRow);
 }
 
 const subSearchState = { query: "", busy: false, items: [], hint: "", notes: "", configured: false, cfg: null };
@@ -7359,6 +7529,7 @@ $("pcSkip").onclick = () => { if (watching && watching.kind === "video" && watch
 if ($("pcAudio")) $("pcAudio").onclick = () => { if (watching && Array.isArray(watching.audios) && watching.audios.length > 1) openMenu("audio"); };
 $("pcSubs").onclick = () => { if (watching && watching.kind === "video") openMenu("subs"); };
 if ($("pcFx")) $("pcFx").onclick = () => { if (watching) openMenu("fx"); };
+if ($("pcSleepTag")) $("pcSleepTag").onclick = () => { if (watching) openMenu("fx"); };
 if ($("pcMark")) $("pcMark").onclick = openAddBookmarkModal;
 if ($("pcAspect")) $("pcAspect").onclick = cycleAspectMode;
 if ($("pcShot")) $("pcShot").onclick = pcTakeScreenshot;
@@ -8189,6 +8360,7 @@ function stopWatch() {
   closeDocPip();
   closeCanvasPip();
   watching = null;
+  clearPcSleepTimer(true);
   resetPcCombo7State();
   applyPcBright(1);
   if ($("watchVideo")) $("watchVideo").style.filter = "";
@@ -21997,6 +22169,8 @@ function cmdkBuildItems() {
   }
   push({ group: "快捷操作", icon: "mute", title: "静音小电视", subtitle: "一键静音当前在线小电视", keywords: "mute jingyin 静音", run: () => runActionRoute({ type: "action", name: "mute-tv" }) });
   push({ group: "快捷操作", icon: "pause", title: "暂停当前播放", subtitle: "暂停电脑播放器", keywords: "pause zanting 暂停", run: () => runActionRoute({ type: "action", name: "pause-pc" }) });
+  push({ group: "快捷操作", icon: "moon", title: "设置播放器定时休眠（30 分钟）", subtitle: "30 分钟后渐弱音量并自动暂停", keywords: "sleep timer 定时 休眠 睡眠", run: () => setPcSleepTimer("min", 30) });
+  push({ group: "快捷操作", icon: "moon", title: "关闭播放器定时休眠", subtitle: "取消当前的定时休眠或播完本集", keywords: "sleep timer off cancel 关闭 取消 定时 休眠", run: () => { clearPcSleepTimer(true); toast("已关闭定时休眠"); } });
   if (!guest) {
     push({ group: "快捷操作", icon: "chart", title: "导出观影报告", subtitle: "前往观影统计查看并导出报告", keywords: "stats report export 统计 报告 导出", run: () => { location.hash = "#/lib/stats"; } });
   }
@@ -22222,6 +22396,11 @@ document.addEventListener("keydown", (event) => {
   }
 }, true);
 window.addEventListener("rootv-open-cmdk", openCmdk);
+window.addEventListener("rootv-system-lock", () => {
+  if (pcSleep.mode !== "off") clearPcSleepTimer(true);
+  const v = $("watchVideo");
+  if (v && !v.paused) v.pause();
+});
 
 // ---- #3 回到顶部按钮（rAF 节流）----
 {
