@@ -346,6 +346,10 @@
             <div class="li" id="kidsModeRow"><span class="ico" data-ic="shield" data-ics="18"></span><span class="tx">儿童模式 <span class="kids-badge" id="kidsModeBadge">已开启</span><small id="kidsModeSummary">按标签筛选适合孩子的内容，并支持每日观看时长限制</small></span><button type="button" class="ghost sm" id="kidsSetupBtn">设置</button></div>
             <div class="li noguest" id="kioskHostRow"><span class="ico" data-ic="users" data-ics="18"></span><span class="tx">访客点播台<small>生成 6 小时局域网派对链接，免登录查看片单并提交点播请求</small></span><button type="button" class="ghost sm" id="kioskOpenBtn">管理</button></div>
             <div class="li" id="powerSaveRow"><span class="ico" data-ic="moon" data-ics="18"></span><span class="tx">节能模式<small>关闭毛玻璃模糊、环境光与 3D 动效，降低 MacBook 耗电与发热</small></span><button class="sw" role="switch" aria-checked="false" id="powerSaveSw" aria-label="节能模式"></button></div>
+            <div class="li" id="highContrastRow"><span class="ico" data-ic="sun" data-ics="18"></span><span class="tx">高对比度模式<small>增强边框、文字与焦点轮廓对比度，提升可读性</small></span><button class="sw" role="switch" aria-checked="false" id="highContrastSw" aria-label="高对比度模式"></button></div>
+            <div class="li" id="langRow"><span class="ico" data-ic="info" data-ics="18"></span><span class="tx">界面语言<small>英文语言包按需懒加载，默认中文零额外开销</small></span>
+              <span class="segc" role="group" aria-label="界面语言"><button type="button" data-lang-pick="zh" aria-pressed="true">简体中文</button><button type="button" data-lang-pick="en" aria-pressed="false">English</button></span></div>
+            <div class="li" id="keyMapRow"><span class="ico" data-ic="keys" data-ics="18"></span><span class="tx">自定义快捷键<small>修改电脑播放器的按键绑定</small></span><button type="button" class="ghost sm" id="keyMapOpenBtn">设置</button></div>
             <div class="li" id="tvModeRow"><span class="ico" data-ic="tv" data-ics="18"></span><span class="tx">客厅 TV 模式<small>10 英尺大字与方向键遥控焦点（快捷键 Shift+T）</small></span><button class="sw" role="switch" aria-checked="false" id="tvModeSw" aria-label="客厅 TV 模式"></button></div>
             <div class="li" id="landFullRow"><span class="ico" data-ic="full" data-ics="18"></span><span class="tx">手机横屏自动全屏<small>在手机上播放时横屏自动切换全屏体验</small></span><button class="sw" role="switch" aria-checked="false" id="landFullSw" aria-label="手机横屏自动全屏"></button></div>
             <div class="li" id="notifyUpdatesRow"><span class="ico" data-ic="bell" data-ics="18"></span><span class="tx">新剧更新桌面通知<small>发现追更、片库上新或想看到片时发送系统提醒</small></span><button class="sw" role="switch" aria-checked="false" id="notifyUpdatesSw" aria-label="新剧更新桌面通知"></button></div>
@@ -374,7 +378,7 @@
                   <option value="telegram">Telegram</option>
                   <option value="bark">Bark</option>
                 </select>
-                <input type="url" class="field" id="whUrlInput" placeholder="https://..." autocomplete="off" spellcheck="false" aria-label="Webhook HTTPS 地址">
+                <input type="url" class="field" id="whUrlInput" placeholder="输入 HTTPS 回调地址" autocomplete="off" spellcheck="false" aria-label="Webhook HTTPS 地址">
               </div>
               <div class="wh-events" id="whEvents" role="group" aria-label="触发事件">
                 <label><input type="checkbox" data-wh-event="library_new"> 片库上新 (library_new)</label>
@@ -641,6 +645,13 @@
       </div>
       <!-- ↑ ↓ 调音量、C 开关字幕时画面上方的小提示（console.js 的 pcOsd） -->
       <div class="pcosd" id="pcOsd" role="status" hidden></div>
+      <div id="pcStatsHud" class="pc-stats-hud" role="region" aria-label="视频技术信息面板" hidden>
+        <div class="pc-stats-head">
+          <b>视频技术信息</b>
+          <button type="button" class="pcb sm" id="pcStatsHudClose" aria-label="关闭技术信息面板" data-ic="x" data-ics="12"></button>
+        </div>
+        <dl id="pcStatsHudBody"></dl>
+      </div>
       <!-- 快捷键表（? 键、标题栏的键盘按钮；console.js 的 pcKeysToggle、PC_KEY_HELP） -->
       <div class="pckeys" id="pcKeys" role="dialog" aria-label="快捷键" hidden>
         <div class="pckbox"><div class="pckhead"><b>快捷键</b><button class="pcb sm" id="pcKeysX" aria-label="关闭快捷键" data-ic="x" data-ics="14"></button></div><dl id="pcKeysList"></dl></div>
@@ -1013,6 +1024,18 @@
     </div>
   </div>
 
+  <div id="keyMapSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="keyMapTitle" hidden>
+    <div class="grab" aria-hidden="true"></div>
+    <div class="shh"><div style="flex:1;min-width:0"><h2 id="keyMapTitle">自定义快捷键</h2><p class="hint">点击任意按键后按下新键即可绑定，按 Esc 取消</p></div><button type="button" class="iconbtn" data-close aria-label="关闭" data-ic="x" data-ics="18"></button></div>
+    <div class="shb">
+      <div id="keyMapList" class="km-list"></div>
+      <div class="km-foot">
+        <p class="km-hint" id="keyMapHint" aria-live="polite">修改后立即生效并保存在当前浏览器</p>
+        <button type="button" class="ghost sm" id="keyMapResetBtn">恢复默认快捷键</button>
+      </div>
+    </div>
+  </div>
+
   <div id="handoffBanner" role="status" aria-live="polite" hidden>
     <span class="hf-ico" data-ic="play" data-ics="18" aria-hidden="true"></span>
     <div class="hf-tx">
@@ -1042,6 +1065,6 @@
 </div>
 <!-- 「管理」的脚本（console-admin.js）不在这里加载：管理员第一次打开「管理」时 console.js 才按 data-admin 的地址取（loadAdmin）；
      伴侣/快捷入口（console-companion.js）与片库工具（console-libtools.js）同样按需懒加载。 -->
-<script src="console.js?v=__CONSOLE_JS__" data-admin="console-admin.js?v=__ADMIN_JS__" data-companion="console-companion.js?v=__COMPANION_JS__" data-libtools="console-libtools.js?v=__LIBTOOLS_JS__"></script>
+<script src="console.js?v=__CONSOLE_JS__" data-admin="console-admin.js?v=__ADMIN_JS__" data-companion="console-companion.js?v=__COMPANION_JS__" data-libtools="console-libtools.js?v=__LIBTOOLS_JS__" data-i18n="console-i18n.js?v=__I18N_JS__"></script>
 </body>
 </html>

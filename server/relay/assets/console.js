@@ -1229,7 +1229,8 @@ function showRoute() {
 const ADMIN_JS = (document.currentScript && document.currentScript.dataset.admin) || "console-admin.js";
 const COMPANION_JS = (document.currentScript && document.currentScript.dataset.companion) || "console-companion.js";
 const LIBTOOLS_JS = (document.currentScript && document.currentScript.dataset.libtools) || "console-libtools.js";
-let adminLoading = null, companionLoading = null, libToolsLoading = null;
+const I18N_JS = (document.currentScript && document.currentScript.dataset.i18n) || "console-i18n.js";
+let adminLoading = null, companionLoading = null, libToolsLoading = null, i18nLoading = null;
 function loadAdmin() {
   if (!adminLoading) {
     adminLoading = new Promise((resolve, reject) => {
@@ -1267,6 +1268,19 @@ function loadLibToolsBundle() {
     });
   }
   return libToolsLoading;
+}
+function loadI18nBundle() {
+  if (window.__rootvI18n && typeof window.__rootvI18n.applyLocale === "function") return Promise.resolve(window.__rootvI18n);
+  if (!i18nLoading) {
+    i18nLoading = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = I18N_JS;
+      script.onload = () => resolve(window.__rootvI18n);
+      script.onerror = () => { script.remove(); i18nLoading = null; reject(new Error("语言包没取到")); };
+      document.body.appendChild(script);
+    });
+  }
+  return i18nLoading;
 }
 // 懒加载 bundle 复用的 API 接口表（保持 thin core 在 console.js 中集中管理端点）。
 const LT_API = {
@@ -2190,7 +2204,7 @@ $("homeHintOk").onclick = () => {
 // ======================================================================= 抽屉、弹窗
 
 let lastFocus = null;
-const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet", "plSheet", "homeLayoutSheet", "subSearchSheet", "tonightSheet", "cmdkSheet", "personSheet", "kioskHostSheet"];
+const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet", "plSheet", "homeLayoutSheet", "subSearchSheet", "tonightSheet", "cmdkSheet", "personSheet", "kioskHostSheet", "keyMapSheet"];
 function anyOverlay() { return SHEETS.some((id) => !$(id).hidden) || !$("modal").hidden; }
 function openSheet(node) {
   if (!anyOverlay()) lastFocus = document.activeElement;
@@ -2212,6 +2226,7 @@ function closeSheets(quiet) {
   if (follow) follow = null;
   if (ysub) { ysub = null; clearTimeout(ysubPoll); }
   if (typeof kioskStopTimer === "function") kioskStopTimer();
+  if (typeof keyMapStopCapture === "function") keyMapStopCapture();
   al = null;
   if (!quiet && lastFocus && document.contains(lastFocus)) lastFocus.focus({ preventScroll: true });
   lastFocus = null;
@@ -7499,6 +7514,121 @@ function formatBackupDiffSummary(diff) {
 }
 // ---- 组合22纯函数到此 ----
 
+// ---- 组合23纯函数（tests/console_combo23_test.mjs 截出这一段单独测）----
+const DEFAULT_KEYMAP = {
+  playPause: " ",
+  seekBack: "ArrowLeft",
+  seekFwd: "ArrowRight",
+  volUp: "ArrowUp",
+  volDown: "ArrowDown",
+  mute: "m",
+  fullscreen: "f",
+  pip: "p",
+  statsHud: "D",
+  jumpTime: "g",
+};
+const KEYMAP_BLOCKED_KEYS = new Set([
+  "shift", "control", "ctrl", "alt", "option", "meta", "command", "super", "os",
+  "capslock", "numlock", "scrolllock", "fn", "fnlock", "dead", "unidentified",
+  "escape", "esc",
+]);
+const KEYMAP_NAMED_RE = /^(Arrow(Left|Right|Up|Down)|Home|End|Page(Up|Down)|Backspace|Delete|Tab|Enter|F([1-9]|1[0-2]))$/;
+function isValidKeyBinding(v) {
+  if (typeof v !== "string" || !v.length || v.length > 16) return false;
+  if (KEYMAP_BLOCKED_KEYS.has(v.toLowerCase())) return false;
+  if (v === " ") return true;
+  if (v.length === 1) {
+    const code = v.charCodeAt(0);
+    return code >= 33 && code <= 126;
+  }
+  return KEYMAP_NAMED_RE.test(v);
+}
+function normalizeKeyMap(raw) {
+  const out = Object.assign({}, DEFAULT_KEYMAP);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  const actions = Object.keys(DEFAULT_KEYMAP);
+  const validOverrides = {};
+  for (const act of actions) {
+    if (Object.prototype.hasOwnProperty.call(raw, act) && isValidKeyBinding(raw[act])) {
+      validOverrides[act] = raw[act];
+    }
+  }
+  const used = new Set();
+  for (const act of actions) {
+    if (!Object.prototype.hasOwnProperty.call(validOverrides, act)) {
+      used.add(DEFAULT_KEYMAP[act]);
+    }
+  }
+  for (const act of actions) {
+    if (!Object.prototype.hasOwnProperty.call(validOverrides, act)) continue;
+    const cand = validOverrides[act];
+    if (!used.has(cand)) {
+      out[act] = cand;
+      used.add(cand);
+    } else if (!used.has(DEFAULT_KEYMAP[act])) {
+      out[act] = DEFAULT_KEYMAP[act];
+      used.add(DEFAULT_KEYMAP[act]);
+    } else {
+      out[act] = DEFAULT_KEYMAP[act];
+    }
+  }
+  return out;
+}
+function resolveKeyAction(key, shiftKey, keyMap) {
+  if (typeof key !== "string" || !key.length) return null;
+  const map = keyMap && typeof keyMap === "object" ? keyMap : DEFAULT_KEYMAP;
+  const actions = Object.keys(DEFAULT_KEYMAP);
+  for (const act of actions) {
+    if (map[act] === key) return act;
+  }
+  if (shiftKey && key.length === 1 && /^[a-z]$/.test(key)) {
+    const up = key.toUpperCase();
+    for (const act of actions) {
+      if (map[act] === up) return act;
+    }
+  }
+  if (key.length === 1 && /^[a-zA-Z]$/.test(key)) {
+    const low = key.toLowerCase();
+    for (const act of actions) {
+      const b = map[act];
+      if (typeof b === "string" && b.length === 1 && /^[a-z]$/.test(b) && b === low) return act;
+    }
+  }
+  return null;
+}
+function formatStatsHudLines(snap) {
+  const s = snap && typeof snap === "object" ? snap : {};
+  const w = Number(s.width) || 0;
+  const h = Number(s.height) || 0;
+  const buf = Math.max(0, Number(s.bufferedSec) || 0);
+  const dropped = Math.max(0, Math.floor(Number(s.droppedFrames) || 0));
+  const total = Math.max(0, Math.floor(Number(s.totalFrames) || 0));
+  const rateRaw = Number(s.playbackRate);
+  const rate = Number.isFinite(rateRaw) && rateRaw > 0 ? rateRaw : 1;
+  const rateStr = rate.toFixed(2).replace(/\.00$/, "").replace(/(\.\d)0$/, "$1") + "×";
+  const volRaw = Number(s.volume);
+  const vol = Number.isFinite(volRaw) ? Math.min(1, Math.max(0, volRaw)) : 1;
+  const muted = !!s.muted;
+  const modeParts = [];
+  if (s.mode) modeParts.push(String(s.mode));
+  if (s.quality) modeParts.push(String(s.quality).toUpperCase());
+  if (s.route !== undefined && s.route !== null && s.route !== "") {
+    modeParts.push("线路 " + (Number(s.route) + 1));
+  }
+  return [
+    ["分辨率", w > 0 && h > 0 ? `${w}×${h}` : "—"],
+    ["缓冲时长", `${buf.toFixed(1)} 秒`],
+    ["丢帧 / 总帧", total > 0 ? `${dropped} / ${total}` : `${dropped} / —`],
+    ["播放倍速", rateStr],
+    ["音量", muted ? "静音" : `${Math.round(vol * 100)}%`],
+    ["模式 / 画质", modeParts.join(" · ") || "—"],
+  ];
+}
+function normalizeLocale(v) {
+  return String(v || "").trim().toLowerCase() === "en" ? "en" : "zh";
+}
+// ---- 组合23纯函数到此 ----
+
 // ---- 组合18：#4 纯音频 / 播客模式 ----
 const AUDIO_ONLY_KEY = "rootv.audioOnly";
 function isAudioOnly() {
@@ -8640,6 +8770,19 @@ function buildFxMenu(menu) {
   aoRow.appendChild(aoBtn);
   menu.appendChild(aoRow);
 
+  const hudBtn = el("button");
+  hudBtn.type = "button";
+  hudBtn.textContent = "视频技术信息面板（Shift+D）";
+  const hudEl = $("pcStatsHud");
+  hudBtn.setAttribute("aria-pressed", String(!!(hudEl && !hudEl.hidden)));
+  hudBtn.onclick = () => {
+    const open = toggleStatsHud();
+    hudBtn.setAttribute("aria-pressed", String(open));
+  };
+  const hudRow = el("div"); hudRow.className = "pcmenu-row";
+  hudRow.appendChild(hudBtn);
+  menu.appendChild(hudRow);
+
   if (watching && watching.seekable) {
     const sep2 = el("div"); sep2.className = "pcmenu-sep"; menu.appendChild(sep2);
     const abLbl = el("div"); abLbl.className = "pcmenu-label";
@@ -9516,13 +9659,14 @@ async function controlDlna(action) {
 //   "player" 画面或进度条，"page" 页面上别的地方。
 // 回答动作的名字，不归播放器时 null。动作能不能做（有没有字幕、下一集、画中画）由调用的地方再看。
 const PC_KEY_ONCE = new Set(["play", "mute", "full", "pip", "subs", "parts", "big", "next", "prev", "help", "shot", "rateUp", "rateDown",
-  "bookmark", "abA", "abB", "abClear", "frameBack", "frameFwd", "jump",
+  "bookmark", "abA", "abB", "abClear", "frameBack", "frameFwd", "jump", "statsHud",
   "pct0", "pct1", "pct2", "pct3", "pct4", "pct5", "pct6", "pct7", "pct8", "pct9"]);
 // 帮助里的那张表（「快捷键」）：键、做什么。
 const PC_KEY_HELP = [
   ["空格 / K", "暂停 / 继续"], ["← / →", "后退 / 前进 5 秒"], ["J / L", "后退 / 前进 10 秒"], ["↑ / ↓", "音量"],
   ["M", "静音"], ["F", "全屏"], ["Esc", "退出全屏 / 缩小"], ["P", "画中画"], ["C", "字幕"],
   ["E", "选集"], ["T", "大窗 / 侧栏"], ["S", "截图"], ["B", "添加书签"], ["G", "跳转到指定时间"],
+  ["Shift+D", "视频技术信息面板"],
   ["[ / ] / \\", "复读起点 / 终点 / 清除"], [", / .", "逐帧后退 / 前进"],
   ["N / Shift+N", "下一集 / 上一集"], ["< / >", "速度"], ["0–9", "跳到 0%–90%"], ["?", "这张表"],
 ];
@@ -9551,6 +9695,7 @@ function pcKeyAction(c) {
   if (k === "t" && !c.shift) return "big";
   if (k === "s") return "shot";
   if (k === "b") return "bookmark";
+  if (k === "d" && c.shift) return "statsHud";
   if (k === "g") return c.seekable ? "jump" : null;
   if (key === "[") return c.seekable ? "abA" : null;
   if (key === "]") return c.seekable ? "abB" : null;
@@ -9613,6 +9758,7 @@ function pcKeyRun(act) {
   else if (act === "big") pcSetBig(!$("pcwin").classList.contains("big"));
   else if (act === "shot") pcTakeScreenshot();
   else if (act === "bookmark") openAddBookmarkModal();
+  else if (act === "statsHud") toggleStatsHud();
   else if (act === "jump") openPcJumpPop();
   else if (act === "abA") pcSetAbA();
   else if (act === "abB") pcSetAbB();
@@ -9710,8 +9856,26 @@ addEventListener("keydown", (event) => {
   if (!watching || $("pcwin").hidden || $("app").hidden || anyOverlay() || !$("gpop").hidden) return;
   const a = document.activeElement, box = $("pcBox"), full = pcIsFull();
   const big = $("pcwin").classList.contains("big") && !(a && a.closest && a.closest("#top, #mini, #tabs"));
-  const act = pcKeyAction({ key: event.key, shift: event.shiftKey, mod: event.altKey || event.metaKey || event.ctrlKey,
-                            target: pcKeyTarget(event), watching: true, full, big, seekable: !!watching.seekable, vod: pcRateOk(watching.player) });
+  const target = pcKeyTarget(event);
+  const mod = event.altKey || event.metaKey || event.ctrlKey;
+  const defAct = pcKeyAction({ key: event.key, shift: event.shiftKey, mod,
+                               target, watching: true, full, big, seekable: !!watching.seekable, vod: pcRateOk(watching.player) });
+  let act = defAct;
+  if (!mod && target !== "input" && defAct !== "esc" && typeof loadKeyMap === "function") {
+    const km = loadKeyMap();
+    const customId = resolveKeyAction(event.key, event.shiftKey, km);
+    const mapped = customId && KEYMAP_TO_PC_ACT[customId];
+    if (mapped) {
+      const menu = target === "menu";
+      if (mapped === "play") act = menu ? null : "play";
+      else if (mapped === "back5" || mapped === "fwd5") act = (!menu && target !== "slider" && (target === "player" || target === "button" || full || big) && watching.seekable) ? mapped : null;
+      else if (mapped === "volUp" || mapped === "volDown") act = (!menu && target !== "slider" && (target === "player" || target === "button" || full || big)) ? mapped : null;
+      else if (mapped === "jump") act = watching.seekable ? "jump" : null;
+      else act = mapped;
+    } else if (defAct && PC_ACT_TO_KEYMAP[defAct] && km[PC_ACT_TO_KEYMAP[defAct]] !== DEFAULT_KEYMAP[PC_ACT_TO_KEYMAP[defAct]]) {
+      act = null;
+    }
+  }
   if (!act) return;
   const eat = () => { event.preventDefault(); event.stopPropagation(); pcActive(); };
   if (act === "esc") {
@@ -9719,6 +9883,7 @@ addEventListener("keydown", (event) => {
     if (!$("pcKeys").hidden) { eat(); pcKeysToggle(false); return; }
     if (!$("pcMenu").hidden) { eat(); closeMenu(); return; }
     if (!$("pcParts").hidden) { eat(); closeParts(); return; }
+    if ($("pcStatsHud") && !$("pcStatsHud").hidden) { eat(); stopStatsHud(); return; }
     // Esc：先停倒数，再按一次收起放完以后的画面。
     if (upNext) { eat(); if (upNext.timer) $("pcUpNextStop").click(); else hideUpNext(); return; }
     if (pcMacFull) { eat(); pcExitMacFull(false); return; }
@@ -9987,6 +10152,7 @@ function stopWatch() {
   closeDocPip();
   closeCanvasPip();
   watching = null;
+  if (typeof stopStatsHud === "function") stopStatsHud();
   syncAudioOnlyCover();
   notifyMacPlaybackSleep(false);
   clearPcSleepTimer(true);
@@ -23608,6 +23774,7 @@ function cmdkBuildItems() {
   push({ group: "快捷操作", icon: "moon", title: "设置播放器定时休眠（30 分钟）", subtitle: "30 分钟后渐弱音量并自动暂停", keywords: "sleep timer 定时 休眠 睡眠", run: () => setPcSleepTimer("min", 30) });
   push({ group: "快捷操作", icon: "moon", title: "关闭播放器定时休眠", subtitle: "取消当前的定时休眠或播完本集", keywords: "sleep timer off cancel 关闭 取消 定时 休眠", run: () => { clearPcSleepTimer(true); toast("已关闭定时休眠"); } });
   push({ group: "快捷操作", icon: "ear", title: isAudioOnly() ? "退出纯音频 / 播客模式" : "纯音频 / 播客模式", subtitle: isAudioOnly() ? "恢复视频画面显示" : "隐藏画面仅保留音频与封面，省电专注", keywords: "audio only podcast 纯音频 播客 听剧 省电", run: () => toggleAudioOnly() });
+  push({ group: "快捷操作", icon: "info", title: "视频技术信息面板", subtitle: "实时查看分辨率、缓冲时长、丢帧与画质（Shift+D）", keywords: "stats nerds hud technical 视频 技术 信息 丢帧 缓冲 分辨率", run: () => toggleStatsHud(true) });
   if (!guest) {
     push({ group: "快捷操作", icon: "chart", title: "导出观影报告", subtitle: "前往观影统计查看并导出报告", keywords: "stats report export 统计 报告 导出", run: () => { location.hash = "#/lib/stats"; } });
     push({
@@ -25765,6 +25932,268 @@ async function runBackupOffsite() {
 }
 if ($("backupDiffBtn")) $("backupDiffBtn").addEventListener("click", () => runBackupDiff());
 if ($("backupOffsiteBtn")) $("backupOffsiteBtn").addEventListener("click", () => runBackupOffsite());
+
+// ======================================================================= Combo 23 运行时：#39 Stats HUD / #37 Custom Keymap & High-Contrast / #38 Lazy English i18n
+
+// #39 视频技术信息面板（Stats for Nerds HUD）
+let statsHudTimer = 0;
+function readBufferedAhead(video) {
+  if (!video || !video.buffered || !video.buffered.length) return 0;
+  const ct = Number(video.currentTime) || 0;
+  let ahead = 0;
+  for (let i = 0; i < video.buffered.length; i++) {
+    const start = video.buffered.start(i);
+    const end = video.buffered.end(i);
+    if (ct >= start - 0.1 && ct <= end) {
+      ahead = Math.max(0, end - ct);
+      break;
+    }
+    if (end > ct && ahead === 0) ahead = Math.max(0, end - ct);
+  }
+  return ahead;
+}
+function renderStatsHud() {
+  const body = $("pcStatsHudBody");
+  if (!body) return;
+  const v = $("watchVideo");
+  let droppedFrames = 0;
+  let totalFrames = 0;
+  if (v && typeof v.getVideoPlaybackQuality === "function") {
+    try {
+      const q = v.getVideoPlaybackQuality();
+      if (q) {
+        droppedFrames = Number(q.droppedVideoFrames) || 0;
+        totalFrames = Number(q.totalVideoFrames) || 0;
+      }
+    } catch (_) {}
+  }
+  const mode = watching ? (watching.mode === "direct" ? "直连" : watching.mode === "hls" ? "HLS" : String(watching.mode || "")) : "";
+  const quality = watching && watching.quality && watching.quality.current ? watching.quality.current : "";
+  const route = watching && watching.routes > 1 ? watching.route : "";
+  const lines = formatStatsHudLines({
+    width: v ? v.videoWidth : 0,
+    height: v ? v.videoHeight : 0,
+    bufferedSec: readBufferedAhead(v),
+    droppedFrames,
+    totalFrames,
+    playbackRate: v ? v.playbackRate : 1,
+    volume: v ? v.volume : 1,
+    muted: v ? v.muted : false,
+    mode,
+    quality,
+    route,
+  });
+  body.innerHTML = lines.map(([k, val]) => `<dt>${esc(k)}</dt><dd>${esc(val)}</dd>`).join("");
+}
+function stopStatsHud() {
+  if (statsHudTimer) {
+    clearInterval(statsHudTimer);
+    statsHudTimer = 0;
+  }
+  const hud = $("pcStatsHud");
+  if (hud) hud.hidden = true;
+}
+function toggleStatsHud(force) {
+  const hud = $("pcStatsHud");
+  if (!hud) return false;
+  const next = typeof force === "boolean" ? force : hud.hidden;
+  if (!next) {
+    stopStatsHud();
+    return false;
+  }
+  if (!watching) {
+    toast("请先播放视频再打开技术信息面板", true);
+    return false;
+  }
+  hud.hidden = false;
+  renderStatsHud();
+  if (statsHudTimer) clearInterval(statsHudTimer);
+  statsHudTimer = setInterval(renderStatsHud, 1000);
+  return true;
+}
+if ($("pcStatsHudClose")) $("pcStatsHudClose").addEventListener("click", () => stopStatsHud());
+
+// #37 高对比度模式与自定义快捷键
+const CONTRAST_KEY = "rootv.contrast";
+const KEYMAP_KEY = "rootv.keyMap";
+const KEYMAP_TO_PC_ACT = {
+  playPause: "play",
+  seekBack: "back5",
+  seekFwd: "fwd5",
+  volUp: "volUp",
+  volDown: "volDown",
+  mute: "mute",
+  fullscreen: "full",
+  pip: "pip",
+  statsHud: "statsHud",
+  jumpTime: "jump",
+};
+const PC_ACT_TO_KEYMAP = Object.fromEntries(Object.entries(KEYMAP_TO_PC_ACT).map(([k, v]) => [v, k]));
+const KEYMAP_LABELS = [
+  ["playPause", "暂停 / 继续"],
+  ["seekBack", "快退 5 秒"],
+  ["seekFwd", "快进 5 秒"],
+  ["volUp", "音量加大"],
+  ["volDown", "音量减小"],
+  ["mute", "静音"],
+  ["fullscreen", "全屏"],
+  ["pip", "画中画"],
+  ["statsHud", "视频技术信息面板"],
+  ["jumpTime", "跳转到指定时间"],
+];
+function applyContrast(mode) {
+  const on = mode === "high";
+  document.documentElement.dataset.contrast = on ? "high" : "";
+  const sw = $("highContrastSw");
+  if (sw) sw.setAttribute("aria-checked", String(on));
+  lsSet(CONTRAST_KEY, on ? "high" : "normal");
+}
+applyContrast(lsGet(CONTRAST_KEY, "normal"));
+if ($("highContrastSw")) {
+  $("highContrastSw").onclick = () => {
+    const next = document.documentElement.dataset.contrast === "high" ? "normal" : "high";
+    applyContrast(next);
+    toast(next === "high" ? "已开启高对比度模式" : "已关闭高对比度模式");
+  };
+}
+
+function loadKeyMap() {
+  try {
+    const raw = lsGet(KEYMAP_KEY, "");
+    if (!raw) return Object.assign({}, DEFAULT_KEYMAP);
+    return normalizeKeyMap(JSON.parse(raw));
+  } catch (_) {
+    return Object.assign({}, DEFAULT_KEYMAP);
+  }
+}
+function saveKeyMap(map) {
+  const clean = normalizeKeyMap(map);
+  lsSet(KEYMAP_KEY, JSON.stringify(clean));
+  return clean;
+}
+function formatKeyLabel(k) {
+  if (k === " ") return "空格";
+  if (k === "ArrowLeft") return "←";
+  if (k === "ArrowRight") return "→";
+  if (k === "ArrowUp") return "↑";
+  if (k === "ArrowDown") return "↓";
+  if (k.length === 1 && /^[A-Z]$/.test(k)) return "Shift+" + k;
+  if (k.length === 1 && /^[a-z]$/.test(k)) return k.toUpperCase();
+  return String(k || "");
+}
+let keyMapCaptureAct = "";
+function keyMapStopCapture() {
+  if (!keyMapCaptureAct) return;
+  keyMapCaptureAct = "";
+  const hint = $("keyMapHint");
+  if (hint) hint.textContent = "修改后立即生效并保存在当前浏览器";
+  if ($("keyMapSheet") && !$("keyMapSheet").hidden) renderKeyMapSheet();
+}
+function renderKeyMapSheet() {
+  const list = $("keyMapList");
+  if (!list) return;
+  const km = loadKeyMap();
+  list.replaceChildren();
+  for (const [actId, label] of KEYMAP_LABELS) {
+    const row = el("div", "km-row");
+    const lbl = el("span", "km-label", label);
+    const btn = el("button", "km-key" + (keyMapCaptureAct === actId ? " capturing" : ""));
+    btn.type = "button";
+    btn.dataset.kmAction = actId;
+    btn.textContent = keyMapCaptureAct === actId ? "按下新按键…" : formatKeyLabel(km[actId]);
+    btn.onclick = () => {
+      keyMapCaptureAct = keyMapCaptureAct === actId ? "" : actId;
+      const hint = $("keyMapHint");
+      if (hint) hint.textContent = keyMapCaptureAct ? "正在录制「" + label + "」的新按键，按 Esc 取消" : "修改后立即生效并保存在当前浏览器";
+      renderKeyMapSheet();
+    };
+    row.append(lbl, btn);
+    list.appendChild(row);
+  }
+}
+function openKeyMapSheet() {
+  keyMapCaptureAct = "";
+  const sheet = $("keyMapSheet");
+  if (!sheet) return;
+  renderKeyMapSheet();
+  openSheet(sheet);
+}
+if ($("keyMapOpenBtn")) $("keyMapOpenBtn").onclick = () => openKeyMapSheet();
+if ($("keyMapResetBtn")) {
+  $("keyMapResetBtn").onclick = () => {
+    keyMapCaptureAct = "";
+    saveKeyMap(DEFAULT_KEYMAP);
+    renderKeyMapSheet();
+    toast("已恢复默认快捷键");
+  };
+}
+addEventListener("keydown", (event) => {
+  if (!keyMapCaptureAct) return;
+  const sheet = $("keyMapSheet");
+  if (!sheet || sheet.hidden) { keyMapCaptureAct = ""; return; }
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === "Escape") {
+    keyMapStopCapture();
+    return;
+  }
+  const cand = event.key;
+  if (!isValidKeyBinding(cand)) {
+    const hint = $("keyMapHint");
+    if (hint) hint.textContent = "不支持该按键，请按字母、数字、方向键或空格";
+    return;
+  }
+  const cur = loadKeyMap();
+  const clash = Object.keys(DEFAULT_KEYMAP).find((a) => a !== keyMapCaptureAct && cur[a] === cand);
+  if (clash) {
+    const hint = $("keyMapHint");
+    const clashLabel = (KEYMAP_LABELS.find(([a]) => a === clash) || [clash, clash])[1];
+    if (hint) hint.textContent = "按键已被「" + clashLabel + "」占用，请换一个按键";
+    return;
+  }
+  const next = Object.assign({}, cur, { [keyMapCaptureAct]: cand });
+  saveKeyMap(next);
+  keyMapCaptureAct = "";
+  renderKeyMapSheet();
+  const hint = $("keyMapHint");
+  if (hint) hint.textContent = "已保存并立即生效";
+  toast("快捷键已更新：" + formatKeyLabel(cand));
+}, true);
+
+// #38 英文界面语言按需懒加载（默认简体中文零额外脚本开销）
+const LANG_KEY = "rootv.lang";
+function currentLocale() {
+  return normalizeLocale(lsGet(LANG_KEY, "zh"));
+}
+function applyLocaleUi(lang) {
+  const next = normalizeLocale(lang);
+  document.documentElement.lang = next === "en" ? "en" : "zh-CN";
+  for (const b of qsa("[data-lang-pick]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.langPick === next));
+  }
+}
+function setLocale(lang, persist = true) {
+  const next = normalizeLocale(lang);
+  if (persist) lsSet(LANG_KEY, next);
+  applyLocaleUi(next);
+  if (next === "en") {
+    loadI18nBundle()
+      .then((mod) => {
+        if (mod && typeof mod.applyLocale === "function") mod.applyLocale("en");
+      })
+      .catch(() => {
+        if (persist) toast("英文语言包加载失败", true);
+      });
+  } else if (window.__rootvI18n && typeof window.__rootvI18n.applyLocale === "function") {
+    window.__rootvI18n.applyLocale("zh");
+  }
+}
+for (const b of qsa("[data-lang-pick]")) {
+  b.onclick = () => setLocale(b.dataset.langPick, true);
+}
+const initLang = currentLocale();
+applyLocaleUi(initLang);
+if (initLang === "en") setLocale("en", false);
 
 hydrateIcons(document);
 applyLayout(true);

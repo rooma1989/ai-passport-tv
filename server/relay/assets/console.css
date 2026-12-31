@@ -4835,6 +4835,177 @@ html.rootv-kids-mode #kidsModeBadge { display: inline-flex; }
   -webkit-backdrop-filter: none !important;
 }
 
+/* ==== Combo 23 (#39 Stats HUD, #37 Contrast & Keymap, #38 Lang) ==== */
+#pcStatsHud,
+.pc-stats-hud {
+  position: absolute;
+  top: 52px;
+  left: 12px;
+  z-index: 9;
+  min-width: 224px;
+  max-width: min(320px, calc(100% - 24px));
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(12, 13, 18, .82);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, .18);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .42);
+  color: #f5f5f7;
+  font: 11.5px/1.45 var(--mono);
+  pointer-events: auto;
+  user-select: text;
+}
+#pcStatsHud[hidden] { display: none; }
+.pc-stats-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, .14);
+}
+.pc-stats-head b {
+  font: 700 11.5px/1.2 var(--sans);
+  letter-spacing: .01em;
+  color: #fff;
+}
+#pcStatsHudBody {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 12px;
+  margin: 0;
+}
+#pcStatsHudBody dt {
+  color: rgba(235, 235, 245, .68);
+  white-space: nowrap;
+}
+#pcStatsHudBody dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #f5f5f7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-power-save="1"] #pcStatsHud {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(12, 13, 18, .96);
+}
+
+/* #37 High-Contrast Mode (dark & light) */
+:root[data-contrast="high"] {
+  --bg: #000000;
+  --page: #000000;
+  --bg-2: #101014;
+  --bg-3: #1c1c22;
+  --fill: rgba(255, 255, 255, .14);
+  --fill-1: var(--fill);
+  --fill-2: rgba(255, 255, 255, .22);
+  --fill-3: rgba(255, 255, 255, .34);
+  --sep: rgba(255, 255, 255, .38);
+  --mat-line: rgba(255, 255, 255, .44);
+  --label: #ffffff;
+  --label-2: rgba(255, 255, 255, .92);
+  --label-3: rgba(255, 255, 255, .82);
+}
+:root[data-theme=light][data-contrast="high"] {
+  --bg: #ffffff;
+  --page: #ffffff;
+  --bg-2: #f6f6f9;
+  --bg-3: #e8e8ee;
+  --fill: rgba(0, 0, 0, .09);
+  --fill-1: var(--fill);
+  --fill-2: rgba(0, 0, 0, .14);
+  --fill-3: rgba(0, 0, 0, .24);
+  --sep: rgba(0, 0, 0, .42);
+  --mat-line: rgba(0, 0, 0, .48);
+  --label: #000000;
+  --label-2: rgba(0, 0, 0, .88);
+  --label-3: rgba(0, 0, 0, .78);
+}
+:root[data-contrast="high"] :is(.card .art, .sheet, #modal, .list, .li, .ghost, .field, .segc, .ctxmenu, #pcStatsHud) {
+  border-color: var(--sep) !important;
+}
+:root[data-contrast="high"] :is(.list, .sheet, #modal, .field, .ghost, .segc) {
+  border-width: 1.5px;
+  border-style: solid;
+}
+:root[data-contrast="high"] :is(.hint, small, .sub) {
+  color: var(--label-2);
+}
+:root[data-contrast="high"] :focus-visible {
+  outline: 3px solid var(--brand) !important;
+  outline-offset: 2px !important;
+}
+:root[data-contrast="high"] #pcStatsHud {
+  background: rgba(0, 0, 0, .94);
+  border: 2px solid #ffffff;
+}
+
+/* #37 Custom Keymap Sheet */
+#keyMapSheet .km-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#keyMapSheet .km-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--fill);
+  border: 1px solid var(--sep);
+}
+#keyMapSheet .km-label {
+  font: 600 14px/1.3 var(--sans);
+  color: var(--label);
+}
+#keyMapSheet .km-key {
+  min-width: 88px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--sep);
+  background: var(--bg-2);
+  color: var(--label);
+  font: 600 12.5px/1.2 var(--mono);
+  text-align: center;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+#keyMapSheet .km-key:hover {
+  border-color: var(--brand);
+}
+#keyMapSheet .km-key.capturing {
+  border-color: var(--brand);
+  background: rgba(255, 107, 61, .16);
+  color: var(--brand);
+}
+#keyMapSheet .km-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sep);
+}
+#keyMapSheet .km-hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--label-2);
+}
+:root[data-power-save="1"] #keyMapSheet {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+
 
 
 
