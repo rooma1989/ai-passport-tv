@@ -6,6 +6,12 @@
 
 ## 未发布
 
+## v0.4.0
+
+- **手机播放手势与全局 MediaSession 锁屏播控**（电脑版与手机网页版）。触屏播放支持左 40% 上下滑动调节亮度（采用无交互 `#pcDim` 压暗层避免 Safari 黑屏）、右 40% 上下滑动调节音量、横向滑动快进/快退与实时 OSD，且与长按 2× 倍速零冲突；全面升级 `navigator.mediaSession`，支持封面/标题/来源、进度条状态及播放/暂停/快进/快退/上下集锁屏与耳机控制。
+- **首页自定义排版与频道显隐**（电脑版）。首页快捷栏与「设置 → 外观」新增「自定义首页」抽屉（`#homeLayoutSheet`，持久化到 `rootv.homeLayout`），支持首页 9 大货架上下排序与显隐、顶栏频道显隐（保留 `首页` 与 `片库` 不可隐藏）及一键恢复默认排版。
+- **浅色模式体检修复与 MacBook 节能模式**（电脑版）。补齐缺失变量 `--fill-1` 与 `--r-card`，修复 `.allsec-vcard:hover .t` 白字隐身及各面板浅色对比度；新增「设置 → 外观 → 节能模式」（`rootv.powerSave`），开启后禁用重型毛玻璃 `backdrop-filter`、环境光画布轮询、3D 卡片倾斜与光晕动画以降低发热与耗电。
+- **测试告警清理**（`tests/test_relay_web.py`）。修复 `raw()` 中未关闭 `HTTPConnection` 的 `ResourceWarning`，全量回归零告警通过。
 - **多平台视频整合**（`server/relay/cnplat.py`、原生 macOS 窗口 App、手机遥控）。新增优酷、腾讯视频、爱奇艺、芒果 TV 混合双模式接入（直连请求避免被 YouTube 代理截断），支持统一榜单/检索卡片、官方扫码登录持久化、原生剧场模式（全屏 / 画中画 / 置顶）、真实观看历史与腾讯视频在追/收藏同步，以及手机遥控控制与投屏。
 - **跨平台统一「继续观看」与全平台并行搜索**（`server/relay/home.py`、电脑版）。将片库、B 站、YouTube 与国内视频平台的观看进度合并到统一的「继续观看」栏并支持忽略条目（`dismissed-continue.json`），同时新增跨源并行的全平台搜索。
 - **视频收藏与盘搜网盘资源搜索/转存**（`server/relay/favorites.py`、`server/relay/pansou.py`）。新增按用户保存的本地收藏（`favorites/<id>.json`），支持对接 B 站收藏夹/点赞与 YouTube 稍后再看/赞过的视频；新增可换源的 PanHub / fish2018/pansou 网盘搜索与影视广场（配置存 `pansou.json`），支持扫码转存分享链接。
