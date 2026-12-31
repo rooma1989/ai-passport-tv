@@ -33,6 +33,17 @@ FAST_PATTERNS = (
     "test_relay_library_combo4",
     "test_relay_ytvod",
     "test_relay_web",
+    "test_relay_nfo_export",
+    "test_relay_localdrop",
+    "test_relay_kids_reminders",
+    "test_relay_pinyin_clipper",
+    "test_relay_libtags",
+    "test_relay_dvr_clock",
+    "test_relay_m6_social_stats",
+    "test_relay_subtools_handoff",
+    "test_relay_m8_kiosk_insights",
+    "test_relay_m9_webhooks_backup",
+    "test_smoke_e2e",
 )
 
 
