@@ -1293,12 +1293,14 @@ function renderTop() {
   const role = me ? (me.role === "admin" ? "管理员" : me.role === "guest" ? "访客 · 只能遥控一台" : "家人") : "";
   $("top").innerHTML = `<div class="tl"><a class="wml" href="#/home" aria-label="${BRAND} ${BRAND_ZH} 首页">${brandIconHTML(36, false)}${wordmarkSVG(24, false)}</a></div>
     <nav class="ttabs" aria-label="主导航"><i class="tind" aria-hidden="true"></i>${tabs.map(([id, t, i]) => `<a href="#/${id}" ${cr(id)}>${i ? ic(i, 17) : ""}${t}</a>`).join("")}<button type="button" class="tmore" id="topMoreBtn" aria-haspopup="menu" aria-expanded="false" hidden><span>更多</span>${ic("down", 14)}</button></nav>
-    <div class="tr">${!isGuest() && !liteOff("phoneLink", EDITION) ? `<button type="button" class="topqr" id="topPhoneQr" title="手机扫码当遥控器" aria-label="手机遥控">${ic("remote", 17)}<span>手机遥控</span></button>` : ""}${chipHTML()}<div class="tbtns"><button type="button" class="iconbtn" id="topRefresh" aria-label="刷新当前页面" title="刷新当前页面">${ic("refresh", 19)}</button><a class="iconbtn" id="topSearch" href="#/search" aria-label="搜索" title="搜索（按 / 键）" ${cr("search")}>${ic("search", 20)}</a>${isGuest() ? "" : `<a class="iconbtn" href="#/devices" aria-label="设备与遥控" title="设备与遥控" ${cr("devices")}>${ic("tv", 20)}</a>`}${isAdmin() ? `<a class="iconbtn" href="#/admin" aria-label="管理" title="管理：用户、设备、频道表" ${cr("admin")}>${ic("sliders", 20)}</a>` : ""}<a class="iconbtn${ytAlert() ? " alert" : ""}" href="#/settings" aria-label="${ytAlert() ? "设置（YouTube 要求重新登录）" : "设置"}" title="${ytAlert() ? "设置：YouTube 要求重新登录" : "设置"}" ${cr("settings")}>${ic("set", 20)}</a></div><a class="me" href="#/settings" title="${esc((me ? me.name : "") + " · " + role)}" aria-label="当前用户：${esc(me ? me.name : "")}，${role}">${esc(initial)}</a></div>
+    <div class="tr">${!isGuest() && !liteOff("phoneLink", EDITION) ? `<button type="button" class="topqr" id="topPhoneQr" title="手机扫码当遥控器" aria-label="手机遥控">${ic("remote", 17)}<span>手机遥控</span></button>` : ""}${chipHTML()}<div class="tbtns"><button type="button" class="iconbtn cmdk-trigger" id="cmdkBtn" aria-label="命令面板" title="全局命令面板（⌘K / Ctrl+K）">⌘K</button><button type="button" class="iconbtn" id="topRefresh" aria-label="刷新当前页面" title="刷新当前页面">${ic("refresh", 19)}</button><a class="iconbtn" id="topSearch" href="#/search" aria-label="搜索" title="搜索（按 / 键）" ${cr("search")}>${ic("search", 20)}</a>${isGuest() ? "" : `<a class="iconbtn" href="#/devices" aria-label="设备与遥控" title="设备与遥控" ${cr("devices")}>${ic("tv", 20)}</a>`}${isAdmin() ? `<a class="iconbtn" href="#/admin" aria-label="管理" title="管理：用户、设备、频道表" ${cr("admin")}>${ic("sliders", 20)}</a>` : ""}<a class="iconbtn${ytAlert() ? " alert" : ""}" href="#/settings" aria-label="${ytAlert() ? "设置（YouTube 要求重新登录）" : "设置"}" title="${ytAlert() ? "设置：YouTube 要求重新登录" : "设置"}" ${cr("settings")}>${ic("set", 20)}</a></div><a class="me" href="#/settings" title="${esc((me ? me.name : "") + " · " + role)}" aria-label="当前用户：${esc(me ? me.name : "")}，${role}">${esc(initial)}</a></div>
     <span class="ntitle" aria-hidden="true">${esc(TITLES[route])}</span>`;
   $("top").classList.toggle("home", route === "home");
   layoutTopTabs(true);
   const topQr = $("topPhoneQr");
   if (topQr) topQr.onclick = phoneLink;
+  const cmdkBtn = $("cmdkBtn");
+  if (cmdkBtn) cmdkBtn.onclick = openCmdk;
   const topRefresh = $("topRefresh");
   if (topRefresh) topRefresh.onclick = () => triggerTopRefresh(topRefresh);
   const moreBtn = $("topMoreBtn");
@@ -2088,7 +2090,7 @@ $("homeHintOk").onclick = () => {
 // ======================================================================= 抽屉、弹窗
 
 let lastFocus = null;
-const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet", "plSheet", "homeLayoutSheet", "subSearchSheet"];
+const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet", "plSheet", "homeLayoutSheet", "subSearchSheet", "cmdkSheet"];
 function anyOverlay() { return SHEETS.some((id) => !$(id).hidden) || !$("modal").hidden; }
 function openSheet(node) {
   if (!anyOverlay()) lastFocus = document.activeElement;
@@ -6422,6 +6424,46 @@ function formatPomodoroClock(sec) {
   return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 }
 // ---- 组合9纯函数到此 ----
+
+// ---- 组合10纯函数（tests/console_combo10_test.mjs 截出这一段单独测）----
+function cmdkScoreItem(item, query) {
+  const q = String(query == null ? "" : query).trim().toLowerCase();
+  if (!q) return 1;
+  if (!item || typeof item !== "object") return 0;
+  const title = String(item.title || "").toLowerCase();
+  const subtitle = String(item.subtitle || "").toLowerCase();
+  const keywords = Array.isArray(item.keywords) ? item.keywords.join(" ").toLowerCase() : String(item.keywords || "").toLowerCase();
+  if (title.startsWith(q)) return 100;
+  if (title.includes(q)) return 70;
+  const hay = `${title} ${subtitle} ${keywords}`;
+  const tokens = q.split(/\s+/).filter(Boolean);
+  if (tokens.length && tokens.every((t) => hay.includes(t))) return 50;
+  let pos = 0;
+  for (let i = 0; i < q.length; i++) {
+    const ch = q[i];
+    if (ch === " ") continue;
+    const found = title.indexOf(ch, pos);
+    if (found < 0) return 0;
+    pos = found + 1;
+  }
+  return 25;
+}
+function cmdkFilterRank(items, query, limit = 14) {
+  const list = Array.isArray(items) ? items : [];
+  const cap = Math.max(0, Number.isFinite(Number(limit)) ? Math.floor(Number(limit)) : 14);
+  if (!cap) return [];
+  const scored = [];
+  for (let i = 0; i < list.length; i++) {
+    const score = cmdkScoreItem(list[i], query);
+    if (score > 0) scored.push({ item: list[i], score, idx: i });
+  }
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+  return scored.slice(0, cap).map((entry) => entry.item);
+}
+function shouldShowScrollTop(scrollTop, threshold = 600) {
+  return (Number(scrollTop) || 0) >= (Number(threshold) || 600);
+}
+// ---- 组合10纯函数到此 ----
 
 // ---- Combo 7 运行时状态与交互：章节/书签、双语副字幕/在线搜字幕、音效 EQ、A-B 复读、逐帧、画面色彩、长按倍速 ----
 const HOLD_RATES = [2, 2.5, 3];
@@ -21931,6 +21973,303 @@ if ($("companionCard")) {
   });
 }
 if ($("pfCloseBtn")) $("pfCloseBtn").onclick = () => { $("photoFrameOverlay").hidden = true; };
+
+// ======================================================================= Combo 10 运行时：#2 全局命令面板 / #3 回到顶部与离线重连提示
+
+const cmdkState = { items: [], shown: [], active: 0 };
+
+function cmdkBuildItems() {
+  const out = [];
+  const guest = isGuest();
+  const push = (it) => out.push(it);
+
+  // 快捷操作（零网络请求，复用现有运行时函数）
+  push({ group: "快捷操作", icon: "play", title: "继续观看", subtitle: "一键续播最近观看的节目", keywords: "continue resume jixu 续播", run: () => runActionRoute({ type: "action", name: "continue" }) });
+  if (!guest) {
+    push({ group: "快捷操作", icon: "lock", title: "锁定私密保险箱", subtitle: "立即锁定全部会话的保险箱", keywords: "vault lock baoxian 上锁", run: () => vaultLock(true) });
+    push({ group: "快捷操作", icon: "users", title: "创建一起看房间", subtitle: "生成 6 位房号与家人同步观影", keywords: "party watchparty yiqikan 观影房", run: () => { openPartySheet(); partyCreate(); } });
+  }
+  push({ group: "快捷操作", icon: "tv", title: "切换客厅 TV 模式", subtitle: isTvMode() ? "当前已开启 · 点击退出（⇧T）" : "切换 10 英尺大字遥控视图（⇧T）", keywords: "tv mode 客厅 大字", run: () => { const next = !isTvMode(); applyTvMode(next); toast(next ? "已开启客厅 TV 模式（Esc 退出）" : "已退出客厅 TV 模式"); } });
+  push({ group: "快捷操作", icon: "moon", title: "切换深色 / 浅色外观", subtitle: document.documentElement.dataset.theme === "light" ? "当前浅色 · 切换到深色" : "当前深色 · 切换到浅色", keywords: "theme dark light 外观 主题 深色 浅色", run: () => { const next = document.documentElement.dataset.theme === "light" ? "dark" : "light"; lsSet("rootv.theme", next); applyTheme(next); toast(next === "light" ? "已切换到浅色外观" : "已切换到深色外观"); } });
+  push({ group: "快捷操作", icon: "sun", title: "切换节能模式", subtitle: isPowerSave() ? "当前已开启 · 恢复毛玻璃与动效" : "降低 MacBook 耗电与发热", keywords: "power save 节能 省电", run: () => { const next = !isPowerSave(); applyPowerSave(next); toast(next ? "已开启节能模式" : "已关闭节能模式"); } });
+  if (!guest) {
+    push({ group: "快捷操作", icon: "bell", title: "打开小电视伴侣 / 番茄钟", subtitle: "桌面联动 · 专注计时与海报相框", keywords: "companion pomodoro 伴侣 番茄钟 白噪音", run: () => { location.hash = "#/devices"; setTimeout(() => { const c = $("companionCard"); if (c) c.scrollIntoView({ behavior: isPowerSave() ? "instant" : "smooth", block: "center" }); }, 140); } });
+  }
+  push({ group: "快捷操作", icon: "mute", title: "静音小电视", subtitle: "一键静音当前在线小电视", keywords: "mute jingyin 静音", run: () => runActionRoute({ type: "action", name: "mute-tv" }) });
+  push({ group: "快捷操作", icon: "pause", title: "暂停当前播放", subtitle: "暂停电脑播放器", keywords: "pause zanting 暂停", run: () => runActionRoute({ type: "action", name: "pause-pc" }) });
+  if (!guest) {
+    push({ group: "快捷操作", icon: "chart", title: "导出观影报告", subtitle: "前往观影统计查看并导出报告", keywords: "stats report export 统计 报告 导出", run: () => { location.hash = "#/lib/stats"; } });
+  }
+
+  // 快速导航
+  const navs = [
+    ["home", "首页", "home", "#/home", "shouye"],
+    ["live", "直播", "live", "#/live", "zhibo 频道 节目表"],
+    ["movies", "电影", "series", "#/movies", "dianying movie"],
+    ["series", "剧集", "series", "#/series", "juji series 追剧"],
+    ["anime", "动画", "star", "#/anime", "donghua anime 番剧"],
+    ["bili", "B 站推荐", "up", "#/bili", "bilibili bzhan"],
+    ["yt", "YouTube 推荐", "play", "#/yt", "youtube yt"],
+    ["qq", "腾讯视频", "play", "#/qq", "qq tengxun"],
+    ["youku", "优酷", "play", "#/youku", "youku"],
+    ["lib", "片库", "lib", "#/lib/local", "pianku library 本地 网盘"],
+    ["lib", "网盘找片", "search", "#/lib/pansou", "pansou wangpan 搜索"],
+    ["lib", "网址片源", "link", "#/lib/web", "web url m3u8 网址"],
+    ["lib", "追剧日历", "cal", "#/lib/calendar", "calendar rili 日历"],
+    ["lib", "时间轴书签", "bookmark", "#/lib/bookmarks", "bookmarks shuqian 书签"],
+    ["lib", "自定义片单", "list", "#/lib/playlists", "playlists piandan 片单"],
+    ["lib", "观影统计", "chart", "#/lib/stats", "stats tongji 统计"],
+    ["lib", "私密保险箱", "lock", "#/lib/vault", "vault baoxian 保险箱"],
+    ["devices", "设备与遥控", "tv", "#/devices", "devices remote 遥控 设备"],
+    ["settings", "设置", "set", "#/settings", "settings shezhi 设置"],
+  ];
+  for (const [base, title, icon, hash, keywords] of navs) {
+    if (guest && !GUEST_ROUTES.includes(base)) continue;
+    push({ group: "快速导航", icon, title, subtitle: hash, keywords, run: () => { location.hash = hash; } });
+  }
+
+  // 本地内存实时搜索（严格经 vaultFilterList 过滤，绝不泄露已上锁保险箱内容）
+  if (lib.data) {
+    const shows = vaultFilterList(lib.data.shows || [], (s) => "show:" + s.id);
+    for (const s of shows) {
+      if (!s || s.pending) continue;
+      push({
+        group: "片库内容",
+        icon: "series",
+        title: s.title || "未命名剧集",
+        subtitle: ["剧集", s.year, s.count ? s.count + " 集" : ""].filter(Boolean).join(" · "),
+        keywords: [s.original_title, s.guess, s.year, s.folder].filter(Boolean).join(" "),
+        run: () => {
+          lib.show = s.id; lib.item = ""; lib.match = null; lib.more = false; lib.season = 0;
+          location.hash = "#/lib/local";
+          if (route === "lib" && libTab === "local") renderLib();
+        },
+      });
+    }
+    const movies = vaultFilterList(lib.data.movies || [], (m) => "lib:" + m.id);
+    for (const m of movies) {
+      if (!m) continue;
+      push({
+        group: "片库内容",
+        icon: "lib",
+        title: m.title || "未命名电影",
+        subtitle: ["电影", m.year].filter(Boolean).join(" · "),
+        keywords: [m.original_title, m.guess, m.year, m.folder].filter(Boolean).join(" "),
+        run: () => {
+          lib.item = m.id; lib.show = ""; lib.match = null; lib.more = false; lib.season = 0;
+          location.hash = "#/lib/local";
+          if (route === "lib" && libTab === "local") renderLib();
+        },
+      });
+    }
+  }
+
+  if (Array.isArray(favs.items) && favs.items.length) {
+    const visFavs = vaultFilterList(favs.items, (x) => (favCanonical(x) ? favCanonical(x).key : x.id));
+    for (const x of visFavs) {
+      if (!x) continue;
+      push({
+        group: "本地收藏",
+        icon: "star",
+        title: x.title || "未命名收藏",
+        subtitle: [x.source === "bilibili" ? "B 站" : x.source === "youtube" ? "YouTube" : "收藏", x.subtitle].filter(Boolean).join(" · "),
+        keywords: [x.author, x.source, x.subtitle].filter(Boolean).join(" "),
+        run: () => {
+          if (x.play) play(x.play, null, x.title, x.art && x.art.url);
+          else location.hash = "#/lib/favs";
+        },
+      });
+    }
+  }
+
+  if (data && Array.isArray(data.groups)) {
+    for (const g of data.groups) {
+      const chs = vaultFilterList((g && g.channels) || [], (c) => "ch:" + c.id);
+      for (const c of chs) {
+        if (!c || !c.id) continue;
+        push({
+          group: "直播频道",
+          icon: "live",
+          title: c.name || c.id,
+          subtitle: (g.name || "直播") + " · " + c.id,
+          keywords: [c.id, g.name, "直播"].filter(Boolean).join(" "),
+          run: () => playChannel(c),
+        });
+      }
+    }
+  }
+
+  return out;
+}
+
+function renderCmdkList() {
+  const listEl = $("cmdkList"), input = $("cmdkInput");
+  if (!listEl || !input) return;
+  const q = input.value;
+  cmdkState.shown = cmdkFilterRank(cmdkState.items, q, 14);
+  if (cmdkState.active >= cmdkState.shown.length) cmdkState.active = Math.max(0, cmdkState.shown.length - 1);
+  if (!cmdkState.shown.length) {
+    listEl.innerHTML = `<div class="cmdk-empty">没有找到匹配「${esc(q.trim())}」的命令或内容</div>`;
+    return;
+  }
+  const hasQuery = !!q.trim();
+  let lastGroup = "";
+  const html = [];
+  for (let i = 0; i < cmdkState.shown.length; i++) {
+    const it = cmdkState.shown[i];
+    if (!hasQuery && it.group && it.group !== lastGroup) {
+      lastGroup = it.group;
+      html.push(`<div class="cmdk-group" role="presentation">${esc(lastGroup)}</div>`);
+    }
+    const act = i === cmdkState.active;
+    html.push(`<button type="button" class="cmdk-item${act ? " is-active" : ""}" role="option" aria-selected="${act}" data-cmdk-idx="${i}">
+      <span class="cmdk-item-ic">${ic(it.icon || "search", 16)}</span>
+      <span class="cmdk-item-tx"><b>${esc(it.title)}</b>${it.subtitle ? `<small>${esc(it.subtitle)}</small>` : ""}</span>
+      ${it.group ? `<span class="cmdk-item-tag">${esc(it.group)}</span>` : ""}
+    </button>`);
+  }
+  listEl.innerHTML = html.join("");
+}
+
+function cmdkSyncActive(scroll) {
+  const listEl = $("cmdkList");
+  if (!listEl) return;
+  const btns = qsa("[data-cmdk-idx]", listEl);
+  for (let i = 0; i < btns.length; i++) {
+    const act = i === cmdkState.active;
+    btns[i].classList.toggle("is-active", act);
+    btns[i].setAttribute("aria-selected", String(act));
+    if (act && scroll) btns[i].scrollIntoView({ block: "nearest" });
+  }
+}
+
+function cmdkRunAt(idx) {
+  const it = cmdkState.shown[idx];
+  if (!it) return;
+  closeCmdk();
+  if (typeof it.run === "function") it.run();
+}
+
+function openCmdk() {
+  if ($("app").hidden) return;
+  const sheet = $("cmdkSheet"), input = $("cmdkInput");
+  if (!sheet || !input) return;
+  cmdkState.items = cmdkBuildItems();
+  cmdkState.active = 0;
+  input.value = "";
+  renderCmdkList();
+  openSheet(sheet);
+  input.focus({ preventScroll: true });
+}
+
+function closeCmdk() {
+  const sheet = $("cmdkSheet");
+  if (!sheet || sheet.hidden) return;
+  closeSheets();
+}
+
+if ($("cmdkInput")) {
+  $("cmdkInput").addEventListener("input", () => {
+    cmdkState.active = 0;
+    renderCmdkList();
+  });
+  $("cmdkInput").addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") {
+      if (!cmdkState.shown.length) return;
+      e.preventDefault();
+      cmdkState.active = (cmdkState.active + 1) % cmdkState.shown.length;
+      cmdkSyncActive(true);
+    } else if (e.key === "ArrowUp") {
+      if (!cmdkState.shown.length) return;
+      e.preventDefault();
+      cmdkState.active = (cmdkState.active - 1 + cmdkState.shown.length) % cmdkState.shown.length;
+      cmdkSyncActive(true);
+    } else if (e.key === "Enter") {
+      if (!cmdkState.shown.length) return;
+      e.preventDefault();
+      cmdkRunAt(cmdkState.active);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeCmdk();
+    }
+  });
+}
+if ($("cmdkList")) {
+  $("cmdkList").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-cmdk-idx]");
+    if (!b) return;
+    cmdkRunAt(Number(b.dataset.cmdkIdx));
+  });
+  $("cmdkList").addEventListener("mousemove", (e) => {
+    const b = e.target.closest("[data-cmdk-idx]");
+    if (!b) return;
+    const i = Number(b.dataset.cmdkIdx);
+    if (i !== cmdkState.active) { cmdkState.active = i; cmdkSyncActive(false); }
+  });
+}
+if ($("cmdkSheet")) {
+  $("cmdkSheet").addEventListener("click", (e) => {
+    if (e.target === $("cmdkSheet")) closeCmdk();
+  });
+}
+document.addEventListener("keydown", (event) => {
+  if ($("app").hidden) return;
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && String(event.key || "").toLowerCase() === "k") {
+    event.preventDefault();
+    event.stopPropagation();
+    if ($("cmdkSheet") && !$("cmdkSheet").hidden) closeCmdk();
+    else openCmdk();
+  }
+}, true);
+window.addEventListener("rootv-open-cmdk", openCmdk);
+
+// ---- #3 回到顶部按钮（rAF 节流）----
+{
+  const mainEl = $("main"), topBtn = $("scrollTopBtn");
+  let scrollTopRaf = 0;
+  const syncScrollTop = () => {
+    scrollTopRaf = 0;
+    if (!mainEl || !topBtn) return;
+    topBtn.hidden = !!document.fullscreenElement || !shouldShowScrollTop(mainEl.scrollTop, 600);
+  };
+  if (mainEl && topBtn) {
+    mainEl.addEventListener("scroll", () => {
+      if (!scrollTopRaf) scrollTopRaf = requestAnimationFrame(syncScrollTop);
+    }, { passive: true });
+    topBtn.addEventListener("click", () => {
+      mainEl.scrollTo({ top: 0, behavior: isPowerSave() ? "instant" : "smooth" });
+    });
+    document.addEventListener("fullscreenchange", syncScrollTop);
+  }
+}
+
+// ---- #3 离线与重连状态提示条 ----
+{
+  const netBanner = $("netBanner"), netText = $("netBannerText");
+  let netHideTimer = 0;
+  window.addEventListener("offline", () => {
+    clearTimeout(netHideTimer);
+    if (!netBanner || !netText) return;
+    netText.textContent = "当前网络已断开，恢复连接后将自动同步";
+    netBanner.classList.add("is-offline");
+    netBanner.classList.remove("is-online");
+    netBanner.hidden = false;
+  });
+  window.addEventListener("online", () => {
+    clearTimeout(netHideTimer);
+    if (netBanner && netText) {
+      netText.textContent = "网络已恢复，正在同步…";
+      netBanner.classList.remove("is-offline");
+      netBanner.classList.add("is-online");
+      netBanner.hidden = false;
+      netHideTimer = setTimeout(() => { if (netBanner) netBanner.hidden = true; }, 2500);
+    }
+    if (me && !$("app").hidden) {
+      refresh();
+      loadHome(true);
+    }
+  });
+}
 
 // ======================================================================= 开始
 

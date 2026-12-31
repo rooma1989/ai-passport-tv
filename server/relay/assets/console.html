@@ -41,6 +41,7 @@
 </section>
 
 <div id="app" class="d" hidden>
+  <div id="netBanner" class="net-banner" role="status" aria-live="polite" hidden><span class="net-dot" aria-hidden="true"></span><span id="netBannerText">当前网络已断开，恢复连接后将自动同步</span></div>
   <div id="main">
     <div id="ptr" class="ptr" aria-hidden="true" hidden><span class="ptr-pill"><i class="ptr-ic"></i><b id="ptrText">下拉刷新</b></span></div>
     <div id="view">
@@ -732,6 +733,23 @@
     <div class="pf-caption"><b id="pfFullTitle"></b><span id="pfFullIdx"></span></div>
   </div>
 
+  <div id="cmdkSheet" class="cmdk-sheet" role="dialog" aria-modal="true" aria-label="全局命令面板" hidden>
+    <div class="cmdk-box">
+      <div class="cmdk-head">
+        <span class="cmdk-ico" data-ic="search" data-ics="18" aria-hidden="true"></span>
+        <input id="cmdkInput" class="cmdk-input" type="search" autocomplete="off" spellcheck="false" placeholder="输入命令、页面名称或搜索片库 / 收藏 / 直播台…" aria-label="搜索命令与内容" aria-controls="cmdkList" aria-autocomplete="list">
+        <kbd class="cmdk-kbd">Esc</kbd>
+        <button type="button" class="iconbtn cmdk-close" data-close aria-label="关闭命令面板" data-ic="x" data-ics="16"></button>
+      </div>
+      <div id="cmdkList" class="cmdk-list" role="listbox" aria-label="命令结果"></div>
+      <div class="cmdk-foot">
+        <span>↑ ↓ 选择 · 回车执行 · Esc 关闭</span>
+        <span class="cmdk-tip">⌘K / Ctrl+K</span>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" id="scrollTopBtn" class="scroll-top-btn" aria-label="回到顶部" title="回到顶部" hidden><span data-ic="upc" data-ics="20"></span></button>
   <div id="modal" role="dialog" aria-modal="true" hidden></div>
   <div id="ctxMenu" class="ctxmenu" role="menu" aria-label="快捷操作" hidden></div>
   <button type="button" id="tvExitPill" hidden>退出 TV 模式（Esc）</button>
