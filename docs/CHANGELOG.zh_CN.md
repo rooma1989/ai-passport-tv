@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.4.3
+
+- **观影数据统计与观影报告长图导出**（`server/relay/watchstats.py`、电脑版）。新增纯本地聚合的 `GET /api/stats/watch`（「片库 → 统计」），展示观影总时长、观看数、完结数、连续打卡天数、24 小时观影热力柱图、多平台占比、最爱类型/人物与完结海报墙；支持离屏 Canvas 一键导出 `RooTV-观影报告.png` 长图。
+- **系列电影合集 & 智能规则合集**（`server/relay/collections.py`、`server/selfhost/backup.py`、电脑版）。自动将同系列电影按上映年份聚合成「系列合集海报卡」支持顺序连播；内置高分佳作、未看电影、下饭短片、近 30 天入库 4 大动态合集，并支持自定义多条件规则合集（持久化 `smart-collections.json`，已纳入备份）。
+- **可视化离线缓存中心**（`server/relay/libraryfull.py`、`server/relay/library.py`、电脑版）。扩展缓存上限档位至 `60 GB`，新增整文件提前缓存队列（`whole=True`，不抢占在线播放带宽）；片库新增「离线缓存」视图展示容量进度、下载/排队列表与单条/全部清理，网盘电影与剧集详情支持一键「提前缓存」与「整季提前缓存」。
+- **盘搜追剧自动巡检规则**（`server/relay/watchrules.py`、`server/selfhost/backup.py`、电脑版）。在「网盘找片」内新增「追更规则」视图（按用户存 `watch-rules/<id>.json`，`0700`/`0600`，纳入备份），支持自定义关键词、平台、画质偏好（`4K/1080P`）与巡检周期；礼貌后台定时巡检（无规则零外网请求），新发现资源标红点并支持一键扫码转存。
+
 ## v0.4.2
 
 - **视频章节打点与跨平台时间轴书签**（`server/relay/library.py`、`server/relay/bookmarks.py`、`server/selfhost/backup.py`、电脑版）。新增 `GET /api/library/chapters/<id>` 提取片库 MKV/MP4 内封章节并支持简介 `MM:SS` / `H:MM:SS` 时间戳解析，进度条悬停显示章节名并绘制章节刻度；新增按用户保存的跨平台书签（`bookmarks/<id>.json`，`0700`/`0600`，纳入设置备份），播放器按 `B` 键记笔记打金色书签针，「片库 → 书签」支持统一回顾与直达秒级进度。

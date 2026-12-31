@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.4.3
+
+- **Watch statistics & exportable report PNG** (`server/relay/watchstats.py`, PC console). Added pure-local `GET /api/stats/watch` under Library → Stats showing total watch time, items, completions, streak days, 24-hour heatmap, platform share, top genres/people, and a finished poster wall, plus offscreen Canvas PNG report export (`RooTV-观影报告.png`).
+- **Auto movie franchises & smart rule collections** (`server/relay/collections.py`, `server/selfhost/backup.py`, PC console). Automatically groups multi-film franchises sorted by year for sequential playback; includes 4 built-in dynamic collections plus custom multi-filter rule collections (`smart-collections.json`, included in backups).
+- **Visual offline cache center** (`server/relay/libraryfull.py`, `server/relay/library.py`, PC console). Added `60 GB` cap choice, whole-file prefetch queue (`whole=True`, yields to live playback), Library → Offline Cache view with usage bar and single/all cleanup, and 1-click prefetch/season-prefetch buttons on WebDAV titles.
+- **PanSou auto watch rules** (`server/relay/watchrules.py`, `server/selfhost/backup.py`, PC console). Added a Watch Rules mode under Cloud Drive Search (`watch-rules/<id>.json`, `0700`/`0600`, included in backups) with custom keyword/platform/quality/interval rules, polite background polling (zero calls when empty), unread red badges, and 1-click QR resolve.
+
 ## v0.4.2
 
 - **Video chapters & cross-platform timeline bookmarks** (`server/relay/library.py`, `server/relay/bookmarks.py`, `server/selfhost/backup.py`, PC console). Added `GET /api/library/chapters/<id>` for MKV/MP4 embedded chapters plus description timestamp parsing, drawing chapter ticks and showing active chapter names in the seek tooltip; added per-user timeline bookmarks (`bookmarks/<id>.json`, `0700`/`0600`, included in backups) with `B` hotkey note pins on the seekbar and a Library → Bookmarks tab.
