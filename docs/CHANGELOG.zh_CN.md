@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.4.8
+
+- **自定义片单 JSON / M3U 导入与导出**（`server/relay/playlists.py`、`server/relay/assets/console.*`、`tests/test_relay_playlists.py`）。新增 `GET /api/playlists/export?id=<id>&format=json|m3u` 与 `POST /api/playlists/import`，支持自动识别格式、严格 URL 校验、CRLF/M3U 注入防护、按 `key` 去重与数量上限控制；片单页新增「导入片单」面板与「导出 JSON / M3U」按钮。
+- **播放器拖放挂载字幕与精准跳时间**（`server/relay/assets/console.*`、`tests/console_combo13_test.mjs`）。支持将 `.srt`/`.ass`/`.ssa`/`.vtt` 直接拖放到播放器画面挂载主字幕（按住 `Shift` 挂载双语副字幕 `#pcSub2`）；点击时间 `#pcTime` 或按 `G` 键打开跳转浮层，支持 `SS`、`MM:SS`、`HH:MM:SS`（含全角冒号）。
+- **按剧集自动记忆播放倍速与首选音轨**（`server/relay/assets/console.js`）。在 `localStorage["rootv.showPrefs"]`（LRU 上限 60 部）持久化每部剧的倍速与音轨标识，切集或重新播放时自动恢复。
+- **macOS 剪贴板一键播链接（`⌘⇧V`）与状态栏播放提示**（`macos/RooTVApp/AppDelegate.swift`、`macos/RooTVApp/MainWindowController.swift`、`console.js`）。在主菜单「遥控」与状态栏「快捷操作」新增「播放剪贴板链接」，安全校验后派发 `rootv-open-url`（B 站/YouTube 链接自动跳搜索解析，其余跳网址片源）；系统状态栏悬停 `toolTip` 同步显示正在播放的标题。
+
 ## v0.4.7
 
 - **系统健康体检接口与设置页自检卡片**（`server/relay/health.py`、`server/relay/web.py`、`server/relay/assets/console.*`、`tests/test_relay_health.py`）。新增纯标准库 `GET /api/health/summary`，检查磁盘剩余空间、数据库大小、备份新鲜度、片库状态、离线缓存占用、活跃观影房数与保险箱开关状态（零密钥/凭据读取）；在「设置 → 常规 → 关于」与 `⌘K` 命令面板提供一键体检入口。

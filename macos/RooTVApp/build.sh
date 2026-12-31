@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 OUT_DIR="$REPO_ROOT/build-macos"
-VERSION="0.4.7"
+VERSION="0.4.8"
 ICON_PATH="$REPO_ROOT/packaging/desktop/icons/rootv.icns"
 ARCH=""
 
@@ -54,7 +54,7 @@ fi
 
 NUMERIC_VERSION="${VERSION%%-*}"
 if [[ -z "$NUMERIC_VERSION" ]]; then
-    NUMERIC_VERSION="0.4.7"
+    NUMERIC_VERSION="0.4.8"
 fi
 
 mkdir -p "$OUT_DIR"

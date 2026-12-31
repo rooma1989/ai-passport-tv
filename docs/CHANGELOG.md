@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.4.8
+
+- **Playlist JSON / M3U import & export** (`server/relay/playlists.py`, `server/relay/assets/console.*`, `tests/test_relay_playlists.py`). Added `GET /api/playlists/export?id=<id>&format=json|m3u` and `POST /api/playlists/import` with auto format detection, strict URL sanitization, CRLF/M3U injection protection, deduplication, and `MAX_PLAYLISTS`/`MAX_ITEMS` limits; added inline import panel and one-click export buttons in the Playlists tab.
+- **Drag-and-drop subtitles & jump-to-timestamp popover** (`server/relay/assets/console.*`, `tests/console_combo13_test.mjs`). Dragging `.srt`/`.ass`/`.ssa`/`.vtt` onto `#pcBox` mounts primary subtitles (hold `Shift` for secondary `#pcSub2`); clicking `#pcTime` or pressing `G` opens `#pcJumpPop` supporting `SS`, `MM:SS`, and `HH:MM:SS` (including fullwidth colons).
+- **Per-show playback rate & preferred audio track memory** (`server/relay/assets/console.js`). Persists per-show playback speed and preferred audio track identifier in `localStorage["rootv.showPrefs"]` (LRU cap 60) and automatically restores them on episode start.
+- **macOS clipboard URL quick-play (`Cmd+Shift+V`) & status bar tooltip** (`macos/RooTVApp/AppDelegate.swift`, `macos/RooTVApp/MainWindowController.swift`, `console.js`). Added a validated clipboard URL launcher dispatched via `rootv-open-url` (routing Bilibili/YouTube links to Search and other URLs to Web Library), and synced the menu-bar icon tooltip to show the active playing title.
+
 ## v0.4.7
 
 - **System health check API & Settings card** (`server/relay/health.py`, `server/relay/web.py`, `server/relay/assets/console.*`, `tests/test_relay_health.py`). Added pure-stdlib `GET /api/health/summary` reporting disk free space, database size, backup freshness, library status, offline cache usage, active watch-party rooms, and vault status (zero secrets or credentials read); wired a one-click check card in Settings → General → About and a `Cmd+K` palette action.
