@@ -6,6 +6,14 @@
 
 ## Unreleased
 
+## v0.4.5
+
+- **Compact JSON & automatic gzip compression** (`server/relay/web.py`, `tests/test_relay_json_gzip.py`). Updated `ManageHandler._json()` to emit compact UTF-8 JSON (`separators=(",", ":")`) and gzip-compress responses >= 2 KB whenever clients accept gzip (`compresslevel=5`, merging `Vary: Accept-Encoding` cleanly, only sending gzip when smaller).
+- **Global command palette (`Cmd+K` / `Ctrl+K`)** (`server/relay/assets/console.*`, `tests/console_combo10_test.mjs`). Added `#cmdkSheet` with zero-network fuzzy ranking across quick actions, route jumps, live channels, local favorites, and library titles (filtered through `vaultFilterList` so locked vault items stay hidden), keyboard navigation (`ArrowUp`/`ArrowDown`/`Enter`/`Escape`), and a top-bar trigger button (`#cmdkBtn`).
+- **Scroll performance & offline reconnect UX** (`server/relay/assets/console.*`). Added `content-visibility: auto` on card grids and file rows, a `requestAnimationFrame`-throttled `#scrollTopBtn` (hidden in TV/fullscreen modes), and a `#netBanner` offline/reconnecting bar that automatically triggers `refresh()` and `loadHome(true)` when connectivity returns.
+- **macOS menu bar quick controls** (`macos/RooTVApp/AppDelegate.swift`, `macos/RooTVApp/MainWindowController.swift`). Added quick actions in both the `Remote` menu (`Cmd+K` command palette) and a compact status-bar submenu: command palette, Continue Watching, TV Mode toggle, background Vault Lock, and Companion / Pomodoro.
+- **Zero-warning test hygiene** (`tests/`). Fixed `SyntaxWarning: invalid escape sequence '\8'` in `tests/test_relay_library_full.py` and closed lingering sockets in `tests/test_relay_linecheck.py`, `tests/test_relay_ytvod.py`, and `tests/test_youtube_local.py`.
+
 ## v0.4.4
 
 - **Privacy Vault** (`server/relay/vault.py`, `macos/RooTVApp`, `server/selfhost/backup.py`, PC console). Added a per-user PIN-locked vault (`vault/<id>.json`, `0700`/`0600`, included in backups) using salted PBKDF2-SHA256 (200k iterations), 5-fail/300s rate limiting, session-scoped auto-lock, and SHA-256 key hiding across Home, Library, and Favorites while locked. Added macOS Touch ID Keychain enrollment/unlock (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, tokens never backed up) and boss-key (`Cmd+Shift+H`) global auto-lock.

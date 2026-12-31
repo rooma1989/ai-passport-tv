@@ -1,7 +1,7 @@
 import Cocoa
 
 if CommandLine.arguments.contains("--version") {
-    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.4.4"
+    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.4.5"
     print("RooTV \(version)")
     exit(0)
 }

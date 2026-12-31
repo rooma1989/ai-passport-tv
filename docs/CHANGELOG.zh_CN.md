@@ -6,6 +6,14 @@
 
 ## 未发布
 
+## v0.4.5
+
+- **后端 JSON 自动 Gzip 压缩与紧凑序列化**（`server/relay/web.py`、`tests/test_relay_json_gzip.py`）。优化 `ManageHandler._json()` 为紧凑 UTF-8 JSON（`separators=(",", ":")`），当响应 ≥ 2 KB 且客户端接受 gzip 时自动以 `compresslevel=5` 压缩（仅在压缩后更小时启用，并合并保留 `Vary: Accept-Encoding`）。
+- **全局命令面板（`⌘K` / `Ctrl+K`）**（`server/relay/assets/console.*`、`tests/console_combo10_test.mjs`）。新增 `#cmdkSheet` 面板与顶栏触发按钮，纯内存模糊检索快捷动作、全部页面跳转、直播台、本地收藏与片库作品（自动经过 `vaultFilterList` 过滤，不泄露已上锁私密条目），支持键盘上下选择与回车执行。
+- **滚动流畅度与离线重连体验**（`server/relay/assets/console.*`）。为卡片网格与文件行启用 `content-visibility: auto`，新增 `requestAnimationFrame` 节流的回到顶部按钮 `#scrollTopBtn`（TV 模式与全屏自动隐藏），以及 `#netBanner` 断线提示条（网络恢复后自动调用 `refresh()` 与 `loadHome(true)`）。
+- **macOS 原生菜单栏快捷中控**（`macos/RooTVApp/AppDelegate.swift`、`macos/RooTVApp/MainWindowController.swift`）。在主菜单「遥控」及系统状态栏「快捷操作」子菜单新增：全局命令面板（`⌘K`）、继续观看、切换客厅 TV 模式、后台锁定私密保险箱与小电视伴侣 / 番茄钟入口。
+- **测试套件零告警清理**（`tests/`）。修复 `tests/test_relay_library_full.py` 中的 `SyntaxWarning`，并清理 `tests/test_relay_linecheck.py`、`tests/test_relay_ytvod.py`、`tests/test_youtube_local.py` 中未关闭的测试 socket / 连接（消除全部 `ResourceWarning`）。
+
 ## v0.4.4
 
 - **私密片库保险箱**（`server/relay/vault.py`、`macos/RooTVApp`、`server/selfhost/backup.py`、电脑版）。新增按用户保存的保险箱（`vault/<id>.json`，`0700`/`0600`，已纳入备份），采用加盐 PBKDF2-SHA256（20 万次迭代）存储 PIN 哈希、5 次/300 秒防暴力限流、按会话自动上锁；锁定期间通过纯 JS SHA-256 在首页、片库与收藏中隐藏私密条目。macOS 端接入 Touch ID 钥匙串解锁（`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`，令牌仅留本机不入备份）及 `⌘⇧H` 老板键全局自动上锁。
