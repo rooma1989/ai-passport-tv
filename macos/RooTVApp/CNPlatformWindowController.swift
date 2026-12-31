@@ -83,6 +83,14 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
     private var statusResetWorkItem: DispatchWorkItem?
     private var watchdogWorkItem: DispatchWorkItem?
     private var earlyTheaterWorkItem: DispatchWorkItem?
+    private var delayedCacheCleanupWorkItem: DispatchWorkItem?
+    private var isUnloadedForClose: Bool = false
+
+    private static let delayedCacheCleanupDelay: TimeInterval = 60.0
+    private static let cacheOnlyWebsiteDataTypes: Set<String> = [
+        WKWebsiteDataTypeMemoryCache,
+        WKWebsiteDataTypeDiskCache,
+    ]
 
     var currentPlaybackSummary: (active: Bool, title: String, siteLabel: String, paused: Bool, position: Double, duration: Double, rate: Double) = (
         active: false,
@@ -381,8 +389,20 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
           return false;
         }
       };
-      if (window === window.top) {
-        setInterval(function() { emitTelemetry(false); }, 1500);
+      window.__rootvCNStopTimers = function() {
+        if (telTimer) { clearTimeout(telTimer); telTimer = 0; }
+        if (window.__rootvCNTelemetryInterval) {
+          clearInterval(window.__rootvCNTelemetryInterval);
+          window.__rootvCNTelemetryInterval = 0;
+        }
+        if (window.__rootvTheaterTimer) {
+          clearInterval(window.__rootvTheaterTimer);
+          window.__rootvTheaterTimer = 0;
+        }
+      };
+      var isHttpPage = (location.protocol === "http:" || location.protocol === "https:");
+      if (window === window.top && isHttpPage) {
+        window.__rootvCNTelemetryInterval = setInterval(function() { emitTelemetry(false); }, 1500);
       }
       var telEvents = ["play", "pause", "seeked", "volumechange", "ratechange", "loadedmetadata", "playing"];
       for (var ti = 0; ti < telEvents.length; ti++) {
@@ -589,6 +609,11 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        cancelPendingTimers()
+        cancelDelayedCacheCleanup()
     }
 
     private func setupLayout(in window: NSWindow) {
@@ -843,10 +868,25 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
               host == suffix || host.hasSuffix("." + suffix) else {
             return
         }
-        if pipMode {
-            setPipMode(false, animated: false)
-        }
+        cancelDelayedCacheCleanup()
         cancelPendingTimers()
+        if pipMode {
+            setPipMode(false, animated: false, notifyState: false)
+        } else {
+            savedNormalFrame = nil
+            pipOverlayBar.isHidden = true
+            setTrafficLightsHidden(false)
+            window?.collectionBehavior = [.fullScreenPrimary]
+            window?.minSize = NSSize(width: 960, height: 540)
+            if window?.styleMask.contains(.fullScreen) != true {
+                setTopBarHidden(false)
+            }
+        }
+        if window?.styleMask.contains(.fullScreen) != true {
+            isTransitioningFullScreen = false
+        }
+        restoreTheaterAfterFullscreen = nil
+        isUnloadedForClose = false
         loadGeneration += 1
         autoRetryCount = 0
         isAutoRetrying = false
@@ -919,6 +959,41 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         statusResetWorkItem = nil
     }
 
+    private func cancelDelayedCacheCleanup() {
+        delayedCacheCleanupWorkItem?.cancel()
+        delayedCacheCleanupWorkItem = nil
+    }
+
+    private func scheduleDelayedCacheCleanup(generation: Int) {
+        cancelDelayedCacheCleanup()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.delayedCacheCleanupWorkItem = nil
+            guard self.loadGeneration == generation, !self.isWindowOpen else { return }
+            self.webView.configuration.websiteDataStore.removeData(
+                ofTypes: Self.cacheOnlyWebsiteDataTypes,
+                modifiedSince: .distantPast
+            ) {}
+        }
+        delayedCacheCleanupWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.delayedCacheCleanupDelay, execute: work)
+    }
+
+    private func pauseAllMedia() {
+        let js = """
+        (function() {
+          if (window.__rootvCNStopTimers) {
+            try { window.__rootvCNStopTimers(); } catch (_) {}
+          }
+          var media = document.querySelectorAll('video,audio');
+          for (var i = 0; i < media.length; i++) {
+            try { media[i].pause(); } catch (_) {}
+          }
+        })();
+        """
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     private func setBaseStatus(_ text: String) {
         statusResetWorkItem?.cancel()
         statusResetWorkItem = nil
@@ -978,6 +1053,8 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
 
     private func startLoad(_ url: URL, generation: Int) {
         guard generation == loadGeneration else { return }
+        cancelDelayedCacheCleanup()
+        isUnloadedForClose = false
         webView.stopLoading()
         webView.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 20))
         if !isLoginMode && Self.isWatchURL(site: currentSite, url: url) {
@@ -1074,6 +1151,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
 
     func bringToFront(makeKey: Bool = true) {
         guard let win = window else { return }
+        cancelDelayedCacheCleanup()
         if win.isMiniaturized { win.deminiaturize(nil) }
         if makeKey {
             win.makeKeyAndOrderFront(nil)
@@ -1108,7 +1186,22 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
     }
 
     func closeFromHost() {
-        window?.performClose(nil)
+        pauseAllMedia()
+        cancelPendingTimers()
+        guard let win = window else {
+            if !isUnloadedForClose {
+                reclaimResourcesForClose(notifyClosed: false)
+            }
+            return
+        }
+        if win.isVisible || win.isMiniaturized {
+            win.performClose(nil)
+            if win.isVisible || win.isMiniaturized {
+                win.close()
+            }
+        } else if !isUnloadedForClose {
+            reclaimResourcesForClose(notifyClosed: false)
+        }
     }
 
     private static func doubleValue(_ raw: Any?) -> Double? {
@@ -1201,7 +1294,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         }
     }
 
-    private func setPipMode(_ on: Bool, animated: Bool = true) {
+    private func setPipMode(_ on: Bool, animated: Bool = true, notifyState: Bool = true) {
         guard let win = window, on != pipMode else { return }
         if on {
             if win.styleMask.contains(.fullScreen) {
@@ -1251,7 +1344,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             updateChromeForTheaterMode()
         }
         webView.evaluateJavaScript("window.__rootvSetCNPipState && window.__rootvSetCNPipState(\(on ? "true" : "false"));", completionHandler: nil)
-        if !isLoginMode && window?.isVisible == true {
+        if notifyState && !isLoginMode && window?.isVisible == true {
             notifyPlaybackState(active: true)
         }
     }
@@ -1738,20 +1831,34 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         syncFullscreenStateToJS(window.styleMask.contains(.fullScreen))
     }
 
-    func windowWillClose(_ notification: Notification) {
+    private func reclaimResourcesForClose(notifyClosed: Bool) {
         if pipMode {
-            setPipMode(false, animated: false)
+            setPipMode(false, animated: false, notifyState: false)
+        } else {
+            savedNormalFrame = nil
+            pipOverlayBar.isHidden = true
+            setTrafficLightsHidden(false)
+            window?.collectionBehavior = [.fullScreenPrimary]
+            window?.minSize = NSSize(width: 960, height: 540)
+            if window?.styleMask.contains(.fullScreen) != true {
+                setTopBarHidden(false)
+            }
         }
+        theaterMode = false
+        isTransitioningFullScreen = false
+        restoreTheaterAfterFullscreen = nil
         cancelPendingTimers()
         loadGeneration += 1
+        let closeGeneration = loadGeneration
         lastRequestedURL = nil
+        autoRetryCount = 0
         isAutoRetrying = false
         syncCookies(for: currentSite)
-        // Stop playback audio when closing the window.
-        webView.evaluateJavaScript("document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(_){}});", completionHandler: nil)
+        pauseAllMedia()
         removeTheaterCSS()
         webView.stopLoading()
         webView.loadHTMLString("", baseURL: nil)
+        isUnloadedForClose = true
         currentPlaybackSummary = (
             active: false,
             title: "",
@@ -1762,7 +1869,14 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             rate: 1.0
         )
         notifyPlaybackState(active: false)
-        onWindowClosed?(currentSite)
+        scheduleDelayedCacheCleanup(generation: closeGeneration)
+        if notifyClosed {
+            onWindowClosed?(currentSite)
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        reclaimResourcesForClose(notifyClosed: true)
     }
 
     // MARK: - WKNavigationDelegate
