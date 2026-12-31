@@ -73,6 +73,7 @@
                 <option value="health">健康度</option>
               </select>
               <button type="button" class="ghost sm" id="liveExportCleanBtn" title="下载通过健康体检的净化 M3U 播放列表">导出净化 M3U</button>
+              <button type="button" class="ghost sm" id="liveMultiviewBtn" title="同屏观看最多 4 个直播频道">四分屏 (2×2)</button>
             </div>
           </div>
           <div id="liveGrid">
@@ -358,6 +359,47 @@
             <h3>家庭</h3>
             <a class="li" href="#/admin/users" data-lite-off="invites"><span class="ico" data-ic="up" data-ics="18"></span><span class="tx">家人和邀请</span><em>›</em></a>
             <a class="li" href="#/admin"><span class="ico" data-ic="shield" data-ics="18"></span><span class="tx">管理<small data-lite-text="adminSub">用户、设备、频道表、节目单</small></span><em>›</em></a>
+          </div>
+          <div class="list" id="adminOpsList" hidden>
+            <h3>通知与备份（管理员）</h3>
+            <div id="webhookSettingsBox">
+              <div class="wh-head">
+                <h4>Webhook 通知</h4>
+                <button type="button" class="sw" role="switch" aria-checked="false" id="whEnabledSw" aria-label="启用 Webhook 通知"></button>
+              </div>
+              <div class="wh-grid">
+                <select class="field" id="whProvider" aria-label="通知渠道">
+                  <option value="generic">Generic</option>
+                  <option value="discord">Discord</option>
+                  <option value="telegram">Telegram</option>
+                  <option value="bark">Bark</option>
+                </select>
+                <input type="url" class="field" id="whUrlInput" placeholder="https://..." autocomplete="off" spellcheck="false" aria-label="Webhook HTTPS 地址">
+              </div>
+              <div class="wh-events" id="whEvents" role="group" aria-label="触发事件">
+                <label><input type="checkbox" data-wh-event="library_new"> 片库上新 (library_new)</label>
+                <label><input type="checkbox" data-wh-event="dvr_done"> 录播完成 (dvr_done)</label>
+                <label><input type="checkbox" data-wh-event="backup_done"> 备份完成 (backup_done)</label>
+                <label><input type="checkbox" data-wh-event="health_warn"> 健康告警 (health_warn)</label>
+              </div>
+              <div class="inline">
+                <button type="button" class="btn pri sm" id="whSaveBtn">保存</button>
+                <button type="button" class="ghost sm" id="whTestBtn">发送测试</button>
+              </div>
+              <div class="wh-status" id="whStatus" role="status" aria-live="polite"></div>
+            </div>
+            <div id="backupDiffCard">
+              <div class="bdiff-head">
+                <h4>备份差异与异地归档</h4>
+                <button type="button" class="ghost sm" id="backupDiffBtn">对比最近备份差异</button>
+              </div>
+              <div class="bdiff-summary" id="backupDiffSummary">点击「对比最近备份差异」查看最新备份变更摘要</div>
+              <div class="bdiff-offsite">
+                <input type="text" class="field" id="backupOffsitePath" placeholder="归档到本机/NAS 目录，例如 /Volumes/NAS/RooTVBackup" autocomplete="off" spellcheck="false" aria-label="异地归档目录">
+                <button type="button" class="btn sm" id="backupOffsiteBtn">归档到本机/NAS 目录</button>
+              </div>
+              <div class="bdiff-result" id="backupDiffStatus" role="status" aria-live="polite"></div>
+            </div>
           </div>
           <div class="list" id="shortcutsList">
             <h3>iOS 快捷指令与 PWA 快捷入口</h3>
@@ -806,6 +848,66 @@
     <button type="button" class="iconbtn pf-close" id="pfCloseBtn" aria-label="关闭相框" data-ic="x" data-ics="20"></button>
     <img id="pfFullImg" alt="">
     <div class="pf-caption"><b id="pfFullTitle"></b><span id="pfFullIdx"></span></div>
+  </div>
+
+  <div id="multiviewOverlay" role="dialog" aria-modal="true" aria-label="直播四分屏" hidden>
+    <div class="mv-head">
+      <h2>直播四分屏 (2×2)</h2>
+      <p class="hint">点击画面聚焦声音，双击或点「放大」切换单路全屏</p>
+      <span class="sp"></span>
+      <button type="button" class="ghost sm" id="mvMuteAllBtn">全部静音</button>
+      <button type="button" class="btn sm" id="mvExitBtn">退出四分屏</button>
+    </div>
+    <div class="mv-grid" id="mvGrid">
+      <div class="mv-tile" data-mv-slot="0">
+        <div class="mv-tile-bar">
+          <select class="mv-select" data-mv-select="0" aria-label="画面 1 频道"><option value="">选择频道…</option></select>
+          <span class="mv-audio-tag" data-mv-audio="0">静音</span>
+          <button type="button" class="ghost sm" data-mv-expand="0" aria-label="放大画面 1">放大</button>
+        </div>
+        <div class="mv-stage">
+          <video class="mv-vid" data-mv-video="0" playsinline muted></video>
+          <div class="mv-empty">画面 1 · 请选择频道</div>
+          <div class="mv-msg" data-mv-msg="0"></div>
+        </div>
+      </div>
+      <div class="mv-tile" data-mv-slot="1">
+        <div class="mv-tile-bar">
+          <select class="mv-select" data-mv-select="1" aria-label="画面 2 频道"><option value="">选择频道…</option></select>
+          <span class="mv-audio-tag" data-mv-audio="1">静音</span>
+          <button type="button" class="ghost sm" data-mv-expand="1" aria-label="放大画面 2">放大</button>
+        </div>
+        <div class="mv-stage">
+          <video class="mv-vid" data-mv-video="1" playsinline muted></video>
+          <div class="mv-empty">画面 2 · 请选择频道</div>
+          <div class="mv-msg" data-mv-msg="1"></div>
+        </div>
+      </div>
+      <div class="mv-tile" data-mv-slot="2">
+        <div class="mv-tile-bar">
+          <select class="mv-select" data-mv-select="2" aria-label="画面 3 频道"><option value="">选择频道…</option></select>
+          <span class="mv-audio-tag" data-mv-audio="2">静音</span>
+          <button type="button" class="ghost sm" data-mv-expand="2" aria-label="放大画面 3">放大</button>
+        </div>
+        <div class="mv-stage">
+          <video class="mv-vid" data-mv-video="2" playsinline muted></video>
+          <div class="mv-empty">画面 3 · 请选择频道</div>
+          <div class="mv-msg" data-mv-msg="2"></div>
+        </div>
+      </div>
+      <div class="mv-tile" data-mv-slot="3">
+        <div class="mv-tile-bar">
+          <select class="mv-select" data-mv-select="3" aria-label="画面 4 频道"><option value="">选择频道…</option></select>
+          <span class="mv-audio-tag" data-mv-audio="3">静音</span>
+          <button type="button" class="ghost sm" data-mv-expand="3" aria-label="放大画面 4">放大</button>
+        </div>
+        <div class="mv-stage">
+          <video class="mv-vid" data-mv-video="3" playsinline muted></video>
+          <div class="mv-empty">画面 4 · 请选择频道</div>
+          <div class="mv-msg" data-mv-msg="3"></div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div id="cmdkSheet" class="cmdk-sheet" role="dialog" aria-modal="true" aria-label="全局命令面板" hidden>

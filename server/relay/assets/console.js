@@ -877,7 +877,9 @@ function recoveryNotice(notice) {
 
 function showLogin() {
   clearApiEtagCache();
+  clearSpotlightBridge();
   if (watching) stopWatch();
+  if (typeof multiviewClose === "function") multiviewClose();
   stopLanAuth();
   closeSheets();
   me = null;
@@ -968,6 +970,7 @@ function expired(text) {
 }
 
 async function logout() {
+  clearSpotlightBridge();
   try { await call("POST", "api/logout"); } catch (error) { /* 反正要回到登录页 */ }
   showLogin();
 }
@@ -1045,6 +1048,7 @@ function showApp() {
   $("app").hidden = false;
   for (const b of qsa(".noguest")) b.hidden = isGuest();
   $("adminList").hidden = !isAdmin();            // 「管理」（console-admin.js）：服务端也只给管理员
+  if ($("adminOpsList")) $("adminOpsList").hidden = !isAdmin();
   applyLite();
   if (liteOff("youtube", EDITION) && (searchSrc === "yt" || searchSrc === "all")) {   // 精简版只搜 B 站（切换按钮也藏了）
     searchSrc = "bili";
@@ -1210,6 +1214,10 @@ function showRoute() {
   if (name === "bili" || name === "yt") fpOpen(name);
   if (isCNSite(name)) openCNPlat(name);
   if (name === "settings" && isAdmin() && webOn()) webSettingsLoad();
+  if (name === "settings") {
+    if ($("adminOpsList")) $("adminOpsList").hidden = !isAdmin();
+    if (isAdmin()) loadWebhookSettings();
+  }
   if (name === "up") { renderUpLatest(); renderFollows(); loadFollows(); }
   if (name === "home") { loadFeeds(); loadWebLib(false); }
   if (name === "up" || name === "series") loadHome();
@@ -7330,6 +7338,166 @@ function formatKioskRemain(expiresAt, nowSec) {
   return "剩余不足 1 分";
 }
 // ---- 组合21纯函数到此 ----
+
+// ---- 组合22纯函数（tests/console_combo22_test.mjs 截出这一段单独测）----
+function multiviewAudioStates(slotCount, activeSlot) {
+  const n = Math.max(0, Math.floor(Number(slotCount) || 0));
+  const active = Number.isInteger(activeSlot) ? activeSlot : -1;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    out.push(i !== active);
+  }
+  return out;
+}
+function validateWebhookUrlClient(url) {
+  const raw = String(url || "").trim();
+  if (!raw) return { ok: false, reason: "请输入 Webhook HTTPS 地址" };
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch (_) {
+    return { ok: false, reason: "URL 格式无效" };
+  }
+  if (parsed.protocol !== "https:") return { ok: false, reason: "仅支持 https:// 地址" };
+  const host = String(parsed.hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host) return { ok: false, reason: "缺少主机名" };
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) {
+    return { ok: false, reason: "禁止使用本机或局域网域名" };
+  }
+  const isPrivateIPv4 = (ip) => {
+    const m = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (!m) return false;
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  };
+  if (isPrivateIPv4(host)) return { ok: false, reason: "禁止使用内网或回环 IPv4 地址" };
+  if (host.includes(":")) {
+    if (host === "::" || host === "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:")) {
+      return { ok: false, reason: "禁止使用内网或回环 IPv6 地址" };
+    }
+    if (host.startsWith("::ffff:")) {
+      const tail = host.slice(7);
+      if (isPrivateIPv4(tail)) return { ok: false, reason: "禁止使用内网或回环地址" };
+      const hm = tail.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (hm) {
+        const hi = parseInt(hm[1], 16);
+        const lo = parseInt(hm[2], 16);
+        const mapped = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+        if (isPrivateIPv4(mapped)) return { ok: false, reason: "禁止使用内网或回环地址" };
+      }
+    }
+  }
+  return { ok: true, reason: "" };
+}
+function filterSpotlightPayload(items, hiddenHashes) {
+  const list = Array.isArray(items) ? items : [];
+  const normSet = new Set();
+  if (hiddenHashes && typeof hiddenHashes !== "string" && typeof hiddenHashes[Symbol.iterator] === "function") {
+    for (const h of hiddenHashes) {
+      const s = String(h || "").trim();
+      if (!s) continue;
+      normSet.add(s);
+      normSet.add(s.toLowerCase());
+    }
+  }
+  const sha256Local = (str) => {
+    const K = [
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    const utf8 = unescape(encodeURIComponent(String(str || "")));
+    const bytes = [];
+    for (let i = 0; i < utf8.length; i++) bytes.push(utf8.charCodeAt(i));
+    const bitLen = bytes.length * 8;
+    bytes.push(0x80);
+    while ((bytes.length % 64) !== 56) bytes.push(0);
+    const hi = Math.floor(bitLen / 0x100000000);
+    const lo = bitLen >>> 0;
+    bytes.push((hi >>> 24) & 255, (hi >>> 16) & 255, (hi >>> 8) & 255, hi & 255);
+    bytes.push((lo >>> 24) & 255, (lo >>> 16) & 255, (lo >>> 8) & 255, lo & 255);
+    let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+    let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+    const rotr = (n, x) => (x >>> n) | (x << (32 - n));
+    const w = new Array(64);
+    for (let i = 0; i < bytes.length; i += 64) {
+      for (let j = 0; j < 16; j++) {
+        w[j] = ((bytes[i + j * 4] << 24) | (bytes[i + j * 4 + 1] << 16) | (bytes[i + j * 4 + 2] << 8) | bytes[i + j * 4 + 3]) >>> 0;
+      }
+      for (let j = 16; j < 64; j++) {
+        const s0 = rotr(7, w[j - 15]) ^ rotr(18, w[j - 15]) ^ (w[j - 15] >>> 3);
+        const s1 = rotr(17, w[j - 2]) ^ rotr(19, w[j - 2]) ^ (w[j - 2] >>> 10);
+        w[j] = (w[j - 16] + s0 + w[j - 7] + s1) >>> 0;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (let j = 0; j < 64; j++) {
+        const S1 = rotr(6, e) ^ rotr(11, e) ^ rotr(25, e);
+        const ch = (e & f) ^ (~e & g);
+        const t1 = (h + S1 + ch + K[j] + w[j]) >>> 0;
+        const S0 = rotr(2, a) ^ rotr(13, a) ^ rotr(22, a);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0;
+        d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+    }
+    return [h0, h1, h2, h3, h4, h5, h6, h7].map((v) => v.toString(16).padStart(8, "0")).join("");
+  };
+  const hashOf = (s) => (typeof vaultSha256Hex === "function" ? vaultSha256Hex(s) : sha256Local(s));
+  const isBlocked = (cand) => {
+    const v = String(cand || "").trim();
+    if (!v || !normSet.size) return false;
+    return normSet.has(v) || normSet.has(hashOf(v));
+  };
+  const out = [];
+  for (const it of list) {
+    if (out.length >= 200) break;
+    if (!it || typeof it !== "object") continue;
+    if (it.vault === true || it.hidden === true) continue;
+    const rawId = String(it.id || it.key || "").trim();
+    const title = String(it.title || "").trim();
+    if (!rawId || !title) continue;
+    const cands = [rawId, title];
+    if (it.key) cands.push(String(it.key).trim());
+    if (rawId.startsWith("lib:")) {
+      cands.push(rawId.slice(4));
+    } else if (rawId.startsWith("show:")) {
+      cands.push(rawId.slice(5));
+    } else {
+      cands.push("lib:" + rawId);
+      if (it.kind === "show") cands.push("show:" + rawId);
+    }
+    if (cands.some(isBlocked)) continue;
+    out.push({
+      id: rawId,
+      title,
+      subtitle: String(it.subtitle || "").trim(),
+      kind: String(it.kind || "video").trim(),
+    });
+  }
+  return out;
+}
+function formatBackupDiffSummary(diff) {
+  if (!diff || typeof diff !== "object" || diff.empty) return "暂无可用备份";
+  const added = Number(diff.added) || 0;
+  const modified = Number(diff.modified != null ? diff.modified : diff.changed) || 0;
+  const unchanged = Number(diff.unchanged) || 0;
+  const removed = Number(diff.removed) || 0;
+  return `新增 ${added} · 变更 ${modified} · 未变 ${unchanged} · 移除 ${removed}`;
+}
+// ---- 组合22纯函数到此 ----
 
 // ---- 组合18：#4 纯音频 / 播客模式 ----
 const AUDIO_ONLY_KEY = "rootv.audioOnly";
@@ -17544,6 +17712,7 @@ function pollLibScanAfterRescan(prevTotal, tries = 0) {
     if (!answer || !answer.ok) return;
     lib.data = answer;
     lib.at = Date.now();
+    syncSpotlightFromLib();
     if (route === "lib" && libTab === "local") renderLib();
     if (route === "movies") renderMovies();
     if (route === "series" && !detailRoute()) renderSeriesGrid();
@@ -18923,7 +19092,10 @@ async function loadLib(force, poll) {
   lib.failed = false;
   lib.going = false;
   const wasScanning = !!(lib.data && lib.data.scan && (lib.data.scan.running || lib.data.scan.queued));
-  if (answer.ok) lib.data = answer;
+  if (answer.ok) {
+    lib.data = answer;
+    syncSpotlightFromLib();
+  }
   const nowScanning = !!(answer.ok && answer.scan && (answer.scan.running || answer.scan.queued));
   if (wasScanning && !nowScanning) loadHome(true);
   // 正在填「添加来源」或正在输入搜索词时不重画整个容器（保留输入法候选状态）。
@@ -22983,6 +23155,8 @@ async function loadVaultStatus(quiet) {
     if (route === "lib" && libTab === "local") renderLib();
     if (route === "lib" && libTab === "favs") renderFavs();
     if (route === "lib" && libTab === "vault") renderVaultTab();
+    if (kids.enabled) clearSpotlightBridge();
+    else if (lib.data) syncSpotlightFromLib();
   } catch (e) {
     if (!quiet && !(e instanceof SignedOut)) toast("读取保险箱状态失败", true);
   }
@@ -23003,6 +23177,7 @@ function openVaultSheet(mode) {
 }
 async function vaultLock(allSessions) {
   if (isGuest()) return;
+  clearSpotlightBridge();
   try {
     await call("POST", "api/vault/lock", { all: !!allSessions, all_sessions: !!allSessions });
   } catch (_) {}
@@ -23056,6 +23231,7 @@ window.addEventListener("rootv-vault-bio", async (e) => {
 window.addEventListener("rootv-boss-hide", () => {
   const v = $("watchVideo");
   if (v && !v.paused) { try { v.pause(); } catch (_) {} }
+  clearSpotlightBridge();
   if (vault.status.configured) {
     vault.status.unlocked = false;
     vault.items = [];
@@ -23403,6 +23579,7 @@ function cmdkBuildItems() {
 
   // 快捷操作（零网络请求，复用现有运行时函数）
   push({ group: "快捷操作", icon: "play", title: "继续观看", subtitle: "一键续播最近观看的节目", keywords: "continue resume jixu 续播", run: () => runActionRoute({ type: "action", name: "continue" }) });
+  push({ group: "快捷操作", icon: "live", title: "直播四分屏 (2×2)", subtitle: "同屏观看最多 4 个直播频道", keywords: "multiview split 2x2 四分屏 分屏 多画面 直播", run: () => multiviewOpen() });
   if (!guest) {
     push({ group: "快捷操作", icon: "star", title: "今晚看什么盲盒", subtitle: "按类型、时长、未看优先随机抽一部", keywords: "tonight random picker blind box 今晚 盲盒 随机 抽片", run: () => openTonightSheet() });
     push({ group: "快捷操作", icon: "search", title: "洗版雷达", subtitle: "扫描片库中低于 1080p 的高分影片，一键去网盘找 4K", keywords: "upgrade radar 4k 洗版 雷达 画质 升级", run: () => { lib.view = "upgrade"; lib.show = ""; lib.item = ""; location.hash = "#/lib/local"; loadUpgradeRadar(true); if (route === "lib" && libTab === "local") renderLib(); } });
@@ -25113,6 +25290,481 @@ if ($("kioskHostBody")) {
     }
   });
 }
+
+// ---- 组合22（v0.5.7）：#33 Webhook 通知、#34 CoreSpotlight 同步桥、#35 备份差异与异地归档、#36 直播四分屏 (2×2) ----
+
+// #34 CoreSpotlight Sync Bridge (strictly excluding vault items & Kids Mode)
+function clearSpotlightBridge() {
+  if (!hasMacWinBridge()) return false;
+  return postRootvWindow({ action: "clearSpotlight" });
+}
+function syncSpotlightFromLib() {
+  if (!hasMacWinBridge()) return false;
+  if (isGuest() || kids.enabled || !vault.loaded || !lib.data) return false;
+  const raw = [];
+  for (const m of lib.data.movies || []) {
+    if (!m || m.pending) continue;
+    raw.push({
+      id: "lib:" + m.id,
+      key: "lib:" + m.id,
+      title: m.title || m.file || "",
+      subtitle: [m.year, "电影"].filter(Boolean).join(" · "),
+      kind: "movie",
+      vault: !!m.vault,
+      hidden: !!m.hidden,
+    });
+  }
+  for (const s of lib.data.shows || []) {
+    if (!s || s.pending) continue;
+    raw.push({
+      id: "show:" + s.id,
+      key: "show:" + s.id,
+      title: s.title || s.folder || "",
+      subtitle: [s.year, s.count ? s.count + " 集" : "剧集"].filter(Boolean).join(" · "),
+      kind: "show",
+      vault: !!s.vault,
+      hidden: !!s.hidden,
+    });
+  }
+  const afterVault = vaultFilterList(raw, (x) => x.key || x.id);
+  const items = filterSpotlightPayload(afterVault, vault.hiddenSet);
+  return postRootvWindow({ action: "syncSpotlight", items });
+}
+
+// #36 Live Multiview 2×2
+const mvState = {
+  open: false,
+  activeAudio: -1,
+  expandedSlot: -1,
+  slots: [0, 1, 2, 3].map(() => ({ channel: "", player: null, direct: false, activeSession: false, seq: 0 })),
+};
+function mvViewerId(slot) {
+  return "mv-" + slot + "-" + CLIENT_ID;
+}
+function mvTileEl(slot) {
+  return qs(`#mvGrid .mv-tile[data-mv-slot="${slot}"]`);
+}
+function mvVideoEl(slot) {
+  return qs(`#mvGrid [data-mv-video="${slot}"]`);
+}
+function mvMsgEl(slot) {
+  return qs(`#mvGrid [data-mv-msg="${slot}"]`);
+}
+function mvSay(slot, text) {
+  const el = mvMsgEl(slot);
+  if (el) el.textContent = text || "";
+}
+function mvAvailableChannels() {
+  if (!data || !Array.isArray(data.groups)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const g of liteGroups(data.groups, EDITION)) {
+    for (const c of (g && g.channels) || []) {
+      if (!c || !c.id || seen.has(c.id)) continue;
+      if (isRelay(c.id)) continue;
+      if (kids.enabled && !kidsItemAllowed(Object.assign({}, c, { group: g.name || "" }), kids.allowed_tags)) continue;
+      seen.add(c.id);
+      out.push({ id: c.id, name: c.name || c.id, group: g.name || "" });
+    }
+  }
+  return out;
+}
+function mvPopulateSelects() {
+  const chans = mvAvailableChannels();
+  const optsHTML = `<option value="">选择频道…</option>` +
+    chans.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}${c.group ? " · " + esc(c.group) : ""}</option>`).join("");
+  for (let i = 0; i < 4; i++) {
+    const sel = qs(`#mvGrid [data-mv-select="${i}"]`);
+    if (!sel) continue;
+    sel.innerHTML = optsHTML;
+    sel.value = mvState.slots[i].channel || "";
+  }
+}
+function mvApplyAudio() {
+  const mutedList = multiviewAudioStates(4, mvState.activeAudio);
+  for (let i = 0; i < 4; i++) {
+    const muted = mutedList[i];
+    const tile = mvTileEl(i);
+    const video = mvVideoEl(i);
+    const tag = qs(`#mvGrid [data-mv-audio="${i}"]`);
+    if (video) video.muted = muted;
+    if (tile) tile.classList.toggle("active-audio", !muted);
+    if (tag) tag.textContent = muted ? "静音" : "发声";
+  }
+}
+function mvApplyExpand() {
+  const grid = $("mvGrid");
+  if (!grid) return;
+  const hasExp = mvState.expandedSlot >= 0 && mvState.expandedSlot < 4;
+  grid.classList.toggle("has-expanded", hasExp);
+  for (let i = 0; i < 4; i++) {
+    const tile = mvTileEl(i);
+    const btn = qs(`#mvGrid [data-mv-expand="${i}"]`);
+    const exp = hasExp && i === mvState.expandedSlot;
+    if (tile) tile.classList.toggle("expanded", exp);
+    if (btn) {
+      btn.textContent = exp ? "还原" : "放大";
+      btn.setAttribute("aria-label", exp ? `还原画面 ${i + 1}` : `放大画面 ${i + 1}`);
+    }
+  }
+}
+function mvStopSlot(slotIdx, sendStop) {
+  const slot = mvState.slots[slotIdx];
+  if (!slot) return;
+  slot.seq++;
+  const hadSession = slot.activeSession;
+  slot.activeSession = false;
+  if (slot.player) {
+    try { slot.player.stop(); } catch (_) {}
+    slot.player = null;
+  }
+  const video = mvVideoEl(slotIdx);
+  if (video) {
+    try { video.pause(); } catch (_) {}
+    if (slot.direct) {
+      video.removeAttribute("src");
+      try { video.load(); } catch (_) {}
+    }
+  }
+  slot.direct = false;
+  const tile = mvTileEl(slotIdx);
+  if (tile) tile.classList.remove("has-stream");
+  mvSay(slotIdx, "");
+  if (sendStop && hadSession) {
+    call("POST", "api/watch/stop", { viewer: mvViewerId(slotIdx) }).catch(() => {});
+  }
+}
+async function mvStartSlot(slotIdx, channelId) {
+  const slot = mvState.slots[slotIdx];
+  if (!slot) return;
+  mvStopSlot(slotIdx, true);
+  slot.channel = channelId || "";
+  const sel = qs(`#mvGrid [data-mv-select="${slotIdx}"]`);
+  if (sel && sel.value !== slot.channel) sel.value = slot.channel;
+  if (!slot.channel) return;
+  const mySeq = ++slot.seq;
+  const mvViewer = mvViewerId(slotIdx);
+  const tile = mvTileEl(slotIdx);
+  if (tile) tile.classList.add("has-stream");
+  mvSay(slotIdx, "正在连接…");
+  const request = vodAsk({ viewer: mvViewer, channel: slot.channel }, false);
+  let answer;
+  try {
+    answer = await call("POST", "api/watch", request);
+  } catch (err) {
+    if (err instanceof SignedOut) { multiviewClose(); signedOut(); return; }
+    if (mySeq === slot.seq) mvSay(slotIdx, "网络不通");
+    return;
+  }
+  if (!mvState.open || mySeq !== slot.seq) {
+    if (answer && answer.ok) call("POST", "api/watch/stop", { viewer: mvViewer }).catch(() => {});
+    return;
+  }
+  if (!answer || !answer.ok) {
+    mvSay(slotIdx, (answer && answer.error) || "播放失败");
+    return;
+  }
+  slot.activeSession = true;
+  const video = mvVideoEl(slotIdx);
+  if (!video) return;
+  const mutedList = multiviewAudioStates(4, mvState.activeAudio);
+  video.muted = mutedList[slotIdx];
+  if (answer.mode === "vod" || answer.mode === "direct") {
+    slot.direct = true;
+    video.src = answer.url;
+    video.play().catch(() => {});
+    mvSay(slotIdx, "");
+  } else {
+    slot.direct = false;
+    slot.player = new WatchPlayer(video, answer.url, {
+      live: true,
+      opening: "正在连接…",
+      say: (msg) => { if (mySeq === slot.seq) mvSay(slotIdx, msg); },
+      playing: () => { if (mySeq === slot.seq) mvSay(slotIdx, ""); },
+      gone: (why) => { if (mySeq === slot.seq) mvSay(slotIdx, why || "直播信号已断开"); },
+    });
+  }
+  mvApplyAudio();
+}
+function multiviewOpen() {
+  const overlay = $("multiviewOverlay");
+  if (!overlay) return;
+  mvState.open = true;
+  mvState.activeAudio = -1;
+  mvState.expandedSlot = -1;
+  mvPopulateSelects();
+  mvApplyAudio();
+  mvApplyExpand();
+  overlay.hidden = false;
+}
+function multiviewClose() {
+  const overlay = $("multiviewOverlay");
+  mvState.open = false;
+  mvState.activeAudio = -1;
+  mvState.expandedSlot = -1;
+  for (let i = 0; i < 4; i++) {
+    mvStopSlot(i, true);
+    mvState.slots[i].channel = "";
+    const sel = qs(`#mvGrid [data-mv-select="${i}"]`);
+    if (sel) sel.value = "";
+  }
+  if (overlay) overlay.hidden = true;
+  mvApplyAudio();
+  mvApplyExpand();
+}
+if ($("liveMultiviewBtn")) {
+  $("liveMultiviewBtn").addEventListener("click", () => multiviewOpen());
+}
+if ($("mvExitBtn")) {
+  $("mvExitBtn").addEventListener("click", () => multiviewClose());
+}
+if ($("mvMuteAllBtn")) {
+  $("mvMuteAllBtn").addEventListener("click", () => {
+    mvState.activeAudio = -1;
+    mvApplyAudio();
+  });
+}
+if ($("mvGrid")) {
+  $("mvGrid").addEventListener("change", (event) => {
+    const sel = event.target.closest("select[data-mv-select]");
+    if (!sel) return;
+    const slot = Number(sel.dataset.mvSelect);
+    if (!Number.isInteger(slot) || slot < 0 || slot > 3) return;
+    mvStartSlot(slot, sel.value);
+  });
+  $("mvGrid").addEventListener("click", (event) => {
+    const expBtn = event.target.closest("button[data-mv-expand]");
+    if (expBtn) {
+      const slot = Number(expBtn.dataset.mvExpand);
+      mvState.expandedSlot = mvState.expandedSlot === slot ? -1 : slot;
+      mvApplyExpand();
+      return;
+    }
+    if (event.target.closest("select, option, button")) return;
+    const tile = event.target.closest(".mv-tile[data-mv-slot]");
+    if (!tile) return;
+    const slot = Number(tile.dataset.mvSlot);
+    if (Number.isInteger(slot) && slot >= 0 && slot < 4) {
+      mvState.activeAudio = slot;
+      mvApplyAudio();
+    }
+  });
+  $("mvGrid").addEventListener("dblclick", (event) => {
+    if (event.target.closest("select, option, button")) return;
+    const tile = event.target.closest(".mv-tile[data-mv-slot]");
+    if (!tile) return;
+    const slot = Number(tile.dataset.mvSlot);
+    if (!Number.isInteger(slot) || slot < 0 || slot > 3) return;
+    mvState.expandedSlot = mvState.expandedSlot === slot ? -1 : slot;
+    mvApplyExpand();
+  });
+}
+document.addEventListener("keydown", (event) => {
+  if (!mvState.open || event.key !== "Escape") return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (mvState.expandedSlot >= 0) {
+    mvState.expandedSlot = -1;
+    mvApplyExpand();
+  } else {
+    multiviewClose();
+  }
+}, true);
+
+// #33 Webhook Alerts Settings UI
+const whState = { enabled: false, hasUrl: false, masked: "", busy: false };
+function whSetStatus(text, cls) {
+  const el = $("whStatus");
+  if (!el) return;
+  el.textContent = text || "";
+  el.className = "wh-status" + (cls ? " " + cls : "");
+}
+function whSyncSwitch() {
+  const sw = $("whEnabledSw");
+  if (sw) sw.setAttribute("aria-checked", String(!!whState.enabled));
+}
+function whApplyConfig(cfg) {
+  const c = cfg && typeof cfg === "object" ? cfg : {};
+  whState.enabled = !!c.enabled;
+  whState.masked = String(c.url_masked || c.masked_url || "").trim();
+  whState.hasUrl = !!(whState.masked || c.has_url);
+  whSyncSwitch();
+  const prov = $("whProvider");
+  if (prov && c.provider) prov.value = String(c.provider);
+  const urlIn = $("whUrlInput");
+  if (urlIn) {
+    urlIn.value = "";
+    urlIn.placeholder = whState.masked ? `已保存：${whState.masked}（留空保持不变）` : "https://...";
+  }
+  const evSet = new Set(Array.isArray(c.events) ? c.events.map(String) : []);
+  for (const cb of qsa("#whEvents input[data-wh-event]")) {
+    cb.checked = evSet.has(cb.dataset.whEvent);
+  }
+}
+async function loadWebhookSettings() {
+  if (!isAdmin() || whState.busy || !$("webhookSettingsBox")) return;
+  whState.busy = true;
+  try {
+    const ans = await call("GET", "api/admin/webhooks");
+    if (ans && ans.ok !== false) {
+      whApplyConfig(ans.config || ans.webhook || ans);
+      whSetStatus("", "");
+    } else {
+      whSetStatus((ans && ans.error) || "读取 Webhook 设置失败", "bad");
+    }
+  } catch (err) {
+    if (err instanceof SignedOut) { whState.busy = false; signedOut(); return; }
+    whSetStatus("读取 Webhook 设置失败", "bad");
+  } finally {
+    whState.busy = false;
+  }
+}
+function whCollectForm() {
+  const provider = ($("whProvider") && $("whProvider").value) || "generic";
+  const url = ($("whUrlInput") && $("whUrlInput").value.trim()) || "";
+  const events = qsa("#whEvents input[data-wh-event]")
+    .filter((cb) => cb.checked)
+    .map((cb) => cb.dataset.whEvent);
+  return { enabled: !!whState.enabled, provider, url, events };
+}
+async function whSave() {
+  if (!isAdmin()) return;
+  const payload = whCollectForm();
+  if (payload.url) {
+    const v = validateWebhookUrlClient(payload.url);
+    if (!v.ok) { whSetStatus(v.reason, "bad"); toast(v.reason, true); return; }
+  } else if (payload.enabled && !whState.hasUrl) {
+    whSetStatus("请先填写 HTTPS Webhook 地址", "bad");
+    toast("请先填写 HTTPS Webhook 地址", true);
+    return;
+  }
+  if (!payload.url) delete payload.url;
+  const btn = $("whSaveBtn");
+  if (btn) btn.disabled = true;
+  whSetStatus("正在保存…", "");
+  try {
+    const ans = await call("POST", "api/admin/webhooks/save", payload);
+    if (ans && ans.ok !== false) {
+      whApplyConfig(ans.config || ans.webhook || ans);
+      whSetStatus("Webhook 设置已保存", "ok");
+      toast("Webhook 设置已保存");
+    } else {
+      const msg = (ans && ans.error) || "保存失败";
+      whSetStatus(msg, "bad");
+      toast(msg, true);
+    }
+  } catch (err) {
+    if (err instanceof SignedOut) { signedOut(); return; }
+    whSetStatus("保存失败：网络不通", "bad");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+async function whTest() {
+  if (!isAdmin()) return;
+  const payload = whCollectForm();
+  if (payload.url) {
+    const v = validateWebhookUrlClient(payload.url);
+    if (!v.ok) { whSetStatus(v.reason, "bad"); toast(v.reason, true); return; }
+  } else if (!whState.hasUrl) {
+    whSetStatus("请先填写并保存 HTTPS Webhook 地址", "bad");
+    return;
+  }
+  if (!payload.url) delete payload.url;
+  const btn = $("whTestBtn");
+  if (btn) btn.disabled = true;
+  whSetStatus("正在发送测试通知…", "");
+  try {
+    const ans = await call("POST", "api/admin/webhooks/test", payload);
+    if (ans && ans.ok !== false) {
+      whSetStatus("测试通知已发送", "ok");
+      toast("Webhook 测试通知已发送");
+    } else {
+      const msg = (ans && ans.error) || "测试发送失败";
+      whSetStatus(msg, "bad");
+      toast(msg, true);
+    }
+  } catch (err) {
+    if (err instanceof SignedOut) { signedOut(); return; }
+    whSetStatus("测试发送失败：网络不通", "bad");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+if ($("whEnabledSw")) {
+  $("whEnabledSw").addEventListener("click", () => {
+    whState.enabled = !whState.enabled;
+    whSyncSwitch();
+  });
+}
+if ($("whSaveBtn")) $("whSaveBtn").addEventListener("click", () => whSave());
+if ($("whTestBtn")) $("whTestBtn").addEventListener("click", () => whTest());
+
+// #35 Backup Diff & Off-site Archive Settings UI
+function bdiffSetStatus(text, cls) {
+  const el = $("backupDiffStatus");
+  if (!el) return;
+  el.textContent = text || "";
+  el.className = "bdiff-result" + (cls ? " " + cls : "");
+}
+async function runBackupDiff() {
+  if (!isAdmin()) return;
+  const btn = $("backupDiffBtn");
+  const sum = $("backupDiffSummary");
+  if (btn) btn.disabled = true;
+  if (sum) sum.textContent = "正在对比最近备份差异…";
+  bdiffSetStatus("", "");
+  try {
+    const ans = await call("GET", "api/admin/backup/diff");
+    if (ans && ans.ok !== false) {
+      const diff = ans.diff || ans;
+      if (sum) sum.textContent = formatBackupDiffSummary(diff);
+      bdiffSetStatus(diff && diff.empty ? "" : "备份差异对比完成", diff && diff.empty ? "" : "ok");
+    } else {
+      const msg = (ans && ans.error) || "备份差异对比失败";
+      if (sum) sum.textContent = msg;
+      bdiffSetStatus(msg, "bad");
+    }
+  } catch (err) {
+    if (err instanceof SignedOut) { signedOut(); return; }
+    if (sum) sum.textContent = "网络不通，无法对比备份差异";
+    bdiffSetStatus("网络不通", "bad");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+async function runBackupOffsite() {
+  if (!isAdmin()) return;
+  const inp = $("backupOffsitePath");
+  const target = inp ? inp.value.trim() : "";
+  if (!target) {
+    bdiffSetStatus("请先输入本机或 NAS 归档目录路径", "bad");
+    toast("请输入归档目录路径", true);
+    return;
+  }
+  const btn = $("backupOffsiteBtn");
+  if (btn) btn.disabled = true;
+  bdiffSetStatus("正在归档到指定目录…", "");
+  try {
+    const ans = await call("POST", "api/admin/backup/offsite", { target_dir: target });
+    if (ans && ans.ok !== false) {
+      const out = (ans.path || ans.archive_path || ans.dest || target);
+      bdiffSetStatus("已归档到：" + out, "ok");
+      toast("备份已异地归档");
+    } else {
+      const msg = (ans && ans.error) || "异地归档失败";
+      bdiffSetStatus(msg, "bad");
+      toast(msg, true);
+    }
+  } catch (err) {
+    if (err instanceof SignedOut) { signedOut(); return; }
+    bdiffSetStatus("归档失败：网络不通", "bad");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+if ($("backupDiffBtn")) $("backupDiffBtn").addEventListener("click", () => runBackupDiff());
+if ($("backupOffsiteBtn")) $("backupOffsiteBtn").addEventListener("click", () => runBackupOffsite());
 
 hydrateIcons(document);
 applyLayout(true);
