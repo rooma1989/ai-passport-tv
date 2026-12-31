@@ -733,6 +733,7 @@ document.addEventListener("click", (event) => {
   const t = event.target instanceof Element ? event.target : null;
   if (!t) return;
   if (t.closest("[data-home-layout]")) { openHomeLayoutSheet(); return; }
+  if (t.closest("[data-tonight-open]")) { openTonightSheet(); return; }
   const mv = t.closest("[data-hl-mv]");
   if (mv) {
     const nextOrder = moveHomeShelf(homeLayout.order, mv.dataset.hlMv, Number(mv.dataset.hlD));
@@ -1083,6 +1084,7 @@ function showApp() {
     loadLibTags(true);
     scheduleEpgReminderPoll();
     loadCompanionState(true);
+    scheduleHandoffPoll();
     const initAct = parseActionRoute(location.hash);
     if (initAct) setTimeout(() => runActionRoute(initAct), 200);
   }
@@ -2180,7 +2182,7 @@ $("homeHintOk").onclick = () => {
 // ======================================================================= 抽屉、弹窗
 
 let lastFocus = null;
-const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet", "plSheet", "homeLayoutSheet", "subSearchSheet", "cmdkSheet"];
+const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet", "plSheet", "homeLayoutSheet", "subSearchSheet", "tonightSheet", "cmdkSheet"];
 function anyOverlay() { return SHEETS.some((id) => !$(id).hidden) || !$("modal").hidden; }
 function openSheet(node) {
   if (!anyOverlay()) lastFocus = document.activeElement;
@@ -4336,6 +4338,7 @@ function pcOpening(item, label, poster) {
   const n = ++openSeq;
   openedAt = performance.now();
   opening = { n };
+  if (typeof hideHandoffBanner === "function") hideHandoffBanner();
   const yt = ytIdOfItem(item) || ytIdOfCard({ art: { url: poster } }), live = item.kind === "live" || item.kind === "bililive" || item.kind === "ytlive";
   const name = label || item.title || item.channel || "";
   if (pcWantBig() && !macPipOn) pcSetBig(true, false);
@@ -5088,6 +5091,7 @@ function watchEnded() {
   }
   const sid = watching.sid;
   renderPc();
+  if (typeof pcQueueHandleEnded === "function" && pcQueueHandleEnded()) return;
   endChoices().then(({ prev, next }) => {
     if (!watching || watching.sid !== sid) return;     // 等推荐时已经换了别的
     if (!next && watching.parts && watching.parts.kind === "library") watchSay("当前版本已播放完毕", false);
@@ -5138,8 +5142,9 @@ function renderPc() {
   maybePrereadNext(pos, dur);
   const next = nextPart();
   const stepUp = watching.mode === "direct" && watching.kind === "video" && /^up\d\d$/.test(watching.channel);
-  $("pcNext").hidden = !(next || stepUp);
-  $("pcNext").setAttribute("aria-label", next ? "下一" + (watching.parts.kind === "up" ? "个" : "集") + "：" + (next.title || partWord(next.n)) + (next.note ? "（" + next.note + "）" : "") : "下一个");
+  const qNext = typeof pcQueueCanAdvance === "function" && pcQueueCanAdvance();
+  $("pcNext").hidden = !(next || stepUp || qNext);
+  $("pcNext").setAttribute("aria-label", next ? "下一" + (watching.parts.kind === "up" ? "个" : "集") + "：" + (next.title || partWord(next.n)) + (next.note ? "（" + next.note + "）" : "") : qNext ? "队列下一项" : "下一个");
   $("pcNext").title = $("pcNext").getAttribute("aria-label") + "（N）";
   $("pcPartsBtn").hidden = !(watching.parts && (watching.parts.items.length > 1 || (watching.parts.others || []).length) && watching.mode === "direct");
   const vod = pcRateOk(p);             // 能调速度（浏览器直接放的点播，或者片库这种经中转放的视频）
@@ -5163,6 +5168,11 @@ function renderPc() {
   syncAudioOnlyCover();
   if ($("pcMark")) {
     $("pcMark").hidden = !pcMediaKey();
+  }
+  if ($("pcQueueBtn")) {
+    const qVis = typeof pcQueueVisibleItems === "function" ? pcQueueVisibleItems().length : 0;
+    $("pcQueueBtn").classList.toggle("on", qVis > 0 || !($("pcQueuePanel") && $("pcQueuePanel").hidden));
+    $("pcQueueBtn").textContent = qVis > 0 ? `队列 ${qVis}` : "队列";
   }
   renderPcMarks();
   renderPcAb();
@@ -5978,6 +5988,26 @@ function buildSubsMenu(menu) {
     openSubSearchSheet((watching && (watching.title || watching.name)) || "");
   };
   menu.appendChild(onlineBtn);
+
+  const expSrtBtn = el("button");
+  expSrtBtn.className = "pcmenu-act";
+  expSrtBtn.setAttribute("role", "menuitem");
+  expSrtBtn.innerHTML = ic("down", 15) + `<span>繁转简并导出 SRT</span>`;
+  expSrtBtn.onclick = () => {
+    closeMenu();
+    exportTransformedSub({ t2s: true, offset_sec: 0, format: "srt" });
+  };
+  menu.appendChild(expSrtBtn);
+
+  const expVttBtn = el("button");
+  expVttBtn.className = "pcmenu-act";
+  expVttBtn.setAttribute("role", "menuitem");
+  expVttBtn.innerHTML = ic("down", 15) + `<span>应用偏移导出 VTT</span>`;
+  expVttBtn.onclick = () => {
+    closeMenu();
+    exportTransformedSub({ t2s: false, offset_sec: Number(subs.offset) || 0, format: "vtt" });
+  };
+  menu.appendChild(expVttBtn);
 }
 function buildSkipMenu(menu) {
   const curIntro = showIntroSec(watching), curOutro = showOutroSec(watching);
@@ -6141,7 +6171,7 @@ const SUBS_POLL_MS = 8000;
 const SUBS_RETRY_MAX_MS = 60000;
 const SUBS_SIZES = [["sm", "小"], ["md", "中"], ["lg", "大"], ["xl", "特大"]];
 const subs = { n: -1, seen: new Set(), timer: 0, after: 0, gen: 0, last: -1, lastSid: "", fails: 0,
-               rawCues: [], shift: 0, offset: 0, extName: "" };   // last：C 键关掉前开的那条；n === -2 表示本地导入字幕
+               rawCues: [], rawText: "", shift: 0, offset: 0, extName: "" };   // last：C 键关掉前开的那条；n === -2 表示本地导入字幕
 let subsTrack = null;
 function loadSubsSize() {
   const sz = lsGet("rootv.subsSize", "md");
@@ -6201,6 +6231,7 @@ function subsClear(keepExt) {
   if (!keepExt) {
     subs.n = -1;
     subs.rawCues = [];
+    subs.rawText = "";
     subs.shift = 0;
     subs.extName = "";
   }
@@ -7109,6 +7140,109 @@ function sanitizeShortReview(text) {
   return String(text).trim().slice(0, 300);
 }
 // ---- 组合19纯函数到此 ----
+
+// ---- 组合20纯函数（tests/console_combo20_test.mjs 截出这一段单独测）----
+const QUEUE_LOOP_MODES = ["off", "list", "single", "shuffle"];
+function normalizeQueueLoopMode(v) {
+  const s = typeof v === "string" ? v.trim().toLowerCase() : "";
+  return QUEUE_LOOP_MODES.includes(s) ? s : "off";
+}
+function nextQueueIndex(listLen, curIdx, mode, randFn) {
+  const len = Math.floor(Number(listLen) || 0);
+  if (len <= 0) return -1;
+  const m = normalizeQueueLoopMode(mode);
+  const idx = Number.isInteger(curIdx) ? curIdx : -1;
+  if (m === "single") {
+    return idx >= 0 && idx < len ? idx : 0;
+  }
+  if (m === "shuffle") {
+    if (len === 1) return 0;
+    const r = typeof randFn === "function" ? randFn : Math.random;
+    const clamped = Math.max(0, Math.min(0.9999999, Number(r()) || 0));
+    if (idx >= 0 && idx < len) {
+      const k = Math.floor(clamped * (len - 1));
+      return k >= idx ? k + 1 : k;
+    }
+    return Math.floor(clamped * len);
+  }
+  if (m === "list") {
+    if (idx < 0 || idx >= len) return 0;
+    return (idx + 1) % len;
+  }
+  if (idx < 0) return 0;
+  return idx + 1 < len ? idx + 1 : -1;
+}
+function reorderQueueList(list, fromIdx, toIdx) {
+  if (!Array.isArray(list)) return [];
+  const out = list.slice();
+  if (!Number.isInteger(fromIdx) || !Number.isInteger(toIdx)) return out;
+  if (fromIdx < 0 || fromIdx >= out.length || toIdx < 0 || toIdx >= out.length) return out;
+  if (fromIdx === toIdx) return out;
+  const [moved] = out.splice(fromIdx, 1);
+  out.splice(toIdx, 0, moved);
+  return out;
+}
+function pickTonightCandidate(items, opts, randFn) {
+  if (!Array.isArray(items) || !items.length) return null;
+  const o = opts && typeof opts === "object" ? opts : {};
+  const kind = String(o.kind || "all").trim().toLowerCase();
+  const maxMin = Number(o.maxMin) || 0;
+  const unwatchedOnly = !!o.unwatchedOnly;
+  const lastId = o.lastId != null ? String(o.lastId) : "";
+  const matchKind = (it) => {
+    if (!kind || kind === "all") return true;
+    const raw = [
+      it.kind,
+      it.type,
+      it.category,
+      Array.isArray(it.genres) ? it.genres.join(" ") : it.genres,
+      Array.isArray(it.tags) ? it.tags.join(" ") : it.tags,
+    ].filter(Boolean).join(" ").toLowerCase();
+    if (kind === "movie") return /movie|film|电影/.test(raw);
+    if (kind === "show" || kind === "series") return /show|series|tv|剧集|电视/.test(raw);
+    if (kind === "anime") return /anime|bangumi|动画|番剧|动漫/.test(raw);
+    return raw.includes(kind);
+  };
+  let pool = items.filter((it) => {
+    if (!it || typeof it !== "object") return false;
+    if (!matchKind(it)) return false;
+    if (maxMin > 0) {
+      const sec = Number(it.duration || 0) || (Number(it.durationMin || it.runtime_min || 0) * 60);
+      if (sec > 0 && sec > maxMin * 60) return false;
+    }
+    if (unwatchedOnly) {
+      if (it.watched === true || Number(it.progress || 0) >= 0.9) return false;
+    }
+    return true;
+  });
+  if (!pool.length) return null;
+  if (pool.length > 1 && lastId) {
+    const withoutLast = pool.filter((it) => String(it.id != null ? it.id : (it.key || "")) !== lastId);
+    if (withoutLast.length) pool = withoutLast;
+  }
+  const r = typeof randFn === "function" ? randFn : Math.random;
+  const clamped = Math.max(0, Math.min(0.9999999, Number(r()) || 0));
+  return pool[Math.floor(clamped * pool.length)] || null;
+}
+function shouldShowHandoff(handoff, dismissedAt) {
+  if (!handoff || typeof handoff !== "object") return false;
+  const hasTarget = !!(handoff.title || handoff.item || handoff.play || handoff.channel || handoff.url);
+  if (!hasTarget) return false;
+  const updated = handoff.updated_at;
+  if (updated == null || updated === "" || updated === 0) return false;
+  if (handoff.duration > 0 && Number(handoff.position || 0) >= Number(handoff.duration) - 10) return false;
+  if (dismissedAt != null && dismissedAt !== "") {
+    const uNum = Number(updated);
+    const dNum = Number(dismissedAt);
+    if (Number.isFinite(uNum) && Number.isFinite(dNum)) {
+      if (uNum <= dNum) return false;
+    } else if (String(updated) === String(dismissedAt)) {
+      return false;
+    }
+  }
+  return true;
+}
+// ---- 组合20纯函数到此 ----
 
 // ---- 组合18：#4 纯音频 / 播客模式 ----
 const AUDIO_ONLY_KEY = "rootv.audioOnly";
@@ -8418,6 +8552,7 @@ async function fetchAndMountSub(item, slot) {
       subs.n = -2;
       subs.extName = name;
       subs.rawCues = cues;
+      subs.rawText = ans.vtt;
       subs.shift = 0;
       subs.offset = showSubsOffset(watching);
       subsTextTrack();
@@ -8525,6 +8660,7 @@ async function importLocalSubtitle(file) {
   subs.n = -2;
   subs.extName = file.name;
   subs.rawCues = cues;
+  subs.rawText = text;
   subs.shift = 0;
   subs.offset = showSubsOffset(watching);
   subsTextTrack();
@@ -8558,7 +8694,9 @@ async function subsLoad(n) {
     subs.fails = 0;
     partial = response.headers.get("X-RTV-Partial") === "1";
     const totalOffset = shift + (subs.offset || 0);
-    for (const [a, b, body] of vttCues(await response.text())) {
+    const chunkText = await response.text();
+    subs.rawText = subs.rawText ? subs.rawText + "\n" + chunkText : chunkText;
+    for (const [a, b, body] of vttCues(chunkText)) {
       const key = a + "|" + b + "|" + body;
       if (subs.seen.has(key)) continue;
       subs.seen.add(key);
@@ -8679,6 +8817,7 @@ $("pcFwd").onclick = () => pcSkip(10);
 function pcNextStep() {
   const next = nextPart();
   if (next) playPart(next.n, next.note);
+  else if (typeof pcQueueAdvance === "function" && pcQueueAdvance(false)) return;
   else if (watching && watching.parts && watching.parts.kind === "library") toast("当前版本已播放完毕");
   else if (pcStepUp()) { if (!watching.busy) startDirect({ channel: watching.channel, step: 1 }, { group: watching.group }); }
   else stepChannel(1);
@@ -21109,7 +21248,7 @@ function renderHome() {
   const qchips = [["movies", "电影", "series"], ["series", "剧集", "series"], ["anime", "动画", "star"],
                   ["live", "直播", "live"], ["videos", "视频", "up"], ["lib", "私人片库", "lib"]]
     .filter(([id]) => (id === "videos" || liteRoute(id, EDITION) === id) && (id === "lib" || !homeLayout.hiddenChannels.includes(id)));
-  if (!isGuest()) o += `<div class="qchips" aria-label="内容频道">${qchips.map(([id, t, icn]) => `<a href="#/${id}">${ic(icn, 16)}<span>${t}</span></a>`).join("")}<button type="button" class="qchip-cfg" data-home-layout="1">${ic("sliders", 14)}<span>自定义首页</span></button></div>`;
+  if (!isGuest()) o += `<div class="qchips" aria-label="内容频道">${qchips.map(([id, t, icn]) => `<a href="#/${id}">${ic(icn, 16)}<span>${t}</span></a>`).join("")}<button type="button" class="qchip-tonight" data-tonight-open="1">${ic("star", 14)}<span>今晚看什么</span></button><button type="button" class="qchip-cfg" data-home-layout="1">${ic("sliders", 14)}<span>自定义首页</span></button></div>`;
   SHELF.continue = { title: "继续观看", items: () => homeData.continue, card: cardContinue };
   SHELF.live = { title: "直播 · 正在播", items: () => homeData.live_now, card: cardLive, link: ["#/live", "直播页"] };
   SHELF.creators = { title: "UP 主更新", items: () => homeData.creator_updates, card: cardVideo, link: ["#/up", "UP 主"] };
@@ -23106,6 +23245,9 @@ function cmdkBuildItems() {
 
   // 快捷操作（零网络请求，复用现有运行时函数）
   push({ group: "快捷操作", icon: "play", title: "继续观看", subtitle: "一键续播最近观看的节目", keywords: "continue resume jixu 续播", run: () => runActionRoute({ type: "action", name: "continue" }) });
+  if (!guest) {
+    push({ group: "快捷操作", icon: "star", title: "今晚看什么盲盒", subtitle: "按类型、时长、未看优先随机抽一部", keywords: "tonight random picker blind box 今晚 盲盒 随机 抽片", run: () => openTonightSheet() });
+  }
   if (!guest && !kids.enabled) {
     push({ group: "快捷操作", icon: "lock", title: "锁定私密保险箱", subtitle: "立即锁定全部会话的保险箱", keywords: "vault lock baoxian 上锁", run: () => vaultLock(true) });
     push({ group: "快捷操作", icon: "users", title: "创建一起看房间", subtitle: "生成 6 位房号与家人同步观影", keywords: "party watchparty yiqikan 观影房", run: () => { openPartySheet(); partyCreate(); } });
@@ -23849,6 +23991,664 @@ function scheduleEpgReminderPoll() {
 
 // ======================================================================= 开始
 
+// ---- 组合20：#25 今晚看什么盲盒 ----
+const tonightState = { kind: "all", maxMin: 0, unwatchedOnly: false, current: null, lastId: "" };
+function tonightCollectPool() {
+  const raw = [];
+  const seen = new Set();
+  const pushItem = (it) => {
+    if (!it || typeof it !== "object") return;
+    const id = String(it.id != null ? it.id : (it.key || ""));
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    raw.push(it);
+  };
+  if (lib.data) {
+    for (const m of (lib.data.movies || [])) {
+      pushItem({
+        id: "lib:" + m.id,
+        key: "lib:" + m.id,
+        kind: "movie",
+        source: "library",
+        title: m.title || m.file || "未命名电影",
+        subtitle: [m.year, (m.genres || []).slice(0, 2).join(" / ")].filter(Boolean).join(" · ") || "电影",
+        duration: Number(m.duration || 0),
+        genres: m.genres || [],
+        tags: m.tags || [],
+        watched: !!m.watched,
+        progress: Number(m.progress || 0),
+        art: m.art ? { url: m.art, ratio: "poster" } : null,
+        play: { kind: "library", id: m.id, playable: m.playable !== false },
+      });
+    }
+    for (const s of (lib.data.shows || [])) {
+      const eps = Array.isArray(s.episodes) ? s.episodes : [];
+      const firstUnwatched = eps.find((e) => !e.watched) || eps[0];
+      if (!firstUnwatched) continue;
+      const gtxt = ((s.genres || []).concat(s.tags || [])).join(" ");
+      const isAnime = /动画|番剧|anime|animation/i.test(gtxt + " " + (s.category || ""));
+      pushItem({
+        id: "show:" + s.id,
+        key: "show:" + s.id,
+        kind: isAnime ? "anime" : "show",
+        source: "library",
+        title: s.title || "未命名剧集",
+        subtitle: [s.year, eps.length ? `共 ${eps.length} 集` : ""].filter(Boolean).join(" · ") || "剧集",
+        duration: Number(firstUnwatched.duration || 0),
+        genres: s.genres || [],
+        tags: s.tags || [],
+        watched: eps.length > 0 && eps.every((e) => e.watched),
+        progress: Number(s.progress || 0),
+        art: s.art ? { url: s.art, ratio: "poster" } : null,
+        play: { kind: "library", id: firstUnwatched.id, playable: firstUnwatched.playable !== false },
+      });
+    }
+  }
+  if (homeData) {
+    for (const it of (homeData.library_recent || [])) {
+      const key = "lib:" + it.id;
+      const gtxt = ((it.genres || []).concat(it.tags || [])).join(" ");
+      const isAnime = /动画|番剧|anime|animation/i.test(gtxt);
+      pushItem({
+        id: key,
+        key,
+        kind: isAnime ? "anime" : (it.kind === "show" ? "show" : "movie"),
+        source: "library",
+        title: it.title || "未命名",
+        subtitle: it.subtitle || "",
+        duration: Number(it.duration || 0),
+        genres: it.genres || [],
+        tags: it.tags || [],
+        watched: !!it.watched,
+        progress: Number(it.progress || 0),
+        art: it.art || null,
+        play: it.play || { kind: "library", id: it.id },
+      });
+    }
+    for (const it of (homeData.series_updates || [])) {
+      const s = it.series || {};
+      const key = it.id || ("ser:" + (it.play && it.play.channel || it.title));
+      pushItem({
+        id: key,
+        key,
+        kind: /动画|番剧|anime/i.test(String(it.title || "") + " " + String(it.subtitle || "")) ? "anime" : "show",
+        source: it.source || "bilibili",
+        title: it.title || "未命名剧集",
+        subtitle: it.subtitle || (s.note || "追更剧集"),
+        duration: Number(it.duration || 0),
+        genres: it.genres || [],
+        tags: it.tags || [],
+        watched: !!it.watched,
+        art: it.art || null,
+        play: it.play,
+      });
+    }
+  }
+  for (const f of (favs.items || [])) {
+    const fc = typeof favCanonical === "function" ? favCanonical(f) : null;
+    const key = (fc && fc.key) || f.id || "";
+    if (!key) continue;
+    pushItem(Object.assign({}, f, {
+      id: key,
+      key,
+      kind: f.kind || (/动画|番剧|anime/i.test(String(f.title || "") + " " + String(f.subtitle || "")) ? "anime" : "movie"),
+    }));
+  }
+  const filtered = vaultFilterList(raw, (x) => x && (x.key || x.id));
+  return kids.enabled ? filtered.filter((x) => kidsItemAllowed(x, kids.allowed_tags)) : filtered;
+}
+function renderTonightCard(animate) {
+  const wrap = $("tonightCardWrap");
+  const playBtn = $("tonightPlayBtn");
+  const queueBtn = $("tonightQueueBtn");
+  if (!wrap) return;
+  const it = tonightState.current;
+  if (playBtn) playBtn.disabled = !it || !it.play;
+  if (queueBtn) queueBtn.disabled = !it || !it.play;
+  if (!it) {
+    wrap.innerHTML = `<div class="tonight-empty">当前筛选条件下没有可抽取的片子，试着放宽类型或时长吧。</div>`;
+    return;
+  }
+  const artUrl = (it.art && typeof it.art === "object" ? it.art.url : (typeof it.art === "string" ? it.art : "")) || "";
+  const poster = artUrl ? `<img src="${esc(artUrl)}" alt="" referrerpolicy="no-referrer">` : art(it.title || "", "p", { title: it.title, kick: "盲盒" });
+  const durMin = it.duration > 0 ? Math.round(it.duration / 60) : 0;
+  const kindLabel = it.kind === "anime" ? "动画" : it.kind === "show" ? "剧集" : "电影";
+  const badges = [kindLabel, durMin ? `${durMin} 分钟` : "", it.watched ? "已看" : "未看"].filter(Boolean);
+  wrap.innerHTML = `<div class="tonight-card${animate && !isPowerSave() ? " shuffling" : ""}">
+    <div class="tonight-poster">${poster}</div>
+    <div class="tonight-info">
+      <b>${esc(it.title || "未命名")}</b>
+      <div class="tonight-meta">${esc(it.subtitle || "点击下方按钮立即播放或加入播放队列")}</div>
+      <div class="tonight-badges">${badges.map((b) => `<span class="tonight-badge">${esc(b)}</span>`).join("")}</div>
+    </div>
+  </div>`;
+}
+function rollTonightPicker(animate) {
+  const pool = tonightCollectPool();
+  const picked = pickTonightCandidate(pool, {
+    kind: tonightState.kind,
+    maxMin: tonightState.maxMin,
+    unwatchedOnly: tonightState.unwatchedOnly,
+    lastId: tonightState.lastId,
+  });
+  tonightState.current = picked;
+  if (picked) tonightState.lastId = String(picked.id || picked.key || "");
+  renderTonightCard(!!animate);
+}
+function openTonightSheet() {
+  const sheet = $("tonightSheet");
+  if (!sheet) return;
+  openSheet(sheet);
+  for (const b of qsa("[data-tn-kind]", sheet)) {
+    b.setAttribute("aria-pressed", String(b.dataset.tnKind === tonightState.kind));
+  }
+  for (const b of qsa("[data-tn-max]", sheet)) {
+    b.setAttribute("aria-pressed", String(Number(b.dataset.tnMax) === tonightState.maxMin));
+  }
+  const uw = $("tonightUnwatchedBtn");
+  if (uw) uw.setAttribute("aria-pressed", String(tonightState.unwatchedOnly));
+  rollTonightPicker(true);
+  if (!lib.data && typeof loadLib === "function" && !isGuest()) {
+    loadLib(true).then(() => {
+      if (sheet && !sheet.hidden && !tonightState.current) rollTonightPicker(false);
+    }).catch(() => {});
+  }
+}
+if ($("tonightSheet")) {
+  $("tonightSheet").addEventListener("click", (event) => {
+    const kb = event.target.closest("[data-tn-kind]");
+    if (kb) {
+      tonightState.kind = kb.dataset.tnKind || "all";
+      for (const b of qsa("[data-tn-kind]", $("tonightSheet"))) b.setAttribute("aria-pressed", String(b === kb));
+      rollTonightPicker(true);
+      return;
+    }
+    const mb = event.target.closest("[data-tn-max]");
+    if (mb) {
+      tonightState.maxMin = Number(mb.dataset.tnMax) || 0;
+      for (const b of qsa("[data-tn-max]", $("tonightSheet"))) b.setAttribute("aria-pressed", String(b === mb));
+      rollTonightPicker(true);
+    }
+  });
+}
+if ($("tonightUnwatchedBtn")) {
+  $("tonightUnwatchedBtn").onclick = () => {
+    tonightState.unwatchedOnly = !tonightState.unwatchedOnly;
+    $("tonightUnwatchedBtn").setAttribute("aria-pressed", String(tonightState.unwatchedOnly));
+    rollTonightPicker(true);
+  };
+}
+if ($("tonightRollBtn")) $("tonightRollBtn").onclick = () => rollTonightPicker(true);
+if ($("tonightPlayBtn")) {
+  $("tonightPlayBtn").onclick = () => {
+    const it = tonightState.current;
+    if (!it || !it.play) return;
+    const artUrl = (it.art && typeof it.art === "object" ? it.art.url : (typeof it.art === "string" ? it.art : "")) || "";
+    closeSheets(true);
+    playOnPc(it.play, it.title || "", artUrl);
+  };
+}
+if ($("tonightQueueBtn")) {
+  $("tonightQueueBtn").onclick = () => {
+    const it = tonightState.current;
+    if (!it || !it.play) return;
+    const added = pcQueueAdd(it);
+    toast(added ? `已加入播放队列：${it.title}` : "已经在播放队列里了");
+  };
+}
+
+// ---- 组合20：#26 字幕繁转简与偏移导出 ----
+function formatSrtTime(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = Math.floor(s % 60);
+  const ms = Math.round((s - Math.floor(s)) * 1000) % 1000;
+  return `${pad(h)}:${pad(m)}:${pad(ss)},${String(ms).padStart(3, "0")}`;
+}
+function buildVttFromCues(cues) {
+  if (!Array.isArray(cues) || !cues.length) return "";
+  const lines = ["WEBVTT", ""];
+  for (const [a, b, body] of cues) {
+    lines.push(`${formatSrtTime(a).replace(",", ".")} --> ${formatSrtTime(b).replace(",", ".")}`);
+    lines.push(String(body || ""));
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+async function exportTransformedSub(opts) {
+  const content = (subs.rawText && String(subs.rawText).trim()) ? subs.rawText : buildVttFromCues(subs.rawCues);
+  if (!content) {
+    toast("当前没有已加载的字幕文本，请先开启或导入字幕");
+    return;
+  }
+  const format = (opts && opts.format === "vtt") ? "vtt" : "srt";
+  const t2s = !!(opts && opts.t2s);
+  const offset_sec = Number((opts && opts.offset_sec) || 0);
+  const baseName = String(subs.extName || (watching && (watching.title || watching.name)) || "subtitle")
+    .replace(/\.(srt|vtt|ass|ssa)$/i, "")
+    .replace(/[\\/:*?"<>|]+/g, "_")
+    .slice(0, 80) || "subtitle";
+  const filename = `${baseName}${t2s ? ".chs" : ""}${offset_sec ? (offset_sec > 0 ? `.+${offset_sec}s` : `.${offset_sec}s`) : ""}.${format}`;
+  try {
+    const resp = await fetch("api/subs/transform", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content, t2s, offset_sec, format, filename }),
+    });
+    if (resp.status === 404) { toast("字幕转换接口暂不可用", true); return; }
+    if (!resp.ok) { toast("字幕导出失败", true); return; }
+    const ct = (resp.headers.get("Content-Type") || "").toLowerCase();
+    let outText = "";
+    let outName = filename;
+    if (ct.includes("application/json")) {
+      const ans = await resp.json();
+      if (!ans || ans.ok === false) { toast((ans && ans.error) || "字幕导出失败", true); return; }
+      outText = String(ans.content != null ? ans.content : (ans.text || ""));
+      if (ans.filename) outName = String(ans.filename);
+    } else {
+      outText = await resp.text();
+    }
+    if (!outText) { toast("导出内容为空", true); return; }
+    const mime = format === "vtt" ? "text/vtt;charset=utf-8" : "application/x-subrip;charset=utf-8";
+    const blob = new Blob([outText], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = outName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`已导出 ${outName}`);
+  } catch (err) {
+    if (err instanceof SignedOut) signedOut();
+    else toast("字幕导出失败，请检查网络", true);
+  }
+}
+
+// ---- 组合20：#27 跨设备 Handoff 续播提示条 ----
+const HANDOFF_DISMISS_KEY = "rootv.handoffDismissed";
+const handoffState = { data: null, lastPoll: 0, busy: false };
+function handoffGetDismissed() {
+  try { return sessionStorage.getItem(HANDOFF_DISMISS_KEY) || ""; } catch (_) { return ""; }
+}
+function handoffSetDismissed(val) {
+  try { sessionStorage.setItem(HANDOFF_DISMISS_KEY, String(val || "")); } catch (_) {}
+}
+function hideHandoffBanner() {
+  const b = $("handoffBanner");
+  if (b) b.hidden = true;
+}
+function renderHandoffBanner() {
+  const b = $("handoffBanner");
+  if (!b) return;
+  const hf = handoffState.data;
+  if (isGuest() || watching || !shouldShowHandoff(hf, handoffGetDismissed())) {
+    b.hidden = true;
+    return;
+  }
+  const devName = hf.device_name || hf.client_name || hf.from || "另一台设备";
+  const posText = Number(hf.position || 0) > 0 ? `看到 ${clock(hf.position)}` : "准备继续";
+  $("handoffTitle").textContent = hf.title || "继续跨设备观看";
+  $("handoffSub").textContent = `${devName} · ${posText}`;
+  b.hidden = false;
+}
+async function pollHandoffLatest(force) {
+  if (isGuest() || watching || handoffState.busy) return;
+  const now = Date.now();
+  if (!force && now - handoffState.lastPoll < 30000) return;
+  handoffState.lastPoll = now;
+  handoffState.busy = true;
+  try {
+    const ans = await call("GET", "api/handoff/latest?client=" + encodeURIComponent(CLIENT_ID));
+    const hf = ans && ans.ok !== false ? (ans.handoff !== undefined ? ans.handoff : (ans.title || ans.play || ans.item ? ans : null)) : null;
+    handoffState.data = hf || null;
+    renderHandoffBanner();
+  } catch (_) {
+    /* 静默失败：旧服务没有该接口也不打扰用户 */
+  } finally {
+    handoffState.busy = false;
+  }
+}
+function scheduleHandoffPoll() {
+  if (isGuest()) return;
+  pollHandoffLatest(true);
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !isGuest() && !watching) pollHandoffLatest(false);
+});
+if ($("handoffDismissBtn")) {
+  $("handoffDismissBtn").onclick = () => {
+    const hf = handoffState.data;
+    if (hf && hf.updated_at != null) handoffSetDismissed(hf.updated_at);
+    hideHandoffBanner();
+  };
+}
+if ($("handoffResumeBtn")) {
+  $("handoffResumeBtn").onclick = () => {
+    const hf = handoffState.data;
+    if (!hf) return;
+    hideHandoffBanner();
+    const playItem = hf.item || hf.play || (hf.channel ? { kind: "live", channel: hf.channel } : (hf.url ? { kind: "url", url: hf.url } : null));
+    if (!playItem) { toast("找不到可续播的片源", true); return; }
+    const artUrl = (hf.art && typeof hf.art === "object" ? hf.art.url : (typeof hf.art === "string" ? hf.art : "")) || hf.poster || "";
+    const pos = Number(hf.position || 0);
+    if (pos > 0 && playItem.start == null) {
+      playOnPc(Object.assign({}, playItem, { start: Math.floor(pos) }), hf.title || "", artUrl);
+    } else {
+      playOnPc(playItem, hf.title || "", artUrl);
+    }
+  };
+}
+
+// ---- 组合20：#28 持久化播放队列 ----
+const PLAY_QUEUE_KEY = "rootv.playQueue";
+const QUEUE_LOOP_KEY = "rootv.queueLoop";
+const PLAY_QUEUE_CAP = 100;
+const QUEUE_LOOP_LABELS = {
+  off: "不循环",
+  list: "列表循环",
+  single: "单曲循环",
+  shuffle: "随机播放",
+};
+const pcQueueState = { items: [], loop: "off", curKey: "", dragFrom: -1 };
+function pcQueueItemKey(it) {
+  if (!it || typeof it !== "object") return "";
+  if (it.key) return String(it.key);
+  const p = it.play && typeof it.play === "object" ? it.play : {};
+  if (p.kind === "library" && p.id) return "lib:" + p.id;
+  if (p.channel) return "ch:" + p.channel;
+  if (p.url) return "url:" + p.url;
+  return String(it.id || it.title || "");
+}
+function pcQueueNormalizeItem(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const play = raw.play && typeof raw.play === "object" ? raw.play : null;
+  if (!play) return null;
+  const key = pcQueueItemKey(raw);
+  if (!key) return null;
+  const artUrl = (raw.art && typeof raw.art === "object" ? raw.art.url : (typeof raw.art === "string" ? raw.art : "")) || "";
+  return {
+    key: key.slice(0, 200),
+    site: String(raw.site || raw.source || play.site || (play.kind === "library" ? "library" : "feed")).toLowerCase(),
+    title: String(raw.title || "未命名视频").trim().slice(0, 120),
+    subtitle: String(raw.subtitle || "").trim().slice(0, 160),
+    art: String(artUrl || "").trim(),
+    ratio: raw.ratio || "",
+    duration: Number(raw.duration || 0) > 0 ? Math.round(Number(raw.duration)) : 0,
+    play,
+    url: String(raw.url || play.url || "").trim(),
+  };
+}
+function pcQueueHydrate() {
+  pcQueueState.loop = normalizeQueueLoopMode(lsGet(QUEUE_LOOP_KEY, "off"));
+  try {
+    const parsed = JSON.parse(lsGet(PLAY_QUEUE_KEY, "[]"));
+    if (Array.isArray(parsed)) {
+      pcQueueState.items = parsed.map(pcQueueNormalizeItem).filter(Boolean).slice(0, PLAY_QUEUE_CAP);
+    }
+  } catch (_) {
+    pcQueueState.items = [];
+  }
+}
+function pcQueuePersist() {
+  lsSet(PLAY_QUEUE_KEY, JSON.stringify(pcQueueState.items.slice(0, PLAY_QUEUE_CAP)));
+  lsSet(QUEUE_LOOP_KEY, normalizeQueueLoopMode(pcQueueState.loop));
+}
+function pcQueueVisibleItems() {
+  return vaultFilterList(pcQueueState.items, (it) => pcQueueItemKey(it));
+}
+function pcQueueAdd(rawItem) {
+  const norm = pcQueueNormalizeItem(rawItem);
+  if (!norm) return false;
+  if (pcQueueState.items.some((x) => x.key === norm.key)) return false;
+  if (pcQueueState.items.length >= PLAY_QUEUE_CAP) pcQueueState.items.shift();
+  pcQueueState.items.push(norm);
+  pcQueuePersist();
+  renderPcQueuePanel();
+  if (watching) renderPc();
+  return true;
+}
+function pcQueueCurrentIndex(visList) {
+  const list = visList || pcQueueVisibleItems();
+  if (!list.length) return -1;
+  if (pcQueueState.curKey) {
+    const i = list.findIndex((x) => x.key === pcQueueState.curKey);
+    if (i >= 0) return i;
+  }
+  if (watching && watching.item) {
+    const wKey = pcQueueItemKey({ play: watching.item });
+    if (wKey) {
+      const i = list.findIndex((x) => x.key === wKey);
+      if (i >= 0) return i;
+    }
+  }
+  return -1;
+}
+function pcQueueCanAdvance() {
+  const vis = pcQueueVisibleItems();
+  if (!vis.length) return false;
+  const curIdx = pcQueueCurrentIndex(vis);
+  return nextQueueIndex(vis.length, curIdx, pcQueueState.loop) >= 0;
+}
+function playQueueItem(it) {
+  if (!it || !it.play) return;
+  pcQueueState.curKey = it.key;
+  renderPcQueuePanel();
+  playOnPc(it.play, it.title || "", it.art || "");
+}
+function pcQueueAdvance(fromEnded) {
+  const vis = pcQueueVisibleItems();
+  if (!vis.length) return false;
+  const curIdx = pcQueueCurrentIndex(vis);
+  if (!fromEnded && curIdx < 0 && pcQueueState.loop === "off") return false;
+  if (fromEnded && curIdx < 0 && pcQueueState.loop === "off") return false;
+  const nextIdx = nextQueueIndex(vis.length, curIdx, pcQueueState.loop);
+  if (nextIdx < 0) return false;
+  if (fromEnded && pcQueueState.loop === "single" && nextIdx === curIdx) {
+    seekRestart(0, "start");
+    return true;
+  }
+  const target = vis[nextIdx];
+  if (!target) return false;
+  playQueueItem(target);
+  return true;
+}
+function pcQueueHandleEnded() {
+  const vis = pcQueueVisibleItems();
+  if (!vis.length) return false;
+  const curIdx = pcQueueCurrentIndex(vis);
+  if (curIdx < 0) return false;
+  return pcQueueAdvance(true);
+}
+function pcQueueMoveVisible(fromVisIdx, toVisIdx) {
+  const vis = pcQueueVisibleItems();
+  if (fromVisIdx < 0 || fromVisIdx >= vis.length || toVisIdx < 0 || toVisIdx >= vis.length || fromVisIdx === toVisIdx) return;
+  const fromItem = vis[fromVisIdx];
+  const toItem = vis[toVisIdx];
+  const realFrom = pcQueueState.items.indexOf(fromItem);
+  const realTo = pcQueueState.items.indexOf(toItem);
+  if (realFrom < 0 || realTo < 0) return;
+  pcQueueState.items = reorderQueueList(pcQueueState.items, realFrom, realTo);
+  pcQueuePersist();
+  renderPcQueuePanel();
+}
+function pcQueueRemoveKey(key) {
+  pcQueueState.items = pcQueueState.items.filter((x) => x.key !== key);
+  if (pcQueueState.curKey === key) pcQueueState.curKey = "";
+  pcQueuePersist();
+  renderPcQueuePanel();
+  if (watching) renderPc();
+}
+function renderPcQueuePanel() {
+  const panel = $("pcQueuePanel");
+  const listEl = $("pcQueueList");
+  const cntEl = $("pcQueueCount");
+  const loopBtn = $("pcLoopModeBtn");
+  const saveBtn = $("pcQueueSaveBtn");
+  const clearBtn = $("pcQueueClearBtn");
+  if (!listEl) return;
+  const vis = pcQueueVisibleItems();
+  const curIdx = pcQueueCurrentIndex(vis);
+  if (cntEl) cntEl.textContent = `${vis.length} 项`;
+  if (loopBtn) {
+    loopBtn.textContent = QUEUE_LOOP_LABELS[pcQueueState.loop] || "不循环";
+    loopBtn.classList.toggle("on", pcQueueState.loop !== "off");
+  }
+  if (saveBtn) saveBtn.disabled = !vis.length;
+  if (clearBtn) clearBtn.disabled = !vis.length;
+  if (!vis.length) {
+    listEl.innerHTML = `<div class="pcq-empty">队列还是空的，在「今晚看什么盲盒」或卡片里添加节目吧。</div>`;
+    return;
+  }
+  listEl.innerHTML = vis.map((it, idx) => {
+    const active = idx === curIdx;
+    const thumb = it.art ? `<img src="${esc(it.art)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span>${idx + 1}</span>`;
+    const meta = [active ? "正在播放" : "", it.subtitle || (it.duration > 0 ? clock(it.duration) : "")].filter(Boolean).join(" · ") || "点击播放";
+    return `<div class="pcq-item${active ? " cur" : ""}" draggable="true" data-q-idx="${idx}" data-q-key="${esc(it.key)}">
+      <button type="button" class="pcq-play" data-q-play="${idx}">
+        <span class="pcq-thumb">${thumb}</span>
+        <span class="pcq-tx"><b>${esc(it.title)}</b><small>${esc(meta)}</small></span>
+      </button>
+      <span class="pcq-acts">
+        <button type="button" class="pcq-act" data-q-mv="${idx}" data-q-dir="-1"${idx === 0 ? " disabled" : ""} aria-label="上移" title="上移">↑</button>
+        <button type="button" class="pcq-act" data-q-mv="${idx}" data-q-dir="1"${idx === vis.length - 1 ? " disabled" : ""} aria-label="下移" title="下移">↓</button>
+        <button type="button" class="pcq-act rm" data-q-rm="${esc(it.key)}" aria-label="移除" title="移除">×</button>
+      </span>
+    </div>`;
+  }).join("");
+  if (panel && !panel.hidden && $("pcQueueBtn")) {
+    $("pcQueueBtn").setAttribute("aria-expanded", "true");
+  }
+}
+function togglePcQueuePanel(force) {
+  const panel = $("pcQueuePanel");
+  const btn = $("pcQueueBtn");
+  if (!panel) return;
+  const open = typeof force === "boolean" ? force : panel.hidden;
+  panel.hidden = !open;
+  if (btn) btn.setAttribute("aria-expanded", String(open));
+  if (open) renderPcQueuePanel();
+}
+if ($("pcQueueBtn")) $("pcQueueBtn").onclick = () => togglePcQueuePanel();
+if ($("pcQueueCloseBtn")) $("pcQueueCloseBtn").onclick = () => togglePcQueuePanel(false);
+if ($("pcLoopModeBtn")) {
+  $("pcLoopModeBtn").onclick = () => {
+    const cur = QUEUE_LOOP_MODES.indexOf(pcQueueState.loop);
+    pcQueueState.loop = QUEUE_LOOP_MODES[(cur + 1) % QUEUE_LOOP_MODES.length];
+    pcQueuePersist();
+    renderPcQueuePanel();
+    if (watching) renderPc();
+    toast("队列循环：" + (QUEUE_LOOP_LABELS[pcQueueState.loop] || "不循环"));
+  };
+}
+if ($("pcQueueClearBtn")) {
+  $("pcQueueClearBtn").onclick = () => {
+    pcQueueState.items = [];
+    pcQueueState.curKey = "";
+    pcQueuePersist();
+    renderPcQueuePanel();
+    if (watching) renderPc();
+    toast("已清空播放队列");
+  };
+}
+if ($("pcQueueSaveBtn")) {
+  $("pcQueueSaveBtn").onclick = async () => {
+    const vis = pcQueueVisibleItems();
+    if (!vis.length) return;
+    if (isGuest()) { toast("访客无法保存片单", true); return; }
+    const d = new Date();
+    const name = `播放队列 ${d.getMonth() + 1}月${d.getDate()}日`;
+    try {
+      const made = await call("POST", "api/playlists/create", { name, desc: `从播放队列保存，共 ${vis.length} 项` });
+      if (!made || !made.ok || !made.playlist) { toast((made && made.error) || "创建片单失败", true); return; }
+      const pid = made.playlist.id;
+      let addedCount = 0;
+      for (const it of vis) {
+        const plItem = plCanonical(it) || {
+          key: it.key,
+          site: it.site || "library",
+          title: it.title || "未命名",
+          subtitle: it.subtitle || "",
+          art: it.art || "",
+          duration: it.duration || 0,
+          play: it.play,
+          url: it.url || "",
+        };
+        const r = await call("POST", "api/playlists/add", { id: pid, item: plItem });
+        if (r && r.ok) addedCount += 1;
+      }
+      if (typeof plReplaceLocal === "function" && made.playlist) plState.loaded = false;
+      toast(`已保存为片单「${name}」（${addedCount} 项）`);
+    } catch (err) {
+      if (err instanceof SignedOut) signedOut();
+      else toast("保存片单失败", true);
+    }
+  };
+}
+if ($("pcQueueList")) {
+  const qList = $("pcQueueList");
+  qList.addEventListener("click", (event) => {
+    const playBtn = event.target.closest("[data-q-play]");
+    if (playBtn) {
+      const vis = pcQueueVisibleItems();
+      const it = vis[Number(playBtn.dataset.qPlay)];
+      if (it) playQueueItem(it);
+      return;
+    }
+    const mvBtn = event.target.closest("[data-q-mv]");
+    if (mvBtn) {
+      const idx = Number(mvBtn.dataset.qMv);
+      const dir = Number(mvBtn.dataset.qDir);
+      pcQueueMoveVisible(idx, idx + dir);
+      return;
+    }
+    const rmBtn = event.target.closest("[data-q-rm]");
+    if (rmBtn) {
+      pcQueueRemoveKey(rmBtn.dataset.qRm);
+    }
+  });
+  qList.addEventListener("dragstart", (event) => {
+    const row = event.target.closest(".pcq-item[data-q-idx]");
+    if (!row) return;
+    pcQueueState.dragFrom = Number(row.dataset.qIdx);
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", String(pcQueueState.dragFrom));
+    }
+  });
+  qList.addEventListener("dragover", (event) => {
+    const row = event.target.closest(".pcq-item[data-q-idx]");
+    if (!row) return;
+    event.preventDefault();
+    for (const r of qsa(".pcq-item.q-drag-over", qList)) r.classList.remove("q-drag-over");
+    row.classList.add("q-drag-over");
+  });
+  qList.addEventListener("dragleave", (event) => {
+    const row = event.target.closest(".pcq-item.q-drag-over");
+    if (row && !row.contains(event.relatedTarget)) row.classList.remove("q-drag-over");
+  });
+  qList.addEventListener("drop", (event) => {
+    event.preventDefault();
+    const row = event.target.closest(".pcq-item[data-q-idx]");
+    for (const r of qsa(".pcq-item.q-drag-over", qList)) r.classList.remove("q-drag-over");
+    if (!row) return;
+    const toIdx = Number(row.dataset.qIdx);
+    const fromIdx = pcQueueState.dragFrom;
+    pcQueueState.dragFrom = -1;
+    if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
+      pcQueueMoveVisible(fromIdx, toIdx);
+    }
+  });
+  qList.addEventListener("dragend", () => {
+    pcQueueState.dragFrom = -1;
+    for (const r of qsa(".pcq-item.q-drag-over", qList)) r.classList.remove("q-drag-over");
+  });
+}
+
+pcQueueHydrate();
 syncLaunchModeUI(window.__rootvLaunchMode || "native");
 hydrateIcons(document);
 applyLayout(true);

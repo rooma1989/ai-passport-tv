@@ -559,6 +559,19 @@
         <div class="pcpvers" id="pcPartsVers" role="group" aria-label="版本" hidden></div>
         <div class="pcplist" id="pcPartsList"></div>
       </div>
+      <div id="pcQueuePanel" role="dialog" aria-label="播放队列" hidden>
+        <div class="pcq-head">
+          <div class="pcq-head-l"><b>播放队列</b><span id="pcQueueCount">0 项</span></div>
+          <button type="button" class="pcb sm" id="pcQueueCloseBtn" aria-label="关闭播放队列" data-ic="x" data-ics="14"></button>
+        </div>
+        <div class="pcq-bar">
+          <button type="button" class="pcq-loop-pill" id="pcLoopModeBtn" title="切换循环模式">不循环</button>
+          <span class="sp"></span>
+          <button type="button" class="pcq-save-btn" id="pcQueueSaveBtn">保存为片单</button>
+          <button type="button" class="pcq-clear-btn" id="pcQueueClearBtn">清空</button>
+        </div>
+        <div class="pcq-list" id="pcQueueList"></div>
+      </div>
       <div class="pcmenu" id="pcMenu" role="menu" hidden></div>
       <!-- 标题和右上角的按钮浮在画面上面（无边框），和下面的控制条一起出现、一起收（.idle）；按住空白处能拖动小窗 -->
       <div class="pchead">
@@ -608,6 +621,7 @@
           <button class="pctxt" id="pcAspect" aria-label="画面比例" title="画面比例">原始</button>
           <button class="pctxt" id="pcFx" aria-haspopup="menu" aria-label="视听调整" title="视听调整">视听</button>
           <button type="button" class="pctxt pcsleep" id="pcSleepTag" hidden title="点击调整定时休眠"></button>
+          <button type="button" class="pctxt" id="pcQueueBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="pcQueuePanel" title="播放队列">队列</button>
           <button class="pctxt" id="pcPartsBtn" aria-haspopup="dialog" title="选集（E）">选集</button>
           <button class="pcb" id="pcMark" aria-label="添加书签" title="添加书签（B）" data-ic="bookmark"></button>
           <button class="pcb" id="pcShot" aria-label="截图" title="截图（S）" data-ic="camera"></button>
@@ -842,6 +856,49 @@
         <button type="button" class="btn pri sm" id="kidsUnlockBtn">解锁并重置今日时长</button>
         <button type="button" class="ghost sm" id="kidsDisableBtn">关闭儿童模式</button>
       </div>
+    </div>
+  </div>
+
+  <div id="tonightSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="tonightTitle" hidden>
+    <div class="grab" aria-hidden="true"></div>
+    <div class="shh"><div style="flex:1;min-width:0"><h2 id="tonightTitle">今晚看什么盲盒</h2><p class="hint" id="tonightSub">从片库与收藏里随机抽取一部，告别片荒</p></div><button class="iconbtn" data-close aria-label="关闭" data-ic="x" data-ics="18"></button></div>
+    <div class="shb">
+      <div class="tonight-filters">
+        <div class="tonight-frow" role="group" aria-label="类型筛选">
+          <span class="tonight-flbl">类型</span>
+          <button type="button" class="tonight-chip" data-tn-kind="all" aria-pressed="true">全部</button>
+          <button type="button" class="tonight-chip" data-tn-kind="movie" aria-pressed="false">电影</button>
+          <button type="button" class="tonight-chip" data-tn-kind="show" aria-pressed="false">剧集</button>
+          <button type="button" class="tonight-chip" data-tn-kind="anime" aria-pressed="false">动画</button>
+        </div>
+        <div class="tonight-frow" role="group" aria-label="时长筛选">
+          <span class="tonight-flbl">时长</span>
+          <button type="button" class="tonight-chip" data-tn-max="0" aria-pressed="true">不限</button>
+          <button type="button" class="tonight-chip" data-tn-max="100" aria-pressed="false">≤100分</button>
+        </div>
+        <div class="tonight-frow">
+          <span class="tonight-flbl">偏好</span>
+          <button type="button" class="tonight-chip" id="tonightUnwatchedBtn" aria-pressed="false">未看优先</button>
+        </div>
+      </div>
+      <div class="tonight-card-wrap" id="tonightCardWrap"></div>
+      <div class="tonight-acts">
+        <button type="button" class="ghost sm" id="tonightRollBtn">换一个</button>
+        <button type="button" class="ghost sm" id="tonightQueueBtn">加入队列</button>
+        <button type="button" class="btn pri sm" id="tonightPlayBtn">立即播放</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="handoffBanner" role="status" aria-live="polite" hidden>
+    <span class="hf-ico" data-ic="play" data-ics="18" aria-hidden="true"></span>
+    <div class="hf-tx">
+      <b id="handoffTitle">继续跨设备观看</b>
+      <small id="handoffSub"></small>
+    </div>
+    <div class="hf-acts">
+      <button type="button" class="btn pri sm" id="handoffResumeBtn">接着看</button>
+      <button type="button" class="ghost sm" id="handoffDismissBtn">忽略</button>
     </div>
   </div>
 
