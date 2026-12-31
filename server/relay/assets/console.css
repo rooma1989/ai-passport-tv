@@ -3481,6 +3481,59 @@ body:has(:-webkit-full-screen) #scrollTopBtn { display: none !important; }
   box-shadow: 0 2px 10px rgba(0, 0, 0, .05);
 }
 
+/* ==== Combo 15: 智能跳过片头片尾悬浮按钮、字幕高度与描边 ==== */
+#pcwin .pc-skip-pill {
+  position: absolute;
+  right: 16px;
+  bottom: calc(var(--pcctl-h, 72px) + 14px);
+  z-index: 4;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: rgba(20, 20, 26, .78);
+  border: 1px solid rgba(255, 255, 255, .22);
+  color: #fff;
+  font: 600 13.5px/1 var(--sans);
+  letter-spacing: .01em;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .42);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  cursor: pointer;
+  transition: bottom var(--t-fade) var(--ease), transform var(--t-fast), background var(--t-fast), border-color var(--t-fast);
+}
+#pcwin .pc-skip-pill[hidden] { display: none; }
+#pcwin .pc-skip-pill:hover,
+#pcwin .pc-skip-pill:focus-visible {
+  background: var(--brand);
+  border-color: var(--brand);
+  transform: translateY(-1px);
+  outline: none;
+}
+#pcwin .pcbox.idle .pc-skip-pill { bottom: 18px; }
+:root[data-power-save="1"] #pcwin .pc-skip-pill {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+#pcwin.subpos-low #pcSub2 { bottom: calc(var(--pcctl-h, 72px) + 54px); }
+#pcwin.subpos-mid #pcSub2 { bottom: calc(var(--pcctl-h, 72px) + 108px); }
+#pcwin.subpos-high #pcSub2 { bottom: calc(var(--pcctl-h, 72px) + 168px); }
+#pcwin.subpos-low .pcbox.idle #pcSub2 { bottom: 62px; }
+#pcwin.subpos-mid .pcbox.idle #pcSub2 { bottom: 116px; }
+#pcwin.subpos-high .pcbox.idle #pcSub2 { bottom: 176px; }
+#pcwin.subpos-low video::cue { line-height: 1.32; }
+#pcwin.subpos-mid video::cue { line-height: 1.55; }
+#pcwin.subpos-high video::cue { line-height: 1.8; }
+
+#pcwin.substk-normal video::cue, #pcwin.substk-normal #pcSub2 {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .92);
+}
+#pcwin.substk-bold video::cue, #pcwin.substk-bold #pcSub2 {
+  font-weight: 700;
+  -webkit-text-stroke: 0.8px rgba(0, 0, 0, .92);
+  text-shadow: 0 0 2px #000, 0 1px 4px rgba(0, 0, 0, .98), 0 -1px 2px rgba(0, 0, 0, .9), 1px 0 2px rgba(0, 0, 0, .9), -1px 0 2px rgba(0, 0, 0, .9);
+}
+
+
 
 
 
