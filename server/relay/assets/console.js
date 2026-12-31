@@ -156,6 +156,7 @@ const IC = {
   cal: '<rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M8 2.5v4M16 2.5v4M3 9.5h18"/>',
   airplay: '<path d="M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><path d="M12 14l5 6H7l5-6z" fill="currentColor" stroke="none"/>',
   bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+  bookmark: '<path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17l-6-4-6 4z"/>',
 };
 const ic = (n, s = 20) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ""}</svg>`;
 function hydrateIcons(root) {
@@ -2068,7 +2069,7 @@ $("homeHintOk").onclick = () => {
 // ======================================================================= 抽屉、弹窗
 
 let lastFocus = null;
-const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet", "plSheet", "homeLayoutSheet"];
+const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet", "plSheet", "homeLayoutSheet", "subSearchSheet"];
 function anyOverlay() { return SHEETS.some((id) => !$(id).hidden) || !$("modal").hidden; }
 function openSheet(node) {
   if (!anyOverlay()) lastFocus = document.activeElement;
@@ -3554,7 +3555,7 @@ const LIB_CAPS = (() => {
   const can = (c) => { try { return v.canPlayType(mp4(c)) !== ""; } catch (error) { return false; } };
   return { hevc: mse("hvc1.1.6.L150.B0"), hevc10: mse("hvc1.2.4.L153.B0"), direct_hevc: can("hvc1.1.6.L150.B0"), direct_hevc10: can("hvc1.2.4.L153.B0") };
 })();
-const RATES = [0.75, 1, 1.25, 1.5, 2];
+const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 // ---- 单剧偏好记忆的纯函数（tests/console_prefs_test.mjs 截出这一段单独测）----
 const SHOW_PREFS_MAX = 80;
 function watchPrefKey(w) {
@@ -4484,8 +4485,10 @@ function pcPreviewUpdate(at, xPos) {
   const bubble = $("pcTip"), img = $("pcTipImg"), bar = $("pcSeek"), timeEl = $("pcTipTime");
   if (!bubble || !bar) return;
   const dur = watching ? watching.duration || 0 : 0;
-  if (timeEl) timeEl.textContent = clock(at);
-  else bubble.textContent = clock(at);
+  const activeCh = activeChapterAt(pcChapters, at);
+  const tipLabel = clock(at) + (activeCh && activeCh.title ? " · " + activeCh.title : "");
+  if (timeEl) timeEl.textContent = tipLabel;
+  else bubble.textContent = tipLabel;
   const iid = pcLibraryId();
   if (!iid || !dur) {
     pcPreviewWant = "";
@@ -4982,7 +4985,16 @@ function renderPc() {
     $("pcAudio").classList.toggle("on", multiAudio && watching.audio > 0);
   }
   $("pcSubs").hidden = watching.kind !== "video";
-  $("pcSubs").classList.toggle("on", subs.n >= 0 || (!!subs.extName && subs.n === -2));
+  $("pcSubs").classList.toggle("on", subs.n >= 0 || (!!subs.extName && subs.n === -2) || pcSub2.cues.length > 0);
+  if ($("pcFx")) {
+    $("pcFx").hidden = watching.kind !== "video" && !audioFxEnabled();
+    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(loadVideoFx()) || pcAb.a != null || pcAb.b != null);
+  }
+  if ($("pcMark")) {
+    $("pcMark").hidden = !pcMediaKey();
+  }
+  renderPcMarks();
+  renderPcAb();
   if ($("pcAspect")) {
     const curAr = loadAspectMode();
     const arObj = ASPECT_MODES.find(([id]) => id === curAr) || ASPECT_MODES[0];
@@ -5143,6 +5155,7 @@ function vodAsk(body, hls) {
 function rateLabel(r) { return (Math.round(r * 100) / 100) + "×"; }
 function setRate(r) {
   const v = $("watchVideo");
+  try { v.preservesPitch = true; v.webkitPreservesPitch = true; } catch (_) {}
   v.defaultPlaybackRate = v.playbackRate = r;
   lsSet("rootv.rate", String(r));
   saveShowPref(watching, { rate: r });
@@ -5567,7 +5580,7 @@ function pickLine(i) {
 // 速度、清晰度、线路的小菜单。
 const QUALITY_NOTES = { "720p": "秒开，拖到哪里都快", "1080p": "要转一下，拖动时稍等" };
 function menuAnchor(kind) {
-  return kind === "rate" ? $("pcRate") : kind === "line" ? $("watchLine") : kind === "subs" ? $("pcSubs") : kind === "audio" ? $("pcAudio") : kind === "skip" ? $("pcSkip") : $("pcQuality");
+  return kind === "rate" ? $("pcRate") : kind === "line" ? $("watchLine") : kind === "subs" ? $("pcSubs") : kind === "audio" ? $("pcAudio") : kind === "skip" ? $("pcSkip") : kind === "fx" ? $("pcFx") : $("pcQuality");
 }
 function pickAudio(n) {
   if (!watching || !Array.isArray(watching.audios) || watching.audios.length < 2) return;
@@ -5659,6 +5672,63 @@ function buildSubsMenu(menu) {
     szRow.appendChild(b);
   }
   menu.appendChild(szRow);
+
+  const sep4 = el("div"); sep4.className = "pcmenu-sep"; menu.appendChild(sep4);
+  const sub2Lbl = el("div"); sub2Lbl.className = "pcmenu-label";
+  sub2Lbl.textContent = pcSub2.name ? "双语副字幕（" + pcSub2.name + "）" : "双语副字幕";
+  menu.appendChild(sub2Lbl);
+  const sub2Off = el("button");
+  sub2Off.setAttribute("role", "menuitemradio");
+  sub2Off.setAttribute("aria-checked", String(!pcSub2.cues.length));
+  sub2Off.innerHTML = ic("check", 16) + `<span><b>关闭副字幕</b></span>`;
+  sub2Off.onclick = () => { closeMenu(); clearSub2(); renderPc(); };
+  menu.appendChild(sub2Off);
+  for (const s of embedded) {
+    if (!s.ok) continue;
+    const b2 = el("button");
+    b2.setAttribute("role", "menuitemradio");
+    b2.setAttribute("aria-checked", String(pcSub2.embN === s.n && pcSub2.cues.length > 0));
+    b2.innerHTML = ic("check", 16) + `<span><b>副字幕 · ${esc(s.label)}</b></span>`;
+    b2.onclick = () => { closeMenu(); loadEmbeddedSub2(s); };
+    menu.appendChild(b2);
+  }
+  const imp2 = el("button");
+  imp2.className = "pcmenu-act";
+  imp2.setAttribute("role", "menuitem");
+  imp2.innerHTML = ic("plus", 15) + `<span>导入第二份字幕（.srt / .ass / .vtt）</span>`;
+  imp2.onclick = () => {
+    closeMenu();
+    const inp = $("pcSubFile2");
+    if (inp) { inp.value = ""; inp.click(); }
+  };
+  menu.appendChild(imp2);
+  const opRow = el("div"); opRow.className = "pcmenu-row";
+  const opLbl = el("span"); opLbl.className = "pcmenu-val"; opLbl.textContent = "透明度"; opRow.appendChild(opLbl);
+  for (const op of [0.7, 0.9, 1]) {
+    const b = el("button");
+    b.type = "button";
+    b.textContent = Math.round(op * 100) + "%";
+    b.setAttribute("aria-pressed", String(Math.abs((pcSub2.opacity || 0.9) - op) < 0.01));
+    b.onclick = () => {
+      pcSub2.opacity = op;
+      lsSet("rootv.sub2Opacity", String(op));
+      renderPcSub2();
+      for (const other of opRow.querySelectorAll("button")) other.setAttribute("aria-pressed", String(other === b));
+    };
+    opRow.appendChild(b);
+  }
+  menu.appendChild(opRow);
+
+  const sep5 = el("div"); sep5.className = "pcmenu-sep"; menu.appendChild(sep5);
+  const onlineBtn = el("button");
+  onlineBtn.className = "pcmenu-act";
+  onlineBtn.setAttribute("role", "menuitem");
+  onlineBtn.innerHTML = ic("search", 15) + `<span>在线搜索字幕</span>`;
+  onlineBtn.onclick = () => {
+    closeMenu();
+    openSubSearchSheet((watching && (watching.title || watching.name)) || "");
+  };
+  menu.appendChild(onlineBtn);
 }
 function buildSkipMenu(menu) {
   const curIntro = showIntroSec(watching), curOutro = showOutroSec(watching);
@@ -5711,13 +5781,16 @@ function openMenu(kind) {
   if (!menu.hidden && menu.dataset.kind === kind) { closeMenu(); return; }
   if (!$("pcParts").hidden && !$("pcwin").classList.contains("big") && !pcIsFull()) closeParts();
   menu.dataset.kind = kind;
-  menu.classList.toggle("wide", kind === "subs" || kind === "skip" || kind === "audio");
-  menu.setAttribute("aria-label", kind === "rate" ? "播放速度" : kind === "line" ? "线路" : kind === "subs" ? "字幕" : kind === "audio" ? "音轨" : kind === "skip" ? "跳过片头片尾" : "清晰度");
+  menu.classList.toggle("wide", kind === "subs" || kind === "skip" || kind === "audio" || kind === "fx");
+  menu.classList.toggle("pcfx-menu", kind === "fx");
+  menu.setAttribute("aria-label", kind === "rate" ? "播放速度" : kind === "line" ? "线路" : kind === "subs" ? "字幕" : kind === "audio" ? "音轨" : kind === "skip" ? "跳过片头片尾" : kind === "fx" ? "视听调整" : "清晰度");
   menu.replaceChildren();
   if (kind === "subs") {
     buildSubsMenu(menu);
   } else if (kind === "skip") {
     buildSkipMenu(menu);
+  } else if (kind === "fx") {
+    buildFxMenu(menu);
   } else {
     const items = kind === "rate"
       ? RATES.map((r) => ({ value: r, label: rateLabel(r) + (r === 1 ? " 正常" : ""), on: r === savedRate() }))
@@ -5735,6 +5808,25 @@ function openMenu(kind) {
       b.innerHTML = ic("check", 16) + `<span><b>${esc(item.label)}</b>${item.note ? `<small>${esc(item.note)}</small>` : ""}</span>`;
       b.onclick = () => { closeMenu(); if (kind === "rate") setRate(item.value); else if (kind === "audio") pickAudio(item.value); else if (kind === "line") pickLine(item.value); else pickQuality(item.value); };
       menu.appendChild(b);
+    }
+    if (kind === "rate") {
+      const sep = el("div"); sep.className = "pcmenu-sep"; menu.appendChild(sep);
+      const lbl = el("div"); lbl.className = "pcmenu-label"; lbl.textContent = "长按快进倍速"; menu.appendChild(lbl);
+      const row = el("div"); row.className = "pcmenu-row";
+      const curHold = getHoldRate();
+      for (const hr of HOLD_RATES) {
+        const b = el("button");
+        b.type = "button";
+        b.textContent = rateLabel(hr);
+        b.setAttribute("aria-pressed", String(hr === curHold));
+        b.onclick = () => {
+          lsSet("rootv.holdRate", String(hr));
+          for (const other of row.querySelectorAll("button")) other.setAttribute("aria-pressed", String(other === b));
+          toast("长按快进倍速：" + rateLabel(hr));
+        };
+        row.appendChild(b);
+      }
+      menu.appendChild(row);
     }
   }
   const targetHost = kind !== "line" && pcRailMode() ? $("pcSideDeck") : $("pcBox");
@@ -5766,7 +5858,7 @@ function closeMenu() {
 }
 document.addEventListener("pointerdown", (event) => {
   const menu = $("pcMenu");
-  if (!menu.hidden && !menu.contains(event.target) && !(event.target && event.target.closest && event.target.closest("#pcRate, #pcQuality, #pcSubs, #pcAudio, #pcSkip, #watchLine"))) closeMenu();
+  if (!menu.hidden && !menu.contains(event.target) && !(event.target && event.target.closest && event.target.closest("#pcRate, #pcQuality, #pcSubs, #pcAudio, #pcSkip, #pcFx, #watchLine"))) closeMenu();
 }, true);
 // YouTube 的 DASH 还没放起来就出错（浏览器放不了、取不到索引）：改要合体的 360p 文件（没有时中转给 HLS）。
 function dashFallback(why) {
@@ -6035,6 +6127,827 @@ function applyCueOffset(cues, offsetSec) {
   return out;
 }
 // ---- 字幕解析纯函数到此 ----
+
+// ---- 视听黑科技纯函数（tests/console_combo7_test.mjs 截出这一段单独测）----
+function parseTimestampChapters(text, duration) {
+  const raw = String(text || "");
+  if (!raw) return [];
+  const dur = Number(duration) > 0 && Number.isFinite(Number(duration)) ? Number(duration) : 0;
+  const lineRe = /(?:^|[\s\[\(（])(\d{1,2}:\d{2}(?::\d{2})?)(?:[\s\]\)）:：\-–—·|]+)(.+)$/;
+  const found = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const m = trimmed.match(lineRe);
+    if (!m) continue;
+    const parts = m[1].split(":").map((x) => Number(x));
+    let start = 0;
+    if (parts.length === 2) {
+      if (!Number.isFinite(parts[0]) || !Number.isFinite(parts[1]) || parts[1] >= 60) continue;
+      start = parts[0] * 60 + parts[1];
+    } else if (parts.length === 3) {
+      if (!Number.isFinite(parts[0]) || !Number.isFinite(parts[1]) || !Number.isFinite(parts[2]) || parts[1] >= 60 || parts[2] >= 60) continue;
+      start = parts[0] * 3600 + parts[1] * 60 + parts[2];
+    } else {
+      continue;
+    }
+    if (!Number.isFinite(start) || start < 0) continue;
+    if (dur > 0 && start >= dur) continue;
+    const title = m[2].replace(/^[\s\-–—·:|：]+/, "").trim().slice(0, 80);
+    if (!title) continue;
+    found.push({ start, title });
+  }
+  found.sort((a, b) => a.start - b.start);
+  const deduped = [];
+  const seen = new Set();
+  for (const it of found) {
+    const secKey = Math.floor(it.start);
+    if (seen.has(secKey)) continue;
+    seen.add(secKey);
+    deduped.push(it);
+    if (deduped.length >= 100) break;
+  }
+  return deduped.map((it, i) => ({
+    title: it.title,
+    start: it.start,
+    end: i + 1 < deduped.length ? deduped[i + 1].start : dur,
+  }));
+}
+function activeChapterAt(chapters, pos) {
+  if (!Array.isArray(chapters) || !chapters.length) return null;
+  const t = Number(pos);
+  if (!Number.isFinite(t) || t < 0) return null;
+  for (let i = 0; i < chapters.length; i++) {
+    const ch = chapters[i];
+    if (!ch) continue;
+    const start = Number(ch.start) || 0;
+    const end = Number(ch.end) || 0;
+    if (t >= start && (end > start ? t < end : i === chapters.length - 1)) return ch;
+  }
+  return null;
+}
+function cueAtTime(cues, pos) {
+  if (!Array.isArray(cues) || !cues.length) return "";
+  const t = Number(pos);
+  if (!Number.isFinite(t)) return "";
+  const lines = [];
+  for (let i = 0; i < cues.length; i++) {
+    const c = cues[i];
+    if (!c || c.length < 3) continue;
+    const start = Number(c[0]);
+    const end = Number(c[1]);
+    if (start > t) break;
+    if (t >= start && t < end && c[2]) lines.push(String(c[2]));
+  }
+  return lines.join("\n");
+}
+function audioFxParams(preset) {
+  const key = String(preset || "off").trim().toLowerCase();
+  if (key === "night") {
+    return { enabled: true, label: "深夜模式", lowGain: -1, midGain: 3, highGain: -2, threshold: -28, knee: 24, ratio: 8, attack: 0.008, release: 0.22, masterGain: 1.15 };
+  }
+  if (key === "voice") {
+    return { enabled: true, label: "人声增强", lowGain: -2.5, midGain: 5, highGain: 1.5, threshold: -22, knee: 18, ratio: 3.5, attack: 0.01, release: 0.18, masterGain: 1.08 };
+  }
+  if (key === "bass") {
+    return { enabled: true, label: "影院低音", lowGain: 6.5, midGain: -0.5, highGain: 2, threshold: -18, knee: 18, ratio: 3, attack: 0.015, release: 0.2, masterGain: 1.0 };
+  }
+  if (key === "loudness") {
+    return { enabled: true, label: "响度均衡", lowGain: 1.5, midGain: 2, highGain: 1.5, threshold: -24, knee: 22, ratio: 5, attack: 0.005, release: 0.25, masterGain: 1.18 };
+  }
+  return { enabled: false };
+}
+function abLoopNext(pos, a, b) {
+  if (a == null || b == null) return null;
+  const t = Number(pos), na = Number(a), nb = Number(b);
+  if (!Number.isFinite(t) || !Number.isFinite(na) || !Number.isFinite(nb)) return null;
+  if (nb > na + 0.5 && t >= nb - 0.05) return na;
+  return null;
+}
+function frameStepPos(pos, dur, dir, fps = 24) {
+  const validFps = Number.isFinite(Number(fps)) && Number(fps) > 0 ? Number(fps) : 24;
+  const cur = Number.isFinite(Number(pos)) ? Number(pos) : 0;
+  const d = Number(dir) < 0 ? -1 : Number(dir) > 0 ? 1 : 0;
+  let next = cur + d * (1 / validFps);
+  if (next < 0) next = 0;
+  const maxDur = Number(dur);
+  if (Number.isFinite(maxDur) && maxDur > 0 && next > maxDur) next = maxDur;
+  return Math.round(next * 1000) / 1000;
+}
+function buildVideoFilter(cfg) {
+  const src = cfg && typeof cfg === "object" ? cfg : {};
+  const num = (v, def, min, max) => {
+    const n = v == null || v === "" ? def : Number(v);
+    if (!Number.isFinite(n)) return def;
+    return Math.min(max, Math.max(min, Math.round(n)));
+  };
+  const brightness = num(src.brightness, 100, 60, 140);
+  const contrast = num(src.contrast, 100, 60, 140);
+  const saturate = num(src.saturate, 100, 0, 180);
+  const sepia = num(src.sepia, 0, 0, 40);
+  if (brightness === 100 && contrast === 100 && saturate === 100 && sepia === 0) return "";
+  return `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturate}%) sepia(${sepia}%)`;
+}
+// ---- 视听黑科技纯函数到此 ----
+
+// ---- Combo 7 运行时状态与交互：章节/书签、双语副字幕/在线搜字幕、音效 EQ、A-B 复读、逐帧、画面色彩、长按倍速 ----
+const HOLD_RATES = [2, 2.5, 3];
+const AUDIO_FX_PRESETS = [
+  ["off", "关闭"],
+  ["night", "深夜模式"],
+  ["voice", "人声增强"],
+  ["bass", "影院低音"],
+  ["loudness", "响度均衡"],
+];
+const VIDEO_FX_DEFAULT = { brightness: 100, contrast: 100, saturate: 100, sepia: 0 };
+const VIDEO_FX_PRESETS = [
+  ["std", "标准", { brightness: 100, contrast: 100, saturate: 100, sepia: 0 }],
+  ["eye", "护眼暖色", { brightness: 95, contrast: 96, saturate: 88, sepia: 22 }],
+  ["cinema", "鲜艳影院", { brightness: 102, contrast: 112, saturate: 118, sepia: 0 }],
+  ["bright", "明亮增强", { brightness: 118, contrast: 106, saturate: 105, sepia: 0 }],
+];
+let pcChapters = [];
+let pcBookmarks = [];
+let pcMarksSig = "";
+let pcAb = { a: null, b: null };
+let pcSub2 = { name: "", cues: [], offset: 0, opacity: Math.min(1, Math.max(0.5, Number(lsGet("rootv.sub2Opacity", "0.9")) || 0.9)), scale: 0.9, embN: -1 };
+let pendingBookmarkSeek = null;
+let pcAudioFxPreset = lsGet("rootv.audioFx", "off");
+if (!AUDIO_FX_PRESETS.some(([id]) => id === pcAudioFxPreset)) pcAudioFxPreset = "off";
+let pcAudioGraph = null;
+let pcAudioGraphFailed = false;
+
+function getHoldRate() {
+  const r = Number(lsGet("rootv.holdRate", "2"));
+  return HOLD_RATES.includes(r) ? r : 2;
+}
+function isDefaultVideoFx(cfg) {
+  return buildVideoFilter(cfg) === "";
+}
+function loadVideoFx() {
+  try {
+    const raw = JSON.parse(lsGet("rootv.videoFx", "") || "{}");
+    if (raw && typeof raw === "object") {
+      return {
+        brightness: Number.isFinite(Number(raw.brightness)) ? Number(raw.brightness) : 100,
+        contrast: Number.isFinite(Number(raw.contrast)) ? Number(raw.contrast) : 100,
+        saturate: Number.isFinite(Number(raw.saturate)) ? Number(raw.saturate) : 100,
+        sepia: Number.isFinite(Number(raw.sepia)) ? Number(raw.sepia) : 0,
+      };
+    }
+  } catch (_) {}
+  return Object.assign({}, VIDEO_FX_DEFAULT);
+}
+function applyVideoFx(cfg, persist) {
+  const clean = {
+    brightness: Number.isFinite(Number(cfg && cfg.brightness)) ? Math.min(140, Math.max(60, Math.round(Number(cfg.brightness)))) : 100,
+    contrast: Number.isFinite(Number(cfg && cfg.contrast)) ? Math.min(140, Math.max(60, Math.round(Number(cfg.contrast)))) : 100,
+    saturate: Number.isFinite(Number(cfg && cfg.saturate)) ? Math.min(180, Math.max(0, Math.round(Number(cfg.saturate)))) : 100,
+    sepia: Number.isFinite(Number(cfg && cfg.sepia)) ? Math.min(40, Math.max(0, Math.round(Number(cfg.sepia)))) : 0,
+  };
+  if (persist) lsSet("rootv.videoFx", JSON.stringify(clean));
+  const v = $("watchVideo");
+  if (v) v.style.filter = buildVideoFilter(clean);
+  if ($("pcFx") && watching) {
+    $("pcFx").classList.toggle("on", audioFxActive() || !isDefaultVideoFx(clean) || pcAb.a != null || pcAb.b != null);
+  }
+  return clean;
+}
+function audioFxEnabled() { return !!(window.AudioContext || window.webkitAudioContext); }
+function audioFxActive() { return !!(pcAudioGraph && audioFxParams(pcAudioFxPreset).enabled); }
+function ensureAudioFxGraph() {
+  if (pcAudioGraph) return pcAudioGraph;
+  if (pcAudioGraphFailed) return null;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const v = $("watchVideo");
+  if (!Ctx || !v) return null;
+  try {
+    const ctx = new Ctx();
+    const source = ctx.createMediaElementSource(v);
+    const low = ctx.createBiquadFilter();
+    low.type = "lowshelf";
+    low.frequency.value = 120;
+    const mid = ctx.createBiquadFilter();
+    mid.type = "peaking";
+    mid.frequency.value = 1800;
+    mid.Q.value = 1.0;
+    const high = ctx.createBiquadFilter();
+    high.type = "highshelf";
+    high.frequency.value = 8000;
+    const comp = ctx.createDynamicsCompressor();
+    const gain = ctx.createGain();
+    source.connect(low);
+    low.connect(mid);
+    mid.connect(high);
+    high.connect(comp);
+    comp.connect(gain);
+    gain.connect(ctx.destination);
+    pcAudioGraph = { ctx, source, low, mid, high, comp, gain };
+    return pcAudioGraph;
+  } catch (err) {
+    pcAudioGraphFailed = true;
+    return null;
+  }
+}
+function setAudioFx(preset, fromUser) {
+  const valid = AUDIO_FX_PRESETS.some(([id]) => id === preset) ? preset : "off";
+  const params = audioFxParams(valid);
+  if (params.enabled && !pcAudioGraph) {
+    const g = ensureAudioFxGraph();
+    if (!g) {
+      pcAudioFxPreset = "off";
+      lsSet("rootv.audioFx", "off");
+      if (fromUser) toast("当前视频源受跨域限制，无法启用音效增强", true);
+      if (watching) renderPc();
+      return false;
+    }
+  }
+  pcAudioFxPreset = valid;
+  lsSet("rootv.audioFx", valid);
+  if (pcAudioGraph) {
+    const { ctx, low, mid, high, comp, gain } = pcAudioGraph;
+    try {
+      if (ctx.state === "suspended" && params.enabled) ctx.resume().catch(() => {});
+      const t = ctx.currentTime;
+      if (!params.enabled) {
+        low.gain.setTargetAtTime(0, t, 0.04);
+        mid.gain.setTargetAtTime(0, t, 0.04);
+        high.gain.setTargetAtTime(0, t, 0.04);
+        comp.threshold.setTargetAtTime(0, t, 0.04);
+        comp.knee.setTargetAtTime(0, t, 0.04);
+        comp.ratio.setTargetAtTime(1, t, 0.04);
+        gain.gain.setTargetAtTime(1, t, 0.04);
+      } else {
+        low.gain.setTargetAtTime(params.lowGain, t, 0.04);
+        mid.gain.setTargetAtTime(params.midGain, t, 0.04);
+        high.gain.setTargetAtTime(params.highGain, t, 0.04);
+        comp.threshold.setTargetAtTime(params.threshold, t, 0.04);
+        comp.knee.setTargetAtTime(params.knee, t, 0.04);
+        comp.ratio.setTargetAtTime(params.ratio, t, 0.04);
+        comp.attack.setTargetAtTime(params.attack, t, 0.04);
+        comp.release.setTargetAtTime(params.release, t, 0.04);
+        gain.gain.setTargetAtTime(params.masterGain, t, 0.04);
+      }
+    } catch (_) {
+      if (fromUser) toast("当前视频源受跨域限制，无法启用音效增强", true);
+    }
+  }
+  if (fromUser) pcOsd("ear", params.enabled ? "音效：" + params.label : "音效：关闭");
+  if (watching) renderPc();
+  return true;
+}
+
+function pcMediaInfo(w) {
+  w = w || watching;
+  if (!w || w.kind === "live") return null;
+  const fav = favCanonical(w);
+  if (fav && fav.key && fav.site) {
+    return {
+      key: fav.key,
+      site: fav.site,
+      title: fav.title || w.title || w.name || fav.key,
+      art: fav.art || w.poster || "",
+      play: fav.play || null,
+    };
+  }
+  if (w.again && w.again.url) {
+    const u = String(w.again.url).trim();
+    if (u) {
+      const key = ("web:" + u.replace(/^https?:\/\//i, "").replace(/[^\w:/=?.-]+/g, "_")).slice(0, 200);
+      return {
+        key,
+        site: "web",
+        title: String(w.title || w.name || "网页视频").slice(0, 120),
+        art: String(w.poster || ""),
+        play: { kind: "cast", url: u },
+      };
+    }
+  }
+  return null;
+}
+function pcMediaKey(w) {
+  const info = pcMediaInfo(w);
+  return info ? info.key : "";
+}
+function resetPcCombo7State() {
+  pcChapters = [];
+  pcBookmarks = [];
+  pcMarksSig = "";
+  pcAb = { a: null, b: null };
+  clearSub2();
+  renderPcMarks();
+  renderPcAb();
+}
+function clearSub2() {
+  pcSub2.name = "";
+  pcSub2.cues = [];
+  pcSub2.embN = -1;
+  renderPcSub2();
+}
+function renderPcSub2() {
+  const box = $("pcSub2");
+  if (!box) return;
+  if (!watching || !pcSub2.cues.length) {
+    box.hidden = true;
+    box.textContent = "";
+    return;
+  }
+  const text = cueAtTime(pcSub2.cues, pcPos());
+  if (!text) {
+    box.hidden = true;
+    box.textContent = "";
+    return;
+  }
+  box.textContent = text;
+  box.style.opacity = String(pcSub2.opacity != null ? pcSub2.opacity : 0.9);
+  box.hidden = false;
+}
+function renderPcAb() {
+  const elAb = $("pcAbRange");
+  if (!elAb) return;
+  const dur = watching && watching.duration > 0 ? watching.duration : 0;
+  if (!dur || pcAb.a == null) { elAb.hidden = true; return; }
+  const aFrac = Math.min(1, Math.max(0, pcAb.a / dur));
+  const bFrac = pcAb.b != null && pcAb.b > pcAb.a ? Math.min(1, Math.max(aFrac, pcAb.b / dur)) : Math.min(1, aFrac + 0.008);
+  elAb.style.left = (aFrac * 100).toFixed(2) + "%";
+  elAb.style.width = Math.max(0.5, (bFrac - aFrac) * 100).toFixed(2) + "%";
+  elAb.hidden = false;
+}
+function renderPcMarks() {
+  const box = $("pcMarks");
+  if (!box) return;
+  const dur = watching && watching.duration > 0 ? watching.duration : 0;
+  const sig = dur + "|" + pcChapters.map((c) => c.start + ":" + c.title).join(",") + "|" + pcBookmarks.map((b) => b.id + ":" + b.position).join(",");
+  if (sig === pcMarksSig) return;
+  pcMarksSig = sig;
+  if (!dur || (!pcChapters.length && !pcBookmarks.length)) {
+    box.replaceChildren();
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for (const ch of pcChapters) {
+    const start = Number(ch.start) || 0;
+    if (start <= 0 || start >= dur) continue;
+    const dot = document.createElement("button");
+    dot.type = "button";
+    dot.className = "pcmark-ch";
+    dot.style.left = ((start / dur) * 100).toFixed(2) + "%";
+    dot.title = clock(start) + " · " + (ch.title || "章节");
+    dot.setAttribute("aria-label", dot.title);
+    dot.addEventListener("pointerdown", (e) => e.stopPropagation());
+    dot.onclick = (e) => { e.stopPropagation(); pcSeek(start, true); };
+    frag.appendChild(dot);
+  }
+  for (const bm of pcBookmarks) {
+    const pos = Number(bm.position) || 0;
+    if (pos < 0 || pos > dur) continue;
+    const pin = document.createElement("button");
+    pin.type = "button";
+    pin.className = "pcmark-bm";
+    pin.style.left = ((pos / dur) * 100).toFixed(2) + "%";
+    pin.title = "书签 " + clock(pos) + (bm.note ? " · " + bm.note : "");
+    pin.setAttribute("aria-label", pin.title);
+    pin.addEventListener("pointerdown", (e) => e.stopPropagation());
+    pin.onclick = (e) => { e.stopPropagation(); pcSeek(pos, true); pcOsd("bookmark", "书签 " + clock(pos)); };
+    frag.appendChild(pin);
+  }
+  box.replaceChildren(frag);
+}
+async function loadPcChaptersAndBookmarks(w) {
+  if (!w || w.kind === "live") return;
+  const sid = w.sid;
+  const libId = w.again && w.again.library && /^[0-9a-f]{16}$/.test(String(w.again.library)) ? String(w.again.library) : "";
+  if (libId) {
+    call("GET", "api/library/chapters/" + libId).then((ans) => {
+      if (!watching || watching.sid !== sid) return;
+      if (ans && ans.ok && Array.isArray(ans.chapters) && ans.chapters.length) {
+        pcChapters = ans.chapters;
+        renderPcMarks();
+      }
+    }).catch(() => {});
+  } else {
+    const desc = (w.item && (w.item.desc || w.item.description || w.item.intro)) || w.desc || w.description || "";
+    if (desc) {
+      pcChapters = parseTimestampChapters(desc, w.duration || 0);
+      renderPcMarks();
+    }
+  }
+  const key = pcMediaKey(w);
+  if (key) {
+    call("GET", "api/bookmarks?key=" + encodeURIComponent(key)).then((ans) => {
+      if (!watching || watching.sid !== sid) return;
+      if (ans && ans.ok && Array.isArray(ans.items)) {
+        pcBookmarks = ans.items;
+        renderPcMarks();
+      }
+    }).catch(() => {});
+  }
+}
+function pcSetAbA() {
+  if (!watching || !watching.seekable) return;
+  pcAb.a = Math.round(pcPos() * 10) / 10;
+  if (pcAb.b != null && pcAb.b <= pcAb.a + 0.5) pcAb.b = null;
+  renderPcAb();
+  renderPc();
+  pcOsd("check", "已设起点 A：" + clock(pcAb.a));
+}
+function pcSetAbB() {
+  if (!watching || !watching.seekable) return;
+  const pos = Math.round(pcPos() * 10) / 10;
+  if (pcAb.a == null) { toast("请先设起点 A（[）", true); return; }
+  if (pos <= pcAb.a + 0.5) { toast("终点 B 必须晚于起点 A 至少 0.5 秒", true); return; }
+  pcAb.b = pos;
+  renderPcAb();
+  renderPc();
+  pcOsd("check", "复读区间：" + clock(pcAb.a) + " – " + clock(pcAb.b));
+}
+function pcClearAb() {
+  pcAb = { a: null, b: null };
+  renderPcAb();
+  if (watching) renderPc();
+  pcOsd("x", "已清除复读区间");
+}
+function formatFrameClock(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  const ms = Math.floor((s - Math.floor(s)) * 1000);
+  return clock(Math.floor(s)) + "." + String(ms).padStart(3, "0");
+}
+function pcFrameStep(dir) {
+  if (!watching || !watching.seekable) return;
+  const v = $("watchVideo");
+  if (v && !v.paused) { try { v.pause(); } catch (_) {} }
+  const next = frameStepPos(pcPos(), watching.duration || 0, dir, 24);
+  pcSeek(next, true);
+  pcOsd("play", "逐帧 · " + formatFrameClock(next));
+}
+function openAddBookmarkModal() {
+  if (!watching) return;
+  const info = pcMediaInfo(watching);
+  if (!info) { toast("当前播放源暂不支持添加书签", true); return; }
+  const pos = Math.round(pcPos() * 10) / 10;
+  const dur = Math.round(watching.duration || 0);
+  const activeCh = activeChapterAt(pcChapters, pos);
+  const meta = el("p", "bm-modal-meta", "时间点：" + clock(pos) + (dur ? " / " + clock(dur) : ""));
+  const inp = el("input", "field bm-modal-input");
+  inp.type = "text";
+  inp.maxLength = 200;
+  inp.placeholder = "输入笔记（可选）";
+  inp.value = activeCh && activeCh.title ? activeCh.title : "";
+  const cancelBtn = el("button", "ghost", "取消");
+  cancelBtn.type = "button";
+  cancelBtn.onclick = () => closeSheets();
+  const saveBtn = el("button", "btn pri", "保存书签");
+  saveBtn.type = "button";
+  const form = el("form");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    saveBtn.disabled = true;
+    try {
+      const payload = {
+        key: info.key,
+        site: info.site,
+        title: String(info.title || watching.title || watching.name || "视频").slice(0, 120),
+        note: inp.value.trim().slice(0, 200),
+        position: pos,
+        duration: dur,
+        art: info.art || "",
+      };
+      if (info.play && typeof info.play === "object") payload.play = info.play;
+      const ans = await call("POST", "api/bookmarks/add", payload);
+      if (!ans || !ans.ok) {
+        toast((ans && ans.error) || "保存书签失败", true);
+        saveBtn.disabled = false;
+        return;
+      }
+      if (Array.isArray(ans.items)) pcBookmarks = ans.items;
+      else if (ans.bookmark) pcBookmarks.push(ans.bookmark);
+      renderPcMarks();
+      closeSheets();
+      toast("已添加书签 " + clock(pos));
+    } catch (err) {
+      saveBtn.disabled = false;
+      if (err instanceof SignedOut) signedOut();
+      else toast("保存书签失败", true);
+    }
+  };
+  const acts = el("div", "bm-modal-acts");
+  acts.append(cancelBtn, saveBtn);
+  form.append(meta, inp, acts);
+  modal("添加书签", form);
+  setTimeout(() => { inp.focus(); inp.select(); }, 20);
+}
+async function importLocalSubtitle2(file) {
+  if (!file || !watching) return;
+  let buf;
+  try { buf = await file.arrayBuffer(); } catch (_) { toast("副字幕文件读取失败", true); return; }
+  let text = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+  if ((text.match(/\uFFFD/g) || []).length > 0) {
+    try { text = new TextDecoder("gb18030").decode(buf); } catch (_) {}
+  }
+  const cues = parseSubtitleFile(file.name, text);
+  if (!cues.length) { toast("没有解析到有效副字幕", true); return; }
+  pcSub2.name = file.name;
+  pcSub2.cues = cues;
+  pcSub2.embN = -1;
+  renderPcSub2();
+  renderPc();
+  pcOsd("check", "已加载副字幕：" + cues.length + " 条");
+}
+async function loadEmbeddedSub2(s) {
+  if (!watching || !watching.subsUrl || !s) return;
+  try {
+    const resp = await fetch(watching.subsUrl + s.n + ".vtt", { credentials: "same-origin", cache: "no-store" });
+    if (!resp.ok) { toast("这条副字幕取不到", true); return; }
+    const text = await resp.text();
+    const cues = parseSubtitleFile("embedded.vtt", text);
+    if (!cues.length) { toast("这条副字幕暂时没有内容", true); return; }
+    pcSub2.name = s.label || "内嵌副字幕";
+    pcSub2.cues = cues;
+    pcSub2.embN = s.n;
+    renderPcSub2();
+    renderPc();
+    pcOsd("check", "副字幕：" + pcSub2.name);
+  } catch (_) {
+    toast("副字幕加载失败", true);
+  }
+}
+function buildFxMenu(menu) {
+  const audioLbl = el("div"); audioLbl.className = "pcmenu-label"; audioLbl.textContent = "音效增强"; menu.appendChild(audioLbl);
+  const audioRow = el("div"); audioRow.className = "pcmenu-row";
+  for (const [id, label] of AUDIO_FX_PRESETS) {
+    const b = el("button");
+    b.type = "button";
+    b.textContent = label;
+    b.setAttribute("aria-pressed", String(pcAudioFxPreset === id));
+    b.onclick = () => {
+      setAudioFx(id, true);
+      for (const other of audioRow.querySelectorAll("button")) other.setAttribute("aria-pressed", String(other.dataset.preset === pcAudioFxPreset));
+    };
+    b.dataset.preset = id;
+    audioRow.appendChild(b);
+  }
+  menu.appendChild(audioRow);
+
+  const sep1 = el("div"); sep1.className = "pcmenu-sep"; menu.appendChild(sep1);
+  const curFx = loadVideoFx();
+  const colorHead = el("div"); colorHead.className = "pcfx-head";
+  const colorLbl = el("div"); colorLbl.className = "pcmenu-label"; colorLbl.textContent = "画面色彩";
+  const resetBtn = el("button"); resetBtn.type = "button"; resetBtn.className = "pcfx-reset"; resetBtn.textContent = "重置";
+  colorHead.append(colorLbl, resetBtn);
+  menu.appendChild(colorHead);
+
+  const presetRow = el("div"); presetRow.className = "pcmenu-row";
+  const sliderRefs = [];
+  const syncSliders = (cfg) => {
+    for (const ref of sliderRefs) {
+      ref.input.value = String(cfg[ref.key]);
+      ref.val.textContent = cfg[ref.key] + "%";
+    }
+    const fStr = buildVideoFilter(cfg);
+    for (const btn of presetRow.querySelectorAll("button")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.filter === fStr));
+    }
+  };
+  for (const [, label, presetCfg] of VIDEO_FX_PRESETS) {
+    const b = el("button");
+    b.type = "button";
+    b.textContent = label;
+    b.dataset.filter = buildVideoFilter(presetCfg);
+    b.setAttribute("aria-pressed", String(buildVideoFilter(curFx) === b.dataset.filter));
+    b.onclick = () => {
+      const next = applyVideoFx(presetCfg, true);
+      syncSliders(next);
+    };
+    presetRow.appendChild(b);
+  }
+  menu.appendChild(presetRow);
+
+  const sliders = [
+    ["brightness", "亮度", 60, 140],
+    ["contrast", "对比度", 60, 140],
+    ["saturate", "饱和度", 0, 180],
+    ["sepia", "暖色", 0, 40],
+  ];
+  for (const [key, label, min, max] of sliders) {
+    const row = el("label"); row.className = "pcfx-slider";
+    const nameEl = el("span", "", label);
+    const inp = el("input");
+    inp.type = "range"; inp.min = String(min); inp.max = String(max); inp.step = "1"; inp.value = String(curFx[key]);
+    const valEl = el("span", "", curFx[key] + "%");
+    inp.oninput = () => {
+      curFx[key] = Number(inp.value);
+      const next = applyVideoFx(curFx, true);
+      syncSliders(next);
+    };
+    sliderRefs.push({ key, input: inp, val: valEl });
+    row.append(nameEl, inp, valEl);
+    menu.appendChild(row);
+  }
+  resetBtn.onclick = () => {
+    Object.assign(curFx, VIDEO_FX_DEFAULT);
+    const next = applyVideoFx(VIDEO_FX_DEFAULT, true);
+    syncSliders(next);
+  };
+
+  if (watching && watching.seekable) {
+    const sep2 = el("div"); sep2.className = "pcmenu-sep"; menu.appendChild(sep2);
+    const abLbl = el("div"); abLbl.className = "pcmenu-label";
+    abLbl.textContent = "A-B 复读" + (pcAb.a != null ? "（" + clock(pcAb.a) + (pcAb.b != null ? " – " + clock(pcAb.b) : " – …") + "）" : "");
+    menu.appendChild(abLbl);
+    const abRow = el("div"); abRow.className = "pcmenu-row";
+    const mkAb = (txt, fn, active) => {
+      const b = el("button"); b.type = "button"; b.textContent = txt;
+      if (active) b.setAttribute("aria-pressed", "true");
+      b.onclick = () => { fn(); closeMenu(); };
+      return b;
+    };
+    abRow.append(
+      mkAb("设 A", pcSetAbA, pcAb.a != null),
+      mkAb("设 B", pcSetAbB, pcAb.b != null),
+      mkAb("清除", pcClearAb, false),
+    );
+    menu.appendChild(abRow);
+  }
+
+  if (pcChapters.length > 0) {
+    const sep3 = el("div"); sep3.className = "pcmenu-sep"; menu.appendChild(sep3);
+    const chLbl = el("div"); chLbl.className = "pcmenu-label"; chLbl.textContent = "章节（" + pcChapters.length + "）"; menu.appendChild(chLbl);
+    const chList = el("div"); chList.className = "pcfx-chs";
+    const activeCh = activeChapterAt(pcChapters, pcPos());
+    for (const ch of pcChapters) {
+      const b = el("button");
+      b.type = "button";
+      b.className = "pcfx-ch" + (activeCh === ch ? " on" : "");
+      b.innerHTML = `<span>${esc(ch.title || "章节")}</span><small>${esc(clock(ch.start || 0))}</small>`;
+      b.onclick = () => { closeMenu(); pcSeek(Number(ch.start) || 0, true); };
+      chList.appendChild(b);
+    }
+    menu.appendChild(chList);
+  }
+}
+
+const subSearchState = { query: "", busy: false, items: [], hint: "", notes: "", configured: false, cfg: null };
+async function openSubSearchSheet(initialQuery) {
+  const sheet = $("subSearchSheet");
+  if (!sheet) return;
+  subSearchState.query = String(initialQuery || "").trim();
+  subSearchState.items = [];
+  subSearchState.hint = "";
+  subSearchState.notes = "";
+  renderSubSearchSheet();
+  openSheet(sheet);
+  try {
+    const cfg = await call("GET", "api/subtitles/config");
+    if (cfg && cfg.ok) {
+      subSearchState.cfg = cfg;
+      subSearchState.configured = !!(cfg.opensubtitles_set || cfg.assrt_set);
+      renderSubSearchSheet();
+    }
+  } catch (_) {}
+  if (subSearchState.query && subSearchState.configured) runSubSearch(subSearchState.query);
+}
+async function runSubSearch(q) {
+  const query = String(q || "").trim();
+  if (!query) { toast("请输入要搜索的字幕关键词", true); return; }
+  subSearchState.query = query;
+  subSearchState.busy = true;
+  subSearchState.hint = "";
+  subSearchState.notes = "";
+  renderSubSearchSheet();
+  try {
+    const ans = await call("GET", "api/subtitles/search?q=" + encodeURIComponent(query) + "&lang=zh,en");
+    subSearchState.busy = false;
+    if (!ans || !ans.ok) {
+      subSearchState.items = [];
+      subSearchState.hint = (ans && ans.error) || "搜索字幕失败";
+    } else {
+      subSearchState.configured = !!ans.configured;
+      subSearchState.items = Array.isArray(ans.items) ? ans.items : [];
+      subSearchState.hint = ans.hint || "";
+      subSearchState.notes = ans.notes || "";
+    }
+  } catch (err) {
+    subSearchState.busy = false;
+    if (err instanceof SignedOut) signedOut();
+    else subSearchState.hint = "网络不通，请稍后重试";
+  }
+  renderSubSearchSheet();
+}
+async function fetchAndMountSub(item, slot) {
+  if (!item || !item.provider || !item.file_id) return;
+  toast("正在下载字幕…");
+  try {
+    const ans = await call("POST", "api/subtitles/fetch", { provider: item.provider, file_id: item.file_id });
+    if (!ans || !ans.ok || !ans.vtt) {
+      toast((ans && ans.error) || "字幕下载失败", true);
+      return;
+    }
+    const cues = parseSubtitleFile("online.vtt", ans.vtt);
+    if (!cues.length) { toast("下载到的字幕内容为空", true); return; }
+    const name = String(ans.name || item.title || "在线字幕").slice(0, 60);
+    if (slot === "sub2") {
+      pcSub2.name = name;
+      pcSub2.cues = cues;
+      pcSub2.embN = -1;
+      renderPcSub2();
+      renderPc();
+      pcOsd("check", "已设为副字幕：" + name);
+    } else {
+      subsClear();
+      subs.n = -2;
+      subs.extName = name;
+      subs.rawCues = cues;
+      subs.shift = 0;
+      subs.offset = showSubsOffset(watching);
+      subsTextTrack();
+      subsRenderTrack();
+      renderPc();
+      pcOsd("check", "已设为主字幕：" + name);
+    }
+    closeSheets();
+  } catch (err) {
+    if (err instanceof SignedOut) signedOut();
+    else toast("字幕下载失败", true);
+  }
+}
+function renderSubSearchSheet() {
+  const body = $("subSearchBody");
+  if (!body) return;
+  const cfg = subSearchState.cfg;
+  const adminForm = cfg && cfg.admin
+    ? `<details class="subsearch-cfg"${!subSearchState.configured ? " open" : ""}>
+        <summary>管理员配置在线字幕密钥（OpenSubtitles ${cfg.opensubtitles_set ? "已配置" : "未配置"} / 射手网 ${cfg.assrt_set ? "已配置" : "未配置"}）</summary>
+        <form class="subsearch-cfg-body" id="subSearchCfgForm" autocomplete="off">
+          <label>OpenSubtitles API Key<input type="password" class="field" name="opensubtitles_key" placeholder="${cfg.opensubtitles_set ? "留空保持不变" : "填入密钥"}"></label>
+          <label>射手网 Assrt Token<input type="password" class="field" name="assrt_key" placeholder="${cfg.assrt_set ? "留空保持不变" : "填入 Token"}"></label>
+          <div class="subsearch-cfg-acts"><button type="submit" class="btn sm pri">保存密钥</button></div>
+        </form>
+      </details>`
+    : "";
+  let statusText = "";
+  if (subSearchState.busy) statusText = "正在搜索字幕…";
+  else if (subSearchState.hint) statusText = subSearchState.hint;
+  else if (subSearchState.items.length) statusText = "找到 " + subSearchState.items.length + " 条字幕" + (subSearchState.notes ? " · " + subSearchState.notes : "");
+  else if (subSearchState.query) statusText = "未找到匹配字幕";
+  else statusText = "输入片名搜索 OpenSubtitles / 射手网字幕";
+
+  const listHTML = subSearchState.items.map((it, idx) => {
+    const meta = [it.provider === "assrt" ? "射手网" : "OpenSubtitles", it.lang, it.format, it.downloads ? it.downloads + " 次下载" : ""].filter(Boolean).join(" · ");
+    return `<div class="subsearch-row">
+      <div class="subsearch-tx"><b>${esc(it.title || "字幕 " + (idx + 1))}</b><small>${esc(meta)}</small></div>
+      <div class="subsearch-acts">
+        <button type="button" class="btn sm pri" data-sub-pick="${idx}" data-sub-slot="sub1">设为主字幕</button>
+        <button type="button" class="btn sm" data-sub-pick="${idx}" data-sub-slot="sub2">设为副字幕</button>
+      </div>
+    </div>`;
+  }).join("");
+
+  body.innerHTML = `<form class="subsearch-form" id="subSearchForm" autocomplete="off">
+      <input type="search" class="field" id="subSearchInput" value="${esc(subSearchState.query)}" placeholder="输入影片或剧集名称" maxlength="120">
+      <button type="submit" class="btn pri" ${subSearchState.busy ? "disabled" : ""}>搜索</button>
+    </form>
+    <p class="subsearch-status">${esc(statusText)}</p>
+    <div class="subsearch-list">${listHTML}</div>
+    ${adminForm}`;
+  const form = $("subSearchForm");
+  if (form) {
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      runSubSearch(($("subSearchInput") && $("subSearchInput").value) || "");
+    };
+  }
+  for (const btn of qsa("[data-sub-pick]", body)) {
+    btn.onclick = () => {
+      const idx = Number(btn.dataset.subPick);
+      const it = subSearchState.items[idx];
+      if (it) fetchAndMountSub(it, btn.dataset.subSlot || "sub1");
+    };
+  }
+  const cfgForm = $("subSearchCfgForm");
+  if (cfgForm) {
+    cfgForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(cfgForm);
+      const payload = {};
+      const osKey = String(fd.get("opensubtitles_key") || "").trim();
+      const asKey = String(fd.get("assrt_key") || "").trim();
+      if (osKey) payload.opensubtitles_key = osKey;
+      if (asKey) payload.assrt_key = asKey;
+      if (!Object.keys(payload).length) { toast("请填写要保存的密钥", true); return; }
+      try {
+        const ans = await call("POST", "api/admin/subtitles/config", payload);
+        if (!ans || !ans.ok) { toast((ans && ans.error) || "保存失败", true); return; }
+        subSearchState.cfg = Object.assign({}, subSearchState.cfg || {}, { opensubtitles_set: !!ans.opensubtitles_set, assrt_set: !!ans.assrt_set, admin: true });
+        subSearchState.configured = !!(ans.opensubtitles_set || ans.assrt_set);
+        toast("已保存字幕搜索密钥");
+        renderSubSearchSheet();
+      } catch (err) {
+        if (err instanceof SignedOut) signedOut();
+        else toast("保存失败", true);
+      }
+    };
+  }
+}
 function vttSeconds(t) { return subTimeSec(t); }
 function vttCues(text) { return parseVttCues(text); }
 async function importLocalSubtitle(file) {
@@ -6230,11 +7143,18 @@ $("pcQuality").onclick = () => openMenu("quality");
 $("pcSkip").onclick = () => { if (watching && watching.kind === "video" && watching.seekable) openMenu("skip"); };
 if ($("pcAudio")) $("pcAudio").onclick = () => { if (watching && Array.isArray(watching.audios) && watching.audios.length > 1) openMenu("audio"); };
 $("pcSubs").onclick = () => { if (watching && watching.kind === "video") openMenu("subs"); };
+if ($("pcFx")) $("pcFx").onclick = () => { if (watching) openMenu("fx"); };
+if ($("pcMark")) $("pcMark").onclick = openAddBookmarkModal;
 if ($("pcAspect")) $("pcAspect").onclick = cycleAspectMode;
 if ($("pcShot")) $("pcShot").onclick = pcTakeScreenshot;
 $("pcSubFile").addEventListener("change", (event) => {
   const file = event.target && event.target.files && event.target.files[0];
   if (file) importLocalSubtitle(file);
+  event.target.value = "";
+});
+if ($("pcSubFile2")) $("pcSubFile2").addEventListener("change", (event) => {
+  const file = event.target && event.target.files && event.target.files[0];
+  if (file) importLocalSubtitle2(file);
   event.target.value = "";
 });
 $("watchLine").onclick = () => { if (canPickLine()) openMenu("line"); };
@@ -6322,8 +7242,10 @@ function startHoldSpeed(source, ptrId) {
   holdSpeed.ptrId = ptrId == null ? null : ptrId;
   holdSpeed.prevRate = v.playbackRate || 1;
   if (source === "ptr") holdSpeed.suppressClick = true;
-  v.playbackRate = 2;
-  pcOsdSticky("fwd", "2× 快进中");
+  const hr = getHoldRate();
+  try { v.preservesPitch = true; v.webkitPreservesPitch = true; } catch (_) {}
+  v.playbackRate = hr;
+  pcOsdSticky("fwd", rateLabel(hr) + " 快进中");
 }
 function stopHoldSpeed(source) {
   if (source && holdSpeed.source && holdSpeed.source !== source) return;
@@ -6474,9 +7396,18 @@ window.addEventListener("rootv-fullscreen", (event) => {
   v.volume = isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1;
   v.muted = lsGet("rootv.muted", "0") === "1";
 }
-for (const ev of ["play", "pause", "volumechange", "progress", "seeked", "ratechange", "durationchange"]) $("watchVideo").addEventListener(ev, () => { renderPc(); if (ev === "play" || ev === "pause") { pcNudgeVideoLayer(); renderMini(); pcActive(); pipSync(); pushNowPlaying(true); syncMediaSession(true); } else if (ev === "seeked" || ev === "ratechange" || ev === "durationchange") { pushNowPlaying(true); syncMediaSession(true); } });
+for (const ev of ["play", "pause", "volumechange", "progress", "seeked", "ratechange", "durationchange"]) $("watchVideo").addEventListener(ev, () => { renderPc(); if (ev === "seeked") renderPcSub2(); if (ev === "play" || ev === "pause") { pcNudgeVideoLayer(); renderMini(); pcActive(); pipSync(); pushNowPlaying(true); syncMediaSession(true); } else if (ev === "seeked" || ev === "ratechange" || ev === "durationchange") { pushNowPlaying(true); syncMediaSession(true); } });
 $("watchVideo").addEventListener("play", () => { if (watching && watching.stale) { watching.stale = false; seekRestart(pcPos(), "stale"); } });
-$("watchVideo").addEventListener("timeupdate", () => { renderPc(); renderMiniProgress(); checkAutoSkip(); });
+$("watchVideo").addEventListener("timeupdate", () => {
+  renderPc();
+  renderMiniProgress();
+  checkAutoSkip();
+  renderPcSub2();
+  if (watching && watching.seekable) {
+    const abNext = abLoopNext(pcPos(), pcAb.a, pcAb.b);
+    if (abNext != null) pcSeek(abNext, true);
+  }
+});
 // AirPlay 隔空播放可用性检测 (#18)
 let airplayAvailable = false;
 if ($("watchVideo")) {
@@ -6607,12 +7538,14 @@ async function controlDlna(action) {
 //   "player" 画面或进度条，"page" 页面上别的地方。
 // 回答动作的名字，不归播放器时 null。动作能不能做（有没有字幕、下一集、画中画）由调用的地方再看。
 const PC_KEY_ONCE = new Set(["play", "mute", "full", "pip", "subs", "parts", "big", "next", "prev", "help", "shot", "rateUp", "rateDown",
+  "bookmark", "abA", "abB", "abClear", "frameBack", "frameFwd",
   "pct0", "pct1", "pct2", "pct3", "pct4", "pct5", "pct6", "pct7", "pct8", "pct9"]);
 // 帮助里的那张表（「快捷键」）：键、做什么。
 const PC_KEY_HELP = [
   ["空格 / K", "暂停 / 继续"], ["← / →", "后退 / 前进 5 秒"], ["J / L", "后退 / 前进 10 秒"], ["↑ / ↓", "音量"],
   ["M", "静音"], ["F", "全屏"], ["Esc", "退出全屏 / 缩小"], ["P", "画中画"], ["C", "字幕"],
-  ["E", "选集"], ["T", "大窗 / 侧栏"], ["S", "截图"],
+  ["E", "选集"], ["T", "大窗 / 侧栏"], ["S", "截图"], ["B", "添加书签"],
+  ["[ / ] / \\", "复读起点 / 终点 / 清除"], [", / .", "逐帧后退 / 前进"],
   ["N / Shift+N", "下一集 / 上一集"], ["< / >", "速度"], ["0–9", "跳到 0%–90%"], ["?", "这张表"],
 ];
 function pcKeyAction(c) {
@@ -6639,6 +7572,12 @@ function pcKeyAction(c) {
   if (k === "e") return "parts";
   if (k === "t" && !c.shift) return "big";
   if (k === "s") return "shot";
+  if (k === "b") return "bookmark";
+  if (key === "[") return c.seekable ? "abA" : null;
+  if (key === "]") return c.seekable ? "abB" : null;
+  if (key === "\\") return "abClear";
+  if (key === ",") return c.seekable ? "frameBack" : null;
+  if (key === ".") return c.seekable ? "frameFwd" : null;
   if (k === "n") return c.shift ? "prev" : "next";
   if (key === "<" || key === ">") return c.vod ? (key === ">" ? "rateUp" : "rateDown") : null;
   if (/^[0-9]$/.test(key)) return c.seekable ? "pct" + key : null;
@@ -6671,6 +7610,9 @@ function pcCan(act) {
   if (act === "subs") return (!!subs.extName && subs.rawCues.length > 0) || !!(watching.subs && watching.subs.some((s) => s.ok));
   if (act === "parts") return !$("pcPartsBtn").hidden;
   if (act === "big") return !isM() && !pcIsFull() && !macPipOn;
+  if (act === "bookmark") return !!(watching && pcMediaKey());
+  if (act === "abA" || act === "abB" || act === "frameBack" || act === "frameFwd") return !!(watching && watching.seekable);
+  if (act === "abClear") return !!(watching && (pcAb.a != null || pcAb.b != null));
   // 剧集、分 P 的：只在集里换（第一集再往前不跳到上一台）；没有选集的直播台、视频是上一台 / 下一台。
   if (act === "next") return !$("pcNext").hidden || (!watching.parts && !$("watchNextCh").hidden);
   if (act === "prev") return !!prevPart() || pcStepUp() || (!watching.parts && !$("watchPrevCh").hidden);
@@ -6690,6 +7632,12 @@ function pcKeyRun(act) {
   else if (act === "parts") { if ($("pcParts").hidden) openParts(); else closeParts(); }
   else if (act === "big") pcSetBig(!$("pcwin").classList.contains("big"));
   else if (act === "shot") pcTakeScreenshot();
+  else if (act === "bookmark") openAddBookmarkModal();
+  else if (act === "abA") pcSetAbA();
+  else if (act === "abB") pcSetAbB();
+  else if (act === "abClear") pcClearAb();
+  else if (act === "frameBack") pcFrameStep(-1);
+  else if (act === "frameFwd") pcFrameStep(1);
   else if (act === "next") { if (!$("pcNext").hidden) $("pcNext").click(); else stepChannel(1); }
   else if (act === "prev") pcPrev();
   else if (act === "rateUp" || act === "rateDown") stepRate(act === "rateUp" ? 1 : -1);
@@ -6862,7 +7810,11 @@ function followOpen(answer, device, key, hls, reconnect) {
                _introSkipped: !!(reconnect && watching && watching._introSkipped),
                _outroTriggered: !!(reconnect && watching && watching._outroTriggered),
                parts: null, own: !!answer.own, quality: answer.quality || null, hls };
-  if (!reconnect) subsClear();
+  if (!reconnect) {
+    subsClear();
+    resetPcCombo7State();
+    applyVideoFx(loadVideoFx(), false);
+  }
   $("watchFollow").checked = true;
   watching.label = deviceName() + " · " + (data.now.name || answer.channel) + (answer.title && answer.title !== data.now.name ? " · " + answer.title : "");
   $("pcResume").hidden = true;
@@ -6948,7 +7900,20 @@ function openDirect(answer, ctx) {
   miniWho = "pc";
   $("watchFollow").checked = false;
   // 片库这些经中转放的也照上次选的速度（浏览器直接放的 VodPlayer / DashPlayer 自己设过了）。
-  if (!same && pcRateOk(player)) { const v = $("watchVideo"); v.defaultPlaybackRate = v.playbackRate = savedRate(); }
+  if (!same && pcRateOk(player)) { const v = $("watchVideo"); try { v.preservesPitch = true; v.webkitPreservesPitch = true; } catch (_) {} v.defaultPlaybackRate = v.playbackRate = savedRate(); }
+  if (!same && !ctx.seek && !ctx.reconnect) {
+    resetPcCombo7State();
+    applyVideoFx(loadVideoFx(), false);
+    loadPcChaptersAndBookmarks(watching);
+  }
+  if (pendingBookmarkSeek && watching && watching.seekable) {
+    const pbs = pendingBookmarkSeek;
+    if (!pbs.key || pbs.key === pcMediaKey(watching)) {
+      pendingBookmarkSeek = null;
+      const targetPos = Math.max(0, Number(pbs.position) || 0);
+      setTimeout(() => { if (watching && watching.seekable) pcSeek(targetPos, true); }, 600);
+    }
+  }
   const parts = answer.parts;
   const what = parts && parts.kind === "library"
     ? libWhere(parts) + ((parts.others || []).length && parts.label ? " · " + parts.label : "")
@@ -7009,7 +7974,9 @@ function stopWatch() {
   closeDocPip();
   closeCanvasPip();
   watching = null;
+  resetPcCombo7State();
   applyPcBright(1);
+  if ($("watchVideo")) $("watchVideo").style.filter = "";
   pushNowPlaying(true);
   syncMediaSession(true);
   pcPartsSig = "";
@@ -14821,7 +15788,111 @@ if ($("plSheetBody")) {
   });
 }
 
-const LIB_TABS = [["local", "我的片库", "lib"], ["pansou", "网盘找片", "search"], ["web", "网址片源", "link"], ["history", "历史", "hist"], ["calendar", "日历", "cal"], ["favs", "收藏", "star"], ["playlists", "片单", "list"], ["douban", "豆瓣", "star"]];
+const LIB_TABS = [["local", "我的片库", "lib"], ["pansou", "网盘找片", "search"], ["web", "网址片源", "link"], ["history", "历史", "hist"], ["calendar", "日历", "cal"], ["favs", "收藏", "star"], ["bookmarks", "书签", "bookmark"], ["playlists", "片单", "list"], ["douban", "豆瓣", "star"]];
+
+const bmState = { items: [], busy: false, error: "", at: 0 };
+const bmItemMap = new Map();
+function openBookmarks() {
+  renderBookmarks();
+  if (!bmState.items.length || Date.now() - bmState.at > 10000) loadBookmarks();
+}
+async function loadBookmarks() {
+  if (bmState.busy) return;
+  bmState.busy = true;
+  bmState.error = "";
+  renderBookmarks();
+  try {
+    const ans = await call("GET", "api/bookmarks");
+    bmState.busy = false;
+    if (!ans || !ans.ok) {
+      bmState.error = (ans && ans.error) || "加载书签失败";
+    } else {
+      bmState.items = Array.isArray(ans.items) ? ans.items : [];
+      bmState.at = Date.now();
+    }
+  } catch (err) {
+    bmState.busy = false;
+    if (err instanceof SignedOut) signedOut();
+    else bmState.error = "网络不通，请稍后重试";
+  }
+  if (route === "lib" && libTab === "bookmarks") renderBookmarks();
+}
+function renderBookmarks() {
+  const box = $("bmBox");
+  if (!box) return;
+  bmItemMap.clear();
+  const bar = `<div class="bm-bar"><p>跨平台时间轴书签（共 ${bmState.items.length} 条）</p><button type="button" class="btn sm" id="bmFresh">${ic("refresh", 15)}刷新</button></div>`;
+  let body = "";
+  if (bmState.busy && !bmState.items.length) {
+    body = `<div class="fav-empty"><p class="hint">正在加载书签…</p></div>`;
+  } else if (bmState.error && !bmState.items.length) {
+    body = `<div class="fav-empty"><b>加载失败</b>${esc(bmState.error)}</div>`;
+  } else if (!bmState.items.length) {
+    body = `<div class="fav-empty"><b>还没有书签</b>播放视频时点控制栏的书签按钮或按 B 键即可打点记录。</div>`;
+  } else {
+    body = `<div class="bm-list">` + bmState.items.map((bm) => {
+      bmItemMap.set(bm.id, bm);
+      const cover = bm.art ? `<img src="${esc(bm.art)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : art(bm.title || "书签", "w");
+      const meta = [bm.site || "", bm.duration ? "总长 " + clock(bm.duration) : ""].filter(Boolean).join(" · ");
+      return `<div class="bm-row">
+        <button type="button" class="bm-main" data-bm-play="${esc(bm.id)}">
+          <span class="bm-art">${cover}<span class="bm-time">${esc(clock(bm.position || 0))}</span></span>
+          <span class="bm-tx"><b>${esc(bm.title || bm.key || "视频")}</b>${bm.note ? `<span class="bm-note">${esc(bm.note)}</span>` : ""}${meta ? `<span class="bm-meta">${esc(meta)}</span>` : ""}</span>
+        </button>
+        <button type="button" class="btn sm bm-del" data-bm-del="${esc(bm.id)}" aria-label="删除书签">删除</button>
+      </div>`;
+    }).join("") + `</div>`;
+  }
+  box.innerHTML = bar + body;
+}
+if ($("bmBox")) {
+  $("bmBox").addEventListener("click", async (event) => {
+    if (event.target.closest("#bmFresh")) {
+      loadBookmarks();
+      return;
+    }
+    const delBtn = event.target.closest("[data-bm-del]");
+    if (delBtn) {
+      const id = delBtn.dataset.bmDel;
+      if (!id) return;
+      delBtn.disabled = true;
+      try {
+        const ans = await call("POST", "api/bookmarks/delete", { id });
+        if (!ans || !ans.ok) {
+          toast((ans && ans.error) || "删除失败", true);
+          delBtn.disabled = false;
+          return;
+        }
+        bmState.items = bmState.items.filter((x) => x.id !== id);
+        pcBookmarks = pcBookmarks.filter((x) => x.id !== id);
+        renderPcMarks();
+        renderBookmarks();
+        toast("已删除书签");
+      } catch (err) {
+        delBtn.disabled = false;
+        if (err instanceof SignedOut) signedOut();
+        else toast("删除失败", true);
+      }
+      return;
+    }
+    const playBtn = event.target.closest("[data-bm-play]");
+    if (playBtn) {
+      const bm = bmItemMap.get(playBtn.dataset.bmPlay);
+      if (!bm) return;
+      if (watching && pcMediaKey(watching) === bm.key && watching.seekable) {
+        pcSeek(Number(bm.position) || 0, true);
+        pcOsd("bookmark", "书签 " + clock(bm.position || 0));
+        return;
+      }
+      if (bm.play && typeof bm.play === "object") {
+        pendingBookmarkSeek = { key: bm.key, position: Number(bm.position) || 0 };
+        play(bm.play, PC, bm.title || "", bm.art || "");
+      } else {
+        toast("该书签没有可直接播放的链接", true);
+      }
+    }
+  });
+}
 
 // ---- 追更日历与桌面通知的纯函数 (#11) ----
 function calFilterItems(days, kind) {
@@ -14994,6 +16065,7 @@ function libNav() {
   libTab = cur;
   if (cur === "history") { renderHist(); loadHist(false); loadLibHist(false); }
   if (cur === "calendar") { openCalendar(); }
+  if (cur === "bookmarks") { openBookmarks(); }
   if (cur === "pansou") { openPanSou(); }
   if (cur === "favs") { openFavs(); }
   if (cur === "playlists") { openPlaylists(); }
