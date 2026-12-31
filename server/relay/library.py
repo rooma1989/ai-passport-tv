@@ -1600,6 +1600,41 @@ def _float(value) -> float:
     return number if math.isfinite(number) else 0.0
 
 
+CHAPTERS_MAX = 200
+CHAPTER_TITLE_MAX = 120
+
+
+def parse_chapters_json(data: bytes | str) -> list[dict]:
+    """ffprobe -v error -print_format json -show_chapters → [{title, start, end}]，按 start 升序，至多 200 章。"""
+    try:
+        found = json.loads(data)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(found, dict) or not isinstance(found.get("chapters"), list):
+        return []
+    parsed: list[tuple[float, float, str]] = []
+    for entry in found["chapters"]:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            start = float(entry.get("start_time"))
+            end = float(entry.get("end_time"))
+        except (TypeError, ValueError):
+            continue
+        if not (math.isfinite(start) and math.isfinite(end)) or start < 0.0 or end <= start:
+            continue
+        tags = entry.get("tags") if isinstance(entry.get("tags"), dict) else {}
+        raw_title = tags.get("title")
+        title = str(raw_title).strip()[:CHAPTER_TITLE_MAX] if isinstance(raw_title, str) else ""
+        parsed.append((start, end, title))
+    parsed.sort(key=lambda c: (c[0], c[1]))
+    parsed = parsed[:CHAPTERS_MAX]
+    return [
+        {"title": title or f"第 {idx} 章", "start": round(start, 3), "end": round(end, 3)}
+        for idx, (start, end, title) in enumerate(parsed, 1)
+    ]
+
+
 def parse_ffmpeg_dump(text: str) -> dict | None:
     """没有 ffprobe 时（电脑客户端下载的 ffmpeg 只有它自己）：`ffmpeg -i 地址` 在 stderr 里打的输入信息 → 和
     parse_probe_json 一样的 {dur, start, fmt, streams}；没有「Input #0」时 None。"""
@@ -2030,6 +2065,7 @@ class Library:
         self._probe_failed: dict[str, float] = {}
         self._color_failed: dict[str, float] = {}
         self._order_failed: dict[str, float] = {}
+        self._chapters: dict[str, tuple[int, int, list[dict]]] = {}
         self._read: dict[str, int] = {}
         # 每个文件最近一次从网盘读失败的时刻（time.monotonic）：小电视上一集「提前放完」时据此分清是断了还是放完了。
         self._drive_failed: dict[str, float] = {}
@@ -5343,6 +5379,45 @@ class Library:
         finally:
             self._preview_sem.release()
 
+    # ---- 章节提取（#1） ----
+
+    def chapters(self, iid: str) -> list[dict]:
+        """用 ffprobe 提取视频章节信息（按 (size, mtime) 缓存）；出错或无 ffprobe 时静默返回 []。"""
+        item = self.item(iid)
+        if item is None:
+            return []
+        size = int(item.get("size") or 0)
+        mtime = int(item.get("mtime") or 0)
+        with _LOCK:
+            cached = self._chapters.get(iid)
+            if cached is not None and cached[0] == size and cached[1] == mtime:
+                return [dict(c) for c in cached[2]]
+        probe_bin = _ffprobe_of(self.ffmpeg)
+        if not probe_bin:
+            return []
+        src = next((s for s in self._load_sources() if s["id"] == item.get("source")), None)
+        target: str | None = None
+        if src is not None and src.get("kind") == "local":
+            target = LocalFolder(src.get("path") or "").path_of(item.get("path") or "")
+        if not target:
+            if not self.secret or self.port is None:
+                return []
+            target = self.raw_url(iid, thumb=True)
+        from ..proxyenv import loopback_bypass
+        try:
+            done = subprocess.run(
+                [probe_bin, "-v", "error", "-print_format", "json", "-show_chapters", target],
+                capture_output=True, timeout=8.0, env=loopback_bypass(os.environ),
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
+        if done.returncode != 0:
+            return []
+        found = parse_chapters_json(done.stdout)
+        with _LOCK:
+            self._chapters[iid] = (size, mtime, found)
+        return [dict(c) for c in found]
+
     # ---- 媒体技术详情、重复检测与安全清理（#14） ----
 
     def details_view(self, iid: str) -> dict | None:
@@ -5957,6 +6032,7 @@ _ART = re.compile(r"^/api/library/art/([0-9a-f]{16})$")
 _EP_THUMB = re.compile(r"^/api/library/thumb/([0-9a-f]{16})$")
 _PREVIEW = re.compile(r"^/api/library/preview/([0-9a-f]{16})$")
 _DETAILS = re.compile(r"^/api/library/details/([0-9a-f]{16})$")
+_CHAPTERS = re.compile(r"^/api/library/chapters/([0-9a-f]{16})$")
 _CUSTOM_ART = re.compile(r"^/api/library/custom-art/(custom-[0-9a-f]{12}-(?:poster|backdrop)-\d{1,12}\.(?:jpg|png|webp))$")
 _SUBS = re.compile(r"^/api/library/subs/([0-9a-f]{16})/(\d{1,3})\.vtt$")
 _RAW = re.compile(r"^/api/library/raw/([0-9a-f]{16})$")
@@ -6050,6 +6126,11 @@ def get(handler, relay, caller, path: str) -> bool:
             handler._json({"ok": False, "error": "没有这个视频"}, 404)
         else:
             handler._json(detail)
+        return True
+    match = _CHAPTERS.match(path)
+    if match:
+        iid = match.group(1)
+        handler._json({"ok": True, "id": iid, "chapters": wired(relay).chapters(iid)})
         return True
     match = _PREVIEW.match(path)
     if match:

@@ -73,6 +73,7 @@ def seed(root: Path, users=("管理员",)) -> None:
         "feeds/1.json": '{"writeback": true}',
         "favorites/1.json": '{"user": 1, "settings": {"bili_sync": false}, "items": [{"id": "fav-1"}]}',
         "playlists/1.json": '{"user": 1, "playlists": [{"id": "pl_01020304", "name": "精选", "items": []}]}',
+        "bookmarks/1.json": '{"user": 1, "items": [{"id": "bm_01020304", "key": "bilibili:BV1x", "site": "bilibili", "title": "书签", "position": 12.5}]}',
         "cnplat/1.json": json.dumps({
             "user": 1,
             "sessions": {"youku": {"logged_in": True, "updated_at": 100, "cookie_count": 3}},
@@ -170,7 +171,7 @@ class ExportTests(unittest.TestCase):
                     "library.json", "library-index.json", "library-meta.json", "library-assign.json",
                     "library-custom-art.json", "library-art/douban-1.jpg", "library-custom-art/custom-1.jpg",
                     "pansou.json", "pc-progress.json", "live-plays.json",
-                    "dismissed-continue.json", "feeds/1.json", "favorites/1.json", "playlists/1.json", "cnplat/1.json",
+                    "dismissed-continue.json", "feeds/1.json", "favorites/1.json", "playlists/1.json", "bookmarks/1.json", "cnplat/1.json",
                     "websites/sites.json", "openlist/settings.json",
                     "devices/aaaaaaaaaaa1/channel-groups.json", backup.MANIFEST):
             self.assertIn(rel, found)
@@ -204,7 +205,7 @@ class ExportTests(unittest.TestCase):
         found = names(self.out / "b.zip")
         for rel in ("secrets/relay-key", "secrets/wifi-key", "secrets/openlist-admin", "secrets/bilibili/1.json",
                     "openlist/data/config.json", "openlist/data/data.db", "youtube/cookies.txt",
-                    "websites/cookies/youku.com.txt", "favorites/1.json", "playlists/1.json", "cnplat/1.json",
+                    "websites/cookies/youku.com.txt", "favorites/1.json", "playlists/1.json", "bookmarks/1.json", "cnplat/1.json",
                     "websites/sites.json", "library-assign.json", "library-custom-art.json",
                     "library-custom-art/custom-1.jpg", "dismissed-continue.json", "pansou.json"):
             self.assertIn(rel, found)
@@ -212,7 +213,7 @@ class ExportTests(unittest.TestCase):
             self.assertNotIn(rel, found)
         info = backup.summary(backup.inspect(self.out / "b.zip"), self.root)
         groups = {g["key"]: g for g in info["groups"]}
-        for key in ("favorites", "playlists", "cnplat", "websites"):
+        for key in ("favorites", "playlists", "bookmarks", "cnplat", "websites"):
             self.assertIn(key, groups)
             self.assertFalse(groups[key]["logins"])
         self.assertTrue(groups["cookies"]["logins"])
@@ -303,7 +304,7 @@ class InspectTests(unittest.TestCase):
             {"path": "websites/cookies/youku.com.txt", "size": 1, "sha256": digest}))
         self.assertRefused(self.bad, "不含登录信息")
         for bad_rel in ("cnplat/raw.txt", "cnplat/sub/1.json", "favorites/sub/1.json",
-                        "playlists/raw.txt", "playlists/sub/1.json", "library-custom-art/sub/a.jpg",
+                        "playlists/raw.txt", "playlists/sub/1.json", "bookmarks/raw.txt", "bookmarks/sub/1.json", "library-custom-art/sub/a.jpg",
                         "websites/cookies/sub/youku.com.txt", "websites/other.json"):
             rezip(self.good, self.bad, extra=[(zipfile.ZipInfo(bad_rel), data)])
             set_manifest(self.bad, lambda m, bad_rel=bad_rel: m["files"].append(
@@ -350,6 +351,7 @@ class RestoreTests(unittest.TestCase):
         (other / "pansou.json").write_text('{"base_url": "https://other.example", "mode": "pansou"}', encoding="utf-8")
         (other / "favorites" / "1.json").write_text('{"user": 1, "items": []}', encoding="utf-8")
         (other / "playlists" / "1.json").write_text('{"user": 1, "playlists": []}', encoding="utf-8")
+        (other / "bookmarks" / "1.json").write_text('{"user": 1, "items": []}', encoding="utf-8")
         (other / "library-custom-art.json").write_text('{"items": {}}', encoding="utf-8")
         (other / "library-custom-art" / "custom-1.jpg").write_text("old-custom", encoding="utf-8")
         (other / "cnplat" / "1.json").write_text('{"user": 1, "recent": []}', encoding="utf-8")
@@ -383,6 +385,7 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(json.loads((other / "pansou.json").read_text())["base_url"], "https://www.pansou1.com")
         self.assertEqual(json.loads((other / "favorites" / "1.json").read_text())["items"], [{"id": "fav-1"}])
         self.assertEqual(json.loads((other / "playlists" / "1.json").read_text())["playlists"][0]["id"], "pl_01020304")
+        self.assertEqual(json.loads((other / "bookmarks" / "1.json").read_text())["items"][0]["id"], "bm_01020304")
         self.assertEqual(json.loads((other / "library-custom-art.json").read_text()), {"items": {"lib1": "custom-1.jpg"}})
         self.assertEqual((other / "library-custom-art" / "custom-1.jpg").read_text(), "custom-jpeg")
         self.assertEqual(json.loads((other / "cnplat" / "1.json").read_text())["recent"][0]["site"], "youku")
@@ -401,9 +404,9 @@ class RestoreTests(unittest.TestCase):
         accounts.close()
         self.assertEqual(stat.S_IMODE((other / "secrets" / "relay-key").stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE((other / "websites" / "cookies" / "youku.com.txt").stat().st_mode), 0o600)
-        for fpath in ("playlists/1.json", "library-custom-art.json", "library-custom-art/custom-1.jpg"):
+        for fpath in ("playlists/1.json", "bookmarks/1.json", "library-custom-art.json", "library-custom-art/custom-1.jpg"):
             self.assertEqual(stat.S_IMODE((other / fpath).stat().st_mode), 0o600, fpath)
-        for folder in ("favorites", "playlists", "cnplat", "library-custom-art", "websites", "websites/cookies"):
+        for folder in ("favorites", "playlists", "bookmarks", "cnplat", "library-custom-art", "websites", "websites/cookies"):
             self.assertEqual(stat.S_IMODE((other / folder).stat().st_mode), 0o700, folder)
 
     def test_without_logins_keeps_this_machines_logins(self):
@@ -421,6 +424,7 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(json.loads((other / "pansou.json").read_text())["base_url"], "https://www.pansou1.com")
         self.assertEqual(json.loads((other / "favorites" / "1.json").read_text())["items"], [{"id": "fav-1"}])
         self.assertEqual(json.loads((other / "playlists" / "1.json").read_text())["playlists"][0]["id"], "pl_01020304")
+        self.assertEqual(json.loads((other / "bookmarks" / "1.json").read_text())["items"][0]["id"], "bm_01020304")
         self.assertEqual(json.loads((other / "library-custom-art.json").read_text()), {"items": {"lib1": "custom-1.jpg"}})
         self.assertEqual((other / "library-custom-art" / "custom-1.jpg").read_text(), "custom-jpeg")
         self.assertEqual(json.loads((other / "cnplat" / "1.json").read_text())["recent"][0]["site"], "youku")

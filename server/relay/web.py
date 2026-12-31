@@ -31,7 +31,7 @@ from ..tenancy.signup import SignUp
 from ..tenancy.tickets import Limited, LoginTickets
 from . import admin, bilisearch, console, epg, events, home, setup, stream, table, voice, voicecmds, \
     vod, watch as watch_pc, wifi as wifi_api, youtube as youtube_links
-from . import accountfeeds, bilidash, bilifav, bililogin, bilivod, cnplat, dlna, favorites, follows, pansou, playlists, static, updates, wallpaper, watchcal, websites, \
+from . import accountfeeds, bilidash, bilifav, bililogin, bilivod, bookmarks, cnplat, dlna, favorites, follows, pansou, playlists, static, subsearch, updates, wallpaper, watchcal, websites, \
     ytsearch, ytsettings, ytvod
 from . import libbrowse
 from . import library as library_api
@@ -336,6 +336,10 @@ class Relay:
         self.playlists = playlists.attach(self)
         # DLNA 客厅投屏（dlna.py）：只在自建 / 电脑客户端有。
         self.dlna = dlna.attach(self)
+        # 跨平台时间轴书签（bookmarks.py）：只在自建 / 电脑客户端有。
+        self.bookmarks = bookmarks.attach(self)
+        # 在线字幕检索（subsearch.py）：只在自建 / 电脑客户端有。
+        self.subsearch = subsearch.attach(self)
         # 网盘资源搜索与影视广场（pansou.py：默认 pansou1.com，支持切换 fish2018/pansou API）：只在自建 / 电脑客户端有。
         self.pansou = pansou.attach(self)
         # 优酷与腾讯视频（cnplat.py：统一检索/榜单 + 官方扫码登录持久化 + 原生内嵌播放）：只在自建 / 电脑客户端有。
@@ -3475,6 +3479,8 @@ def _manage_handler(relay: Relay):
                                  or favorites.get(self, relay, path)
                                  or playlists.get(self, relay, path)
                                  or dlna.get(self, relay, path)
+                                 or bookmarks.get(self, relay, path)
+                                 or subsearch.get(self, relay, path)
                                  or watchcal.get(self, relay, path)
                                  or pansou.get(self, relay, path)
                                  or cnplat.get(self, relay, path)
@@ -3761,6 +3767,8 @@ def _manage_handler(relay: Relay):
                                  or favorites.post(self, relay, path)
                                  or playlists.post(self, relay, path)
                                  or dlna.post(self, relay, path)
+                                 or bookmarks.post(self, relay, path)
+                                 or subsearch.post(self, relay, path)
                                  or pansou.post(self, relay, path)
                                  or cnplat.post(self, relay, path)):
                 return

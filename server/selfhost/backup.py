@@ -10,7 +10,7 @@
             library-custom-art/（自定义封面）、
             pansou.json（网盘搜索源设置）、pc-progress.json、live-plays.json、
             dismissed-continue.json（已忽略的继续观看）、feeds/（首页账号几排的设置）、
-            favorites/（本地收藏与同步设置）、playlists/（自定义播放列表）、
+            favorites/（本地收藏与同步设置）、playlists/（自定义播放列表）、bookmarks/（时间轴书签与观影笔记）、
             cnplat/（优酷/腾讯/爱奇艺/芒果 TV 观看记录与点赞，不含原始 cookies）、
             websites/sites.json（其他视频网站的代理设置）、openlist/settings.json（网盘组件停用了没有）
   登录信息  secrets/（relay-key、wifi-key、ytnode-key、openlist-admin、bilibili/、youtube-node.json；
@@ -97,7 +97,7 @@ BASE_FILES = (DB, "config.toml", "channels.txt", "channels.txt.meta.json", "chan
               "websites/sites.json", "openlist/settings.json")
 DB_SIDE = ("tv.db-wal", "tv.db-shm", "tv.db-journal")
 # 总带着的文件夹（只认里面一层的文件）。
-BASE_DIRS = ("library-art", "library-custom-art", "feeds", "favorites", "playlists", "cnplat")
+BASE_DIRS = ("library-art", "library-custom-art", "feeds", "favorites", "playlists", "bookmarks", "cnplat")
 DEVICE_FILE = "channel-groups.json"
 # 登录信息：整个文件夹（可以有下一层），减去这些。
 LOGIN_DIRS = ("secrets", "openlist/data")
@@ -127,6 +127,7 @@ GROUPS = (
     ("feeds", "首页「我的账号」几排的设置"),
     ("favorites", "本地收藏与收藏同步设置"),
     ("playlists", "自定义播放列表"),
+    ("bookmarks", "时间轴书签与观影笔记"),
     ("cnplat", "优酷、腾讯视频、爱奇艺、芒果 TV 的观看记录、点赞与登录状态"),
     ("websites", "其他视频网站的代理设置"),
     ("drive", "网盘组件的开关"),
@@ -182,6 +183,8 @@ def category(rel: str) -> tuple[str, bool] | None:
         return "favorites", False
     if len(parts) == 2 and parts[0] == "playlists" and parts[1].endswith(".json"):
         return "playlists", False
+    if len(parts) == 2 and parts[0] == "bookmarks" and parts[1].endswith(".json"):
+        return "bookmarks", False
     if len(parts) == 2 and parts[0] == "cnplat" and parts[1].endswith(".json"):
         return "cnplat", False
     if len(parts) == 3 and parts[0] == "devices" and _DEVICE.match(parts[1]) and parts[2] == DEVICE_FILE:
@@ -726,7 +729,7 @@ def apply_pending(root: Path, log=print, clock=time.time) -> dict | None:
                 for folder_path in (root / "websites", root / "websites" / "cookies"):
                     folder_path.mkdir(mode=0o700, exist_ok=True)
                     os.chmod(folder_path, 0o700)
-            elif rel.startswith(("favorites/", "playlists/", "cnplat/", "websites/", "library-custom-art/")):
+            elif rel.startswith(("favorites/", "playlists/", "bookmarks/", "cnplat/", "websites/", "library-custom-art/")):
                 folder_path = root / rel.split("/", 1)[0]
                 folder_path.mkdir(mode=0o700, exist_ok=True)
                 os.chmod(folder_path, 0o700)
