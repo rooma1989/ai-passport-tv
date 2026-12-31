@@ -39,6 +39,7 @@ from . import accountfeeds, bilidash, bilifav, bililogin, bilivod, bookmarks, cn
 from . import libbrowse
 from . import library as library_api
 from . import libdouban
+from . import localdrop
 from . import localsearch
 from . import detail
 from . import health
@@ -289,6 +290,8 @@ class Relay:
         self._home_lock = threading.Lock()
         # 序列化后的只读 JSON 响应 LRU 缓存（resp_cache.py）：键含用户、参数与源文件 mtime_ns。
         self.resp_cache = ResponseCache(max_entries=24)
+        # 本机拖放视频临时流（localdrop.py）：仅本机 loopback + 随机令牌按 Range 播放。
+        self.localdrop_store = localdrop.LocalDropStore(clock=clock)
         # 直播台的台标缓存（logos.py）：__main__ 建，存在数据目录的 logos/；没建时台标接口一律 404。
         self.logos = None
         # 直播台线路的后台自检和真画面封面（linecheck.py）：自建 / 电脑客户端由 __main__ 建，云端为 None。
@@ -3713,6 +3716,29 @@ def _manage_handler(relay: Relay):
                 return None
             return body if isinstance(body, dict) else None
 
+        def _serve_localdrop(self, path: str, head_only: bool = False) -> None:
+            if not localdrop.is_loopback_request(self):
+                localdrop.send_forbidden(self, head_only=head_only)
+                return
+            token = path[len(localdrop.STREAM_PREFIX):] if path.startswith(localdrop.STREAM_PREFIX) else ""
+            if not token or "/" in token or not relay.localdrop_store.serve_range(self, token, head_only=head_only):
+                if head_only:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                else:
+                    self._not_found()
+
+        def do_HEAD(self):
+            path = self._path()
+            if path.startswith(localdrop.STREAM_PREFIX):
+                self._serve_localdrop(path, head_only=True)
+                return
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_GET(self):
             try:
                 self._get()
@@ -3741,6 +3767,9 @@ def _manage_handler(relay: Relay):
 
         def _get(self):
             path = self._path()
+            if path.startswith(localdrop.STREAM_PREFIX):
+                self._serve_localdrop(path, head_only=False)
+                return
             if self._edition_off(path):
                 return
             if path == "/sw.js":
@@ -4250,6 +4279,25 @@ def _manage_handler(relay: Relay):
             if self._edition_off(path):
                 return
             if setup.post(self, relay, path):
+                return
+            if path == "/api/local/open-file":
+                if not localdrop.is_loopback_request(self):
+                    self._json({"ok": False, "error": "仅限本机访问"}, 403)
+                    return
+                caller = self._caller()
+                if caller is None or caller.role != "admin" or (relay.tenant and caller.user is None):
+                    self._not_found()
+                    return
+                body = self._body()
+                if body is None:
+                    self._json({"ok": False, "error": "请求格式不对"}, 400)
+                    return
+                try:
+                    info = relay.localdrop_store.register(body.get("path"))
+                except ValueError as error:
+                    self._json({"ok": False, "error": str(error)}, 400)
+                    return
+                self._json({"ok": True, **info})
                 return
             if relay.tenant and (console.post(self, relay, path) or library_api.admin_post(self, relay, path)
                                  or admin.post(self, relay, path)
