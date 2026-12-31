@@ -6,6 +6,14 @@
 
 ## 未发布
 
+## v0.5.2
+
+- **儿童模式与每日观影时长锁**（`server/relay/kids.py`、`server/selfhost/backup.py`、`console.*`、`tests/test_relay_kids_reminders.py`）。新增按用户隔离的 `kids.json`（原子 `0o600` 写入、PBKDF2-SHA256 200k 哈希加盐家长 PIN、5 次失败/300 秒 429 限流、跨天自动清零并纳入备份）；开启后按标签过滤内容并隐藏私密保险箱入口，到时自动暂停并弹出 `#kidsLockOverlay` 需家长 PIN 解锁。
+- **6 套主题强调色与 3 档卡片密度**（`server/relay/assets/console.*`、`tests/console_combo17_test.mjs`）。在「设置 → 通用」与 `⌘K` 面板新增 6 套强调色（珊瑚/海洋/翡翠/紫罗兰/琥珀/玫瑰）及紧凑/舒适/宽松三档网格密度，持久化至 `localStorage`。
+- **直播自动故障转移与节目单开播提醒**（`server/relay/reminders.py`、`server/relay/web.py`、`console.*`）。直播线路卡顿或报错时自动切换至未尝试的备用线路（最多一轮并提示）；新增 `reminders.json`（原子 `0o600` 写入、上限 64 条、自动清理过期并纳入备份），在 EPG 弹窗提供「开播提醒 / 取消提醒」，到点弹出可一键切台的 `#epgReminderToast` 与系统通知。
+- **手机遥控语音/文字推送搜索到电脑**（`server/relay/pcremote.py`、`server/relay/assets/remote.html`、`console.js`、`tests/remote_search_push_test.mjs`）。`pcremote` 新增 `search` 指令；手机遥控页新增基于 Web Speech API 的语音按钮 `#rVoiceBtn`（不支持时自动隐藏）与「推到电脑搜」按钮 `#rPushSearchBtn`，电脑端收到后自动打开搜索面板并填入关键词。
+- **本机拖放代理头兼容修复**（`server/relay/localdrop.py`）。信任 `server/front.py` 注入的 `X-Front-Local: 1`（同时校验对端与 `X-Real-IP` 均为回环地址且无 `X-Forwarded-For`），并返回 `/tv/api/local/stream/<token>` 播放地址（提交 `42653d9`）。
+
 ## v0.5.1
 
 - **macOS 悬浮迷你置顶窗（`⌘⇧M`）**（`macos/RooTVApp/MainWindowController.swift`、`AppDelegate.swift`、`console.css`、`console.js`）。支持一键切换 16:9 置顶悬浮迷你播放窗（跨桌面可见、四角 36pt 磁吸、保留主副字幕/弹幕/跳过浮标与紧凑控制条），菜单栏「遥控」「快捷操作」与 `⌘K` 命令面板均可触发。

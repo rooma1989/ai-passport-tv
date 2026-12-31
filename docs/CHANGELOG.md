@@ -6,6 +6,14 @@
 
 ## Unreleased
 
+## v0.5.2
+
+- **Kids Mode & daily watch-time lock** (`server/relay/kids.py`, `server/selfhost/backup.py`, `console.*`, `tests/test_relay_kids_reminders.py`). Added per-user `kids.json` (atomic `0o600` writes, PBKDF2-SHA256 200k-iteration salted parent PIN, 5-fail/300s HTTP 429 lockout, automatic midnight rollover, included in backups). Filters rendered lists by allowed tags, hides Privacy Vault entry points when enabled, tracks playback via heartbeats, and pauses with `#kidsLockOverlay` requiring the parent PIN when the daily limit is reached.
+- **Six accent colors & three card densities** (`server/relay/assets/console.*`, `tests/console_combo17_test.mjs`). Added six accent themes (`coral`, `ocean`, `emerald`, `violet`, `amber`, `rose`) and three grid densities (`compact`, `comfortable`, `spacious`) under Settings → General and the `Cmd+K` palette, persisted in `localStorage`.
+- **Live auto-failover & EPG program reminders** (`server/relay/reminders.py`, `server/relay/web.py`, `console.*`). Automatically tries alternate live lines on error/stall (single pass with toast notice). Added per-user `reminders.json` (atomic `0o600` writes, max 64 active, auto-pruned, included in backups) with add/cancel buttons in the guide popover and polling notifications (`#epgReminderToast` with one-click tune-in).
+- **Mobile remote voice & text search push** (`server/relay/pcremote.py`, `server/relay/assets/remote.html`, `console.js`, `tests/remote_search_push_test.mjs`). Added the `search` action to `PcRemoteBridge`; added a feature-guarded Web Speech API mic button (`#rVoiceBtn`) and one-tap Push Search button (`#rPushSearchBtn`) in `remote.html`, opening the desktop command palette prefilled with the pushed query.
+- **Localdrop front-proxy compatibility fix** (`server/relay/localdrop.py`). Accepts `X-Front-Local: 1` from `server/front.py` when both peer and `X-Real-IP` are loopback and `X-Forwarded-For` is absent, and returns `/tv/api/local/stream/<token>` (commit `42653d9`).
+
 ## v0.5.1
 
 - **macOS mini floating always-on-top player (`Cmd+Shift+M`)** (`macos/RooTVApp/MainWindowController.swift`, `AppDelegate.swift`, `console.css`, `console.js`). Toggles a 16:9 floating window visible across Spaces with 4-corner 36pt edge snapping while keeping primary/secondary subtitles, danmaku, skip pills, and compact controls usable; accessible from the Remote menu, status bar quick actions, and `Cmd+K` palette.
