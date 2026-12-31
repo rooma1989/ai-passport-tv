@@ -203,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func finishTermination() {
         guard !didReplyTerminate else { return }
         didReplyTerminate = true
+        mainWindowController.setPlaybackPreventSleep(false)
         unregisterGlobalHotKeys()
         teardownRemoteCommands()
         if let obs = wakeObserver {

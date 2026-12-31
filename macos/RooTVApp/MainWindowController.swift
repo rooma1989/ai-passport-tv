@@ -49,6 +49,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     var onNotify: ((_ id: String, _ title: String, _ body: String, _ route: String) -> Void)?
     private var lastBuiltInNowPlaying: NowPlayingInfo?
     private var currentLaunchMode: String = "native"
+    private var playbackSleepActivity: NSObjectProtocol?
 
     private static let macOSBridgeScript = """
     (function() {
@@ -198,6 +199,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        setPlaybackPreventSleep(false)
+    }
+
     // MARK: - Window Lifecycle
 
     func showAndFocus() {
@@ -232,6 +237,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         // Keep rootv-core running in the background when the user closes the window.
         sender.orderOut(nil)
         return false
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        setPlaybackPreventSleep(false)
     }
 
     func windowWillEnterFullScreen(_ notification: Notification) {
@@ -542,6 +551,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             if cnWindowController?.currentPlaybackSummary.active != true {
                 onNowPlayingChanged?(info)
             }
+        case "playbackSleep":
+            let active = (body["active"] as? Bool) ?? false
+            setPlaybackPreventSleep(active)
         case "notify":
             let id = (body["id"] as? String) ?? UUID().uuidString
             let title = (body["title"] as? String) ?? "RooTV 更新提醒"
@@ -623,7 +635,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         )
     }
 
+    func setPlaybackPreventSleep(_ active: Bool) {
+        if active {
+            guard playbackSleepActivity == nil else { return }
+            playbackSleepActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.idleDisplaySleepDisabled, .userInitiatedAllowingIdleSystemSleep],
+                reason: "RooTV video playback"
+            )
+        } else if let token = playbackSleepActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            playbackSleepActivity = nil
+        }
+    }
+
     func notifyBossKeyHide() {
+        setPlaybackPreventSleep(false)
         webView.evaluateJavaScript(
             "window.dispatchEvent(new CustomEvent('rootv-boss-hide'));",
             completionHandler: nil
@@ -631,6 +657,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     }
 
     func notifySystemLock() {
+        setPlaybackPreventSleep(false)
         if isConsoleLoaded {
             webView.evaluateJavaScript(
                 "window.dispatchEvent(new CustomEvent('rootv-system-lock')); window.dispatchEvent(new CustomEvent('rootv-boss-hide'));",
