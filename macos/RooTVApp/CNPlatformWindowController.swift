@@ -50,6 +50,9 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
     private let siteBadge = NSTextField(labelWithString: "腾讯视频")
     private let titleLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
+    private let nextEpButton = NSButton(title: "下一集", target: nil, action: nil)
+    private let danmakuButton = NSButton(title: "弹幕", target: nil, action: nil)
+    private let speedButton = NSButton(title: "1×", target: nil, action: nil)
     private let pinButton = NSButton(title: "置顶", target: nil, action: nil)
     private let pipButton = NSButton(title: "画中画", target: nil, action: nil)
     private let theaterButton = NSButton(title: "完整网页", target: nil, action: nil)
@@ -67,12 +70,17 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
     private var lastSyncedLoggedIn: Bool?
     private var siteBadgeLeadingConstraint: NSLayoutConstraint?
     private var reloadButtonLeadingConstraint: NSLayoutConstraint?
+    private var statusTrailingToQuickConstraint: NSLayoutConstraint?
+    private var statusTrailingToPinConstraint: NSLayoutConstraint?
     private var barHeightConstraint: NSLayoutConstraint?
     private var lastRequestedURL: URL?
     private var loadGeneration: Int = 0
     private var autoRetryCount: Int = 0
     private var isAutoRetrying: Bool = false
     private var hasWarmedCookieStore: Bool = false
+    private var preferredPlaybackRate: Double = 1.0
+    private var baseStatusText: String = ""
+    private var statusResetWorkItem: DispatchWorkItem?
     private var watchdogWorkItem: DispatchWorkItem?
     private var earlyTheaterWorkItem: DispatchWorkItem?
 
@@ -116,6 +124,8 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         "iqiyi": "爱奇艺",
         "mgtv": "芒果 TV",
     ]
+
+    private static let playbackSpeedCycle: [Double] = [1.0, 1.25, 1.5, 2.0, 0.75]
 
     private static let mediaBridgeScript = """
     (function() {
@@ -218,11 +228,130 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
           emitTelemetry(false);
         }, 120);
       }
+      window.__rootvCNPreferredRate = null;
       window.__rootvCNEmitTelemetry = function() { emitTelemetry(true); };
+      function isVisibleClickable(el) {
+        if (!el || !el.getBoundingClientRect) return false;
+        if (el.disabled || el.getAttribute("disabled") !== null) return false;
+        if (el.getAttribute("aria-disabled") === "true") return false;
+        var st = window.getComputedStyle(el);
+        if (!st || st.display === "none" || st.visibility === "hidden" || parseFloat(st.opacity || "1") <= 0.05) return false;
+        if (st.pointerEvents === "none") return false;
+        var r = el.getBoundingClientRect();
+        return r.width > 4 && r.height > 4;
+      }
+      function findVisibleBySelectors(selectors) {
+        for (var i = 0; i < selectors.length; i++) {
+          var list;
+          try { list = document.querySelectorAll(selectors[i]); } catch (_) { continue; }
+          for (var j = 0; j < list.length; j++) {
+            if (isVisibleClickable(list[j])) return list[j];
+          }
+        }
+        return null;
+      }
+      function findNextEpisodeButton() {
+        var selectors = [
+          '.txp_btn_next_u',
+          '.txp_btn_next',
+          '[data-role="txp-ui-next-btn"]',
+          '.kui-next-icon-0',
+          '.icon-next',
+          '[class*="next-icon"]',
+          '.iqp-btn-next',
+          '[data-player-hook="nextbtn"]',
+          '.mango-control-next',
+          '.m-player-next',
+          '[class*="btn-next"]'
+        ];
+        var el = findVisibleBySelectors(selectors);
+        if (el) return el;
+        var candidates = document.querySelectorAll('button, a, [role="button"]');
+        for (var i = 0; i < candidates.length; i++) {
+          var c = candidates[i];
+          if (!isVisibleClickable(c)) continue;
+          var aria = (c.getAttribute("aria-label") || "").trim();
+          var title = (c.getAttribute("title") || "").trim();
+          var text = (c.textContent || "").trim();
+          if (aria.indexOf("下一集") !== -1 || title.indexOf("下一集") !== -1 || text.indexOf("下一集") !== -1) {
+            return c;
+          }
+        }
+        return null;
+      }
+      function findDanmakuSwitch() {
+        var selectors = [
+          '.txp_barrage_switch',
+          '[data-role="txp-ui-barrage-switch"]',
+          '.barrage-switch',
+          '[class*="danmu"][class*="switch"]',
+          '.turn-on-danmu',
+          '.turn-off-danmu',
+          '.iqp-barrage-switch',
+          '[data-player-hook="barragebtn"]',
+          '.mango-danmu-switch',
+          '[class*="danmu"][class*="btn"]'
+        ];
+        var el = findVisibleBySelectors(selectors);
+        if (el) return el;
+        var candidates = document.querySelectorAll('button, a, [role="button"], [role="switch"], div[aria-label], span[aria-label], div[title], span[title]');
+        for (var i = 0; i < candidates.length; i++) {
+          var c = candidates[i];
+          var tag = (c.tagName || "").toUpperCase();
+          if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") continue;
+          if (!isVisibleClickable(c)) continue;
+          var aria = (c.getAttribute("aria-label") || "").trim();
+          var title = (c.getAttribute("title") || "").trim();
+          if (aria.indexOf("弹幕") !== -1 || title.indexOf("弹幕") !== -1) {
+            return c;
+          }
+        }
+        return null;
+      }
+      function applyPreferredRate(v) {
+        if (!v || typeof window.__rootvCNPreferredRate !== "number" || !isFinite(window.__rootvCNPreferredRate)) return;
+        var target = Math.max(0.5, Math.min(2.0, window.__rootvCNPreferredRate));
+        if (Math.abs((v.playbackRate || 1) - target) > 0.01) {
+          try { v.playbackRate = target; } catch (_) {}
+        }
+      }
       window.__rootvCNExec = function(cmd, payload) {
+        payload = payload || {};
+        if (cmd === "next_episode") {
+          var nextBtn = findNextEpisodeButton();
+          if (nextBtn) {
+            try { nextBtn.click(); } catch (_) {}
+            send({ action: "shortcut_feedback", kind: "next_episode", ok: true, message: "已切换下一集" });
+            return true;
+          }
+          send({ action: "shortcut_feedback", kind: "next_episode", ok: false, message: "未找到下一集按钮" });
+          return false;
+        }
+        if (cmd === "toggle_danmaku") {
+          var dmBtn = findDanmakuSwitch();
+          if (dmBtn) {
+            try { dmBtn.click(); } catch (_) {}
+            send({ action: "shortcut_feedback", kind: "danmaku", ok: true, message: "已切换弹幕" });
+            return true;
+          }
+          send({ action: "shortcut_feedback", kind: "danmaku", ok: false, message: "未找到弹幕开关" });
+          return false;
+        }
+        if (cmd === "rate") {
+          if (typeof payload.rate === "number" && isFinite(payload.rate)) {
+            var r = Math.max(0.5, Math.min(2.0, payload.rate));
+            window.__rootvCNPreferredRate = r;
+            var rv = getActiveVideo();
+            if (rv) {
+              try { rv.playbackRate = r; } catch (_) {}
+              scheduleTelemetry(true);
+            }
+            return true;
+          }
+          return false;
+        }
         var v = getActiveVideo();
         if (!v) return false;
-        payload = payload || {};
         try {
           if (cmd === "pause") { v.pause(); }
           else if (cmd === "resume") { var pr = v.play(); if (pr && pr.catch) pr.catch(function(){}); }
@@ -246,11 +375,6 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
           else if (cmd === "mute") {
             v.muted = (typeof payload.muted === "boolean") ? payload.muted : !v.muted;
           }
-          else if (cmd === "rate") {
-            if (typeof payload.rate === "number" && isFinite(payload.rate)) {
-              v.playbackRate = Math.max(0.5, Math.min(2.0, payload.rate));
-            }
-          }
           scheduleTelemetry(true);
           return true;
         } catch (_) {
@@ -260,12 +384,13 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
       if (window === window.top) {
         setInterval(function() { emitTelemetry(false); }, 1500);
       }
-      var telEvents = ["play", "pause", "seeked", "volumechange", "ratechange"];
+      var telEvents = ["play", "pause", "seeked", "volumechange", "ratechange", "loadedmetadata", "playing"];
       for (var ti = 0; ti < telEvents.length; ti++) {
         (function(evName) {
           document.addEventListener(evName, function(e) {
             if (e.target && e.target.tagName === "VIDEO") {
               if (evName === "play" || evName === "pause") kickVideoLayer(e.target);
+              if (evName === "loadedmetadata" || evName === "playing") applyPreferredRate(e.target);
               scheduleTelemetry(evName === "play" || evName === "pause" || evName === "seeked");
             }
           }, true);
@@ -445,7 +570,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         window.isMovableByWindowBackground = true
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = NSColor(srgbRed: 10.0 / 255.0, green: 10.0 / 255.0, blue: 14.0 / 255.0, alpha: 1.0)
-        window.minSize = NSSize(width: 820, height: 540)
+        window.minSize = NSSize(width: 960, height: 540)
         window.isReleasedWhenClosed = false
         window.center()
         window.setFrameAutosaveName("RooTVCNPlatformWindow")
@@ -487,48 +612,89 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         siteBadge.font = .systemFont(ofSize: 12, weight: .semibold)
         siteBadge.textColor = NSColor(srgbRed: 1.0, green: 0.45, blue: 0.25, alpha: 1.0)
         siteBadge.setContentHuggingPriority(.required, for: .horizontal)
+        siteBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
         siteBadge.translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
         titleLabel.textColor = .labelColor
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         statusLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        statusLabel.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        nextEpButton.bezelStyle = .rounded
+        nextEpButton.font = .systemFont(ofSize: 12, weight: .medium)
+        nextEpButton.target = self
+        nextEpButton.action = #selector(handleNextEpClick)
+        nextEpButton.toolTip = "切换到下一集"
+        nextEpButton.setContentHuggingPriority(.required, for: .horizontal)
+        nextEpButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        nextEpButton.translatesAutoresizingMaskIntoConstraints = false
+
+        danmakuButton.bezelStyle = .rounded
+        danmakuButton.font = .systemFont(ofSize: 12, weight: .medium)
+        danmakuButton.target = self
+        danmakuButton.action = #selector(handleDanmakuClick)
+        danmakuButton.toolTip = "开/关弹幕"
+        danmakuButton.setContentHuggingPriority(.required, for: .horizontal)
+        danmakuButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        danmakuButton.translatesAutoresizingMaskIntoConstraints = false
+
+        speedButton.bezelStyle = .rounded
+        speedButton.font = .systemFont(ofSize: 12, weight: .medium)
+        speedButton.target = self
+        speedButton.action = #selector(handleSpeedCycle)
+        speedButton.toolTip = "切换播放倍速（1×/1.25×/1.5×/2×/0.75×）"
+        speedButton.setContentHuggingPriority(.required, for: .horizontal)
+        speedButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        speedButton.translatesAutoresizingMaskIntoConstraints = false
 
         pinButton.bezelStyle = .rounded
         pinButton.font = .systemFont(ofSize: 12, weight: .medium)
         pinButton.target = self
         pinButton.action = #selector(handlePinToggle)
         pinButton.toolTip = "锁定窗口始终浮在所有应用最上层"
+        pinButton.setContentHuggingPriority(.required, for: .horizontal)
+        pinButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         pinButton.translatesAutoresizingMaskIntoConstraints = false
 
         pipButton.bezelStyle = .rounded
         pipButton.font = .systemFont(ofSize: 12, weight: .medium)
         pipButton.target = self
         pipButton.action = #selector(handlePipToggle)
+        pipButton.setContentHuggingPriority(.required, for: .horizontal)
+        pipButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         pipButton.translatesAutoresizingMaskIntoConstraints = false
 
         theaterButton.bezelStyle = .rounded
         theaterButton.font = .systemFont(ofSize: 12, weight: .medium)
         theaterButton.target = self
         theaterButton.action = #selector(handleTheaterToggle)
+        theaterButton.setContentHuggingPriority(.required, for: .horizontal)
+        theaterButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         theaterButton.translatesAutoresizingMaskIntoConstraints = false
 
         syncButton.bezelStyle = .rounded
         syncButton.font = .systemFont(ofSize: 12, weight: .medium)
         syncButton.target = self
         syncButton.action = #selector(handleSyncClick)
+        syncButton.setContentHuggingPriority(.required, for: .horizontal)
+        syncButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         syncButton.translatesAutoresizingMaskIntoConstraints = false
 
         favButton.bezelStyle = .rounded
         favButton.font = .systemFont(ofSize: 12, weight: .medium)
         favButton.target = self
         favButton.action = #selector(handleFavClick)
+        favButton.setContentHuggingPriority(.required, for: .horizontal)
+        favButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         favButton.translatesAutoresizingMaskIntoConstraints = false
 
         // PiP floating overlay bar (shown only while in native PiP mode)
@@ -562,7 +728,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         contentView.addSubview(webView)
         contentView.addSubview(pipOverlayBar)
 
-        for v in [backButton, forwardButton, reloadButton, siteBadge, titleLabel, statusLabel, pinButton, pipButton, theaterButton, favButton, syncButton] {
+        for v in [backButton, forwardButton, reloadButton, siteBadge, titleLabel, statusLabel, nextEpButton, danmakuButton, speedButton, pinButton, pipButton, theaterButton, favButton, syncButton] {
             bar.addSubview(v)
         }
 
@@ -570,6 +736,10 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         siteBadgeLeadingConstraint = badgeLead
         let reloadLead = reloadButton.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 76)
         reloadButtonLeadingConstraint = reloadLead
+        let statusTrailQuick = statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: nextEpButton.leadingAnchor, constant: -10)
+        statusTrailingToQuickConstraint = statusTrailQuick
+        let statusTrailPin = statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: pinButton.leadingAnchor, constant: -10)
+        statusTrailingToPinConstraint = statusTrailPin
         let barHeight = bar.heightAnchor.constraint(equalToConstant: 44)
         barHeightConstraint = barHeight
 
@@ -622,11 +792,11 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
 
             titleLabel.leadingAnchor.constraint(equalTo: siteBadge.trailingAnchor, constant: 8),
             titleLabel.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-            titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
+            titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 280),
 
-            statusLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 12),
+            statusLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 10),
             statusLabel.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: pinButton.leadingAnchor, constant: -10),
+            statusTrailQuick,
 
             syncButton.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -12),
             syncButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
@@ -642,6 +812,15 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
 
             pinButton.trailingAnchor.constraint(equalTo: pipButton.leadingAnchor, constant: -8),
             pinButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+
+            speedButton.trailingAnchor.constraint(equalTo: pinButton.leadingAnchor, constant: -6),
+            speedButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+
+            danmakuButton.trailingAnchor.constraint(equalTo: speedButton.leadingAnchor, constant: -6),
+            danmakuButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+
+            nextEpButton.trailingAnchor.constraint(equalTo: danmakuButton.leadingAnchor, constant: -6),
+            nextEpButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
         ])
     }
 
@@ -688,13 +867,15 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             paused: isLogin,
             position: 0.0,
             duration: 0.0,
-            rate: 1.0
+            rate: isLogin ? 1.0 : preferredPlaybackRate
         )
         window?.title = "小鼠电视 · \(label)" + (title.isEmpty ? "" : " - \(title)")
-        statusLabel.stringValue = isLogin ? "请在页面右上角点击登录并扫码，登录成功后会自动同步" : (theaterMode ? "纯净剧场模式 · 支持 VIP 1080P/4K" : "支持 VIP 1080P/4K 完整播放")
+        setBaseStatus(isLogin ? "请在页面右上角点击登录并扫码，登录成功后会自动同步" : (theaterMode ? "纯净剧场模式 · 支持 VIP 1080P/4K" : "支持 VIP 1080P/4K 完整播放"))
         favButton.isHidden = isLogin
         pipButton.isHidden = isLogin || !isWatchPage
         theaterButton.isHidden = isLogin || !isWatchPage
+        updateQuickControlsVisibility()
+        updateSpeedButtonUI(rate: preferredPlaybackRate)
         updatePinButtonUI()
         applyWindowLevel()
         updateChromeForTheaterMode()
@@ -734,6 +915,65 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         watchdogWorkItem = nil
         earlyTheaterWorkItem?.cancel()
         earlyTheaterWorkItem = nil
+        statusResetWorkItem?.cancel()
+        statusResetWorkItem = nil
+    }
+
+    private func setBaseStatus(_ text: String) {
+        statusResetWorkItem?.cancel()
+        statusResetWorkItem = nil
+        baseStatusText = text
+        statusLabel.stringValue = text
+    }
+
+    private func showTemporaryStatus(_ message: String, duration: TimeInterval = 3.0) {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if statusResetWorkItem == nil {
+            baseStatusText = statusLabel.stringValue
+        }
+        statusResetWorkItem?.cancel()
+        statusLabel.stringValue = trimmed
+        let restoreText = baseStatusText
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.statusResetWorkItem = nil
+            self.statusLabel.stringValue = restoreText
+        }
+        statusResetWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+
+    private static func formatPlaybackRate(_ rate: Double) -> String {
+        if abs(rate - 1.0) < 0.01 { return "1×" }
+        if abs(rate - 1.25) < 0.01 { return "1.25×" }
+        if abs(rate - 1.5) < 0.01 { return "1.5×" }
+        if abs(rate - 2.0) < 0.01 { return "2×" }
+        if abs(rate - 0.75) < 0.01 { return "0.75×" }
+        let trimmed = String(format: "%.2f", rate)
+            .replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
+        return "\(trimmed)×"
+    }
+
+    private func updateSpeedButtonUI(rate: Double) {
+        let clamped = max(0.5, min(2.0, rate))
+        speedButton.title = Self.formatPlaybackRate(clamped)
+        let isDefault = abs(clamped - 1.0) < 0.01
+        speedButton.contentTintColor = isDefault ? nil : NSColor(srgbRed: 1.0, green: 0.45, blue: 0.25, alpha: 1.0)
+    }
+
+    private func updateQuickControlsVisibility() {
+        let showQuick = !isLoginMode && !pipMode
+        nextEpButton.isHidden = !showQuick
+        danmakuButton.isHidden = !showQuick
+        speedButton.isHidden = !showQuick
+        if showQuick {
+            statusTrailingToPinConstraint?.isActive = false
+            statusTrailingToQuickConstraint?.isActive = true
+        } else {
+            statusTrailingToQuickConstraint?.isActive = false
+            statusTrailingToPinConstraint?.isActive = true
+        }
     }
 
     private func startLoad(_ url: URL, generation: Int) {
@@ -929,7 +1169,11 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             dispatchMediaExec(cmd: "mute", jsPayload: jsPayload)
         case "rate":
             guard let rate = Self.doubleValue(payload["rate"]) else { return }
-            dispatchMediaExec(cmd: "rate", jsPayload: ["rate": max(0.5, min(2.0, rate))])
+            let clamped = max(0.5, min(2.0, rate))
+            preferredPlaybackRate = clamped
+            updateSpeedButtonUI(rate: clamped)
+            currentPlaybackSummary.rate = clamped
+            dispatchMediaExec(cmd: "rate", jsPayload: ["rate": clamped])
         default:
             break
         }
@@ -988,12 +1232,13 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             win.setFrame(target, display: true, animate: animated)
             win.makeKeyAndOrderFront(nil)
             pipButton.title = "退出画中画"
+            updateQuickControlsVisibility()
         } else {
             pipMode = false
             pipOverlayBar.isHidden = true
             applyWindowLevel()
             win.collectionBehavior = [.fullScreenPrimary]
-            win.minSize = NSSize(width: 820, height: 540)
+            win.minSize = NSSize(width: 960, height: 540)
             setTrafficLightsHidden(false)
             let isFull = win.styleMask.contains(.fullScreen)
             setTopBarHidden(isFull && theaterMode && !isLoginMode)
@@ -1002,6 +1247,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
                 win.setFrame(restore, display: true, animate: animated)
             }
             pipButton.title = "画中画"
+            updateQuickControlsVisibility()
             updateChromeForTheaterMode()
         }
         webView.evaluateJavaScript("window.__rootvSetCNPipState && window.__rootvSetCNPipState(\(on ? "true" : "false"));", completionHandler: nil)
@@ -1036,6 +1282,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         reloadButtonLeadingConstraint?.constant = clean ? 76 : 136
         siteBadgeLeadingConstraint?.constant = clean ? 110 : 172
         theaterButton.title = clean ? "完整网页" : "纯净剧场"
+        updateQuickControlsVisibility()
     }
 
     private func applyTheaterMode() {
@@ -1272,13 +1519,37 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         }()
         guard let url = currentHTTPURL ?? lastRequestedURL else { return }
         lastRequestedURL = url
-        statusLabel.stringValue = "正在重新加载…"
+        setBaseStatus("正在重新加载…")
         startLoad(url, generation: loadGeneration)
+    }
+
+    @objc private func handleNextEpClick() {
+        dispatchMediaExec(cmd: "next_episode", jsPayload: [:])
+    }
+
+    @objc private func handleDanmakuClick() {
+        dispatchMediaExec(cmd: "toggle_danmaku", jsPayload: [:])
+    }
+
+    @objc private func handleSpeedCycle() {
+        let cycle = Self.playbackSpeedCycle
+        let current = preferredPlaybackRate
+        let nextRate: Double
+        if let idx = cycle.firstIndex(where: { abs($0 - current) < 0.01 }) {
+            nextRate = cycle[(idx + 1) % cycle.count]
+        } else {
+            nextRate = cycle[0]
+        }
+        preferredPlaybackRate = nextRate
+        updateSpeedButtonUI(rate: nextRate)
+        currentPlaybackSummary.rate = nextRate
+        dispatchMediaExec(cmd: "rate", jsPayload: ["rate": nextRate])
+        showTemporaryStatus("播放倍速 \(Self.formatPlaybackRate(nextRate))")
     }
 
     @objc private func handleTheaterToggle() {
         theaterMode.toggle()
-        statusLabel.stringValue = theaterMode ? "纯净剧场模式 · 支持 VIP 1080P/4K" : "完整网页模式 · 可查看评论/登录"
+        setBaseStatus(theaterMode ? "纯净剧场模式 · 支持 VIP 1080P/4K" : "完整网页模式 · 可查看评论/登录")
         applyTheaterMode()
     }
 
@@ -1323,6 +1594,11 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             if pipMode, let ev = NSApp.currentEvent {
                 window?.performDrag(with: ev)
             }
+        case "shortcut_feedback":
+            guard !isLoginMode, window?.isVisible == true else { return }
+            if let message = body["message"] as? String {
+                showTemporaryStatus(message)
+            }
         case "telemetry":
             guard !isLoginMode, window?.isVisible == true else { return }
             let paused = (body["paused"] as? Bool) ?? false
@@ -1330,7 +1606,11 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             let duration = Self.doubleValue(body["duration"]) ?? 0.0
             let volume = max(0.0, min(100.0, Self.doubleValue(body["volume"]) ?? 100.0))
             let muted = (body["muted"] as? Bool) ?? false
-            let rate = max(0.5, min(2.0, Self.doubleValue(body["rate"]) ?? 1.0))
+            let rawRate = Self.doubleValue(body["rate"])
+            let rate = max(0.5, min(2.0, rawRate ?? 1.0))
+            if rawRate != nil {
+                updateSpeedButtonUI(rate: rate)
+            }
             let isFull = (window?.styleMask.contains(.fullScreen) == true) || ((body["fullscreen"] as? Bool) ?? false)
             let isPip = pipMode || ((body["pip"] as? Bool) ?? false)
             let currentHTTPURL: String? = {
@@ -1551,6 +1831,9 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             }
         }
         applyTheaterMode()
+        if !isLoginMode && abs(preferredPlaybackRate - 1.0) > 0.01 {
+            dispatchMediaExec(cmd: "rate", jsPayload: ["rate": preferredPlaybackRate])
+        }
         syncCookies(for: currentSite)
     }
 
