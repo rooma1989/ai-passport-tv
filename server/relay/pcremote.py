@@ -20,7 +20,7 @@ MAX_COMMANDS = 32
 ALLOWED_ACTIONS = frozenset({
     "play", "open_cn", "pause", "resume", "toggle", "seek", "next", "previous",
     "ch_up", "ch_down", "volume", "stop", "fullscreen", "big", "pip", "pin", "mute", "rate",
-    "queue_add", "queue_play",
+    "queue_add", "queue_play", "search",
 })
 
 
@@ -225,6 +225,12 @@ class PcRemoteBridge:
         if not isinstance(action, str) or action not in ALLOWED_ACTIONS:
             return {"ok": False, "error": "不支持的操作"}
         clean_payload = dict(payload) if isinstance(payload, dict) else {}
+        if action == "search":
+            query = _str(clean_payload.get("query"), 120)
+            if not query:
+                return {"ok": False, "error": "搜索词不能为空"}
+            auto_play = bool(clean_payload.get("auto_play")) if "auto_play" in clean_payload else False
+            clean_payload = {"query": query, "auto_play": auto_play}
         now = float(self._clock())
         with self._cond:
             bucket = self._entries.get(user_key) or {}

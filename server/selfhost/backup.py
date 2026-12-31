@@ -13,6 +13,7 @@
             favorites/（本地收藏与同步设置）、playlists/（自定义播放列表）、bookmarks/（时间轴书签与观影笔记）、
             watch-rules/（网盘自动追更规则）、vault/（私密片库保险箱哈希与隐藏列表）、
             companion.json（ESP32 小电视伴侣与番茄钟设置）、
+            kids.json（儿童模式与每日观影时长设置）、reminders.json（直播节目单开播提醒）、
             cnplat/（优酷/腾讯/爱奇艺/芒果 TV 观看记录与点赞，不含原始 cookies）、
             websites/sites.json（其他视频网站的代理设置）、openlist/settings.json（网盘组件停用了没有）
   登录信息  secrets/（relay-key、wifi-key、ytnode-key、openlist-admin、bilibili/、youtube-node.json；
@@ -96,7 +97,7 @@ BASE_FILES = (DB, "config.toml", "channels.txt", "channels.txt.meta.json", "chan
               "library.json", "library-index.json", "library-meta.json", "library-assign.json",
               "library-custom-art.json", "smart-collections.json",
               "pansou.json", "pc-progress.json", "live-plays.json", "dismissed-continue.json",
-              "companion.json",
+              "companion.json", "kids.json", "reminders.json",
               "websites/sites.json", "openlist/settings.json")
 DB_SIDE = ("tv.db-wal", "tv.db-shm", "tv.db-journal")
 # 总带着的文件夹（只认里面一层的文件）。
@@ -134,6 +135,8 @@ GROUPS = (
     ("watchrules", "网盘自动追更规则"),
     ("vault", "私密片库保险箱（仅含加盐哈希与隐藏列表，不含明文 PIN）"),
     ("companion", "ESP32 小电视伴侣与番茄钟设置"),
+    ("kids", "儿童模式与每日观影时长设置"),
+    ("reminders", "直播节目单开播提醒"),
     ("cnplat", "优酷、腾讯视频、爱奇艺、芒果 TV 的观看记录、点赞与登录状态"),
     ("websites", "其他视频网站的代理设置"),
     ("drive", "网盘组件的开关"),
@@ -179,6 +182,10 @@ def category(rel: str) -> tuple[str, bool] | None:
         return "progress", False
     if rel == "companion.json":
         return "companion", False
+    if rel == "kids.json":
+        return "kids", False
+    if rel == "reminders.json":
+        return "reminders", False
     if rel == "websites/sites.json":
         return "websites", False
     if rel == "openlist/settings.json":

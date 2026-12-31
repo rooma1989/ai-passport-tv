@@ -47,6 +47,8 @@ from . import pcremote
 from . import platlive
 from .resp_cache import ResponseCache
 from .companion import CompanionStore
+from .kids import KidsStore
+from .reminders import ReminderStore
 from .vault import VaultError, VaultStore
 from .watchparty import WatchPartyHub
 from .bilibili import EPISODE_MEMBER_HINT, PC_QUALITY, PC_QUALITY_VIP, REFERER as BILIBILI_REFERER, \
@@ -365,6 +367,8 @@ class Relay:
         _state_dir = Path(accounts.path).parent if (selfhost is not None and accounts is not None) else None
         self.vault = VaultStore(_state_dir) if (_state_dir is not None and VaultStore is not None) else None
         self.companion = CompanionStore(_state_dir, clock=clock) if _state_dir is not None else None
+        self.kids = KidsStore(_state_dir, clock=clock) if _state_dir is not None else None
+        self.reminders = ReminderStore(_state_dir, clock=clock) if _state_dir is not None else None
         self.watchparty = WatchPartyHub() if WatchPartyHub is not None else None
         # 电脑版首页大图后面的壁纸（wallpaper.py，GitHub 上的 dharmx/walls，中转下载、存在数据目录的 wallpapers/）：
         # 只在自建 / 电脑客户端有，云端为 None。第一次有人要壁纸时才开始取。
@@ -4004,6 +4008,10 @@ def _manage_handler(relay: Relay):
                     pc_now=_companion_pc_now(relay, caller),
                     device_summary=_companion_device_summary(relay, caller),
                 ))
+            elif path == "/api/kids/status" and relay.kids is not None and not caller.guest:
+                self._json(relay.kids.status(_pc_user_key(caller)))
+            elif path == "/api/epg/reminders" and relay.reminders is not None and not caller.guest:
+                self._json(relay.reminders.list_all(_pc_user_key(caller)))
             elif path == "/api/health/summary" and not caller.guest:
                 _state_dir = None
                 if relay.accounts is not None and getattr(relay.accounts, "path", None):
@@ -4559,6 +4567,48 @@ def _manage_handler(relay: Relay):
                         index=body.get("index"),
                     )
                     self._json(ans, 200 if ans.get("ok") else 400)
+                    return
+            if path.startswith("/api/kids/") and relay.kids is not None and not caller.guest:
+                uid = _pc_user_key(caller)
+                if path == "/api/kids/config":
+                    data, status = relay.kids.configure(
+                        uid,
+                        enabled=body["enabled"] if "enabled" in body else None,
+                        daily_limit_min=body["daily_limit_min"] if "daily_limit_min" in body else None,
+                        allowed_tags=body["allowed_tags"] if "allowed_tags" in body else None,
+                        pin=body.get("pin"),
+                        new_pin=body["new_pin"] if "new_pin" in body else None,
+                    )
+                    self._json(data, status)
+                    return
+                if path == "/api/kids/heartbeat":
+                    self._json(relay.kids.heartbeat(uid, body.get("delta_sec", 0)))
+                    return
+                if path == "/api/kids/reset-today":
+                    data, status = relay.kids.reset_today(uid, pin=body.get("pin"))
+                    self._json(data, status)
+                    return
+            if path.startswith("/api/epg/reminders/") and relay.reminders is not None and not caller.guest:
+                uid = _pc_user_key(caller)
+                if path == "/api/epg/reminders/add":
+                    ans = relay.reminders.add(
+                        uid,
+                        channel_id=body.get("channel_id"),
+                        channel_name=body.get("channel_name", ""),
+                        title=body.get("title"),
+                        start=body.get("start"),
+                        end=body.get("end"),
+                        lead_min=body.get("lead_min", 3),
+                    )
+                    self._json(ans, 200 if ans.get("ok") else 400)
+                    return
+                if path == "/api/epg/reminders/delete":
+                    ans = relay.reminders.delete(uid, body.get("id"))
+                    self._json(ans, 200 if ans.get("ok") else 404)
+                    return
+                if path == "/api/epg/reminders/ack":
+                    ans = relay.reminders.ack(uid, body.get("id"))
+                    self._json(ans, 200 if ans.get("ok") else 404)
                     return
             device = body.get("device")
             if device is not None and device != "" and not isinstance(device, str):
