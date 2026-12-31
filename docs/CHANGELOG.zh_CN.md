@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.5.3
+
+- **纯音频 / 播客模式**（`server/relay/assets/console.*`、`tests/console_combo18_test.mjs`）。在 `#pcFx` 视听菜单与 `⌘K` 面板新增「纯音频 / 播客模式」，显示毛玻璃封面与黑胶动画覆盖层 `#pcAudioCover`（节能模式自动关闭模糊与旋转，零默认 `<video>` 变换），记忆于 `localStorage["rootv.audioOnly"]`。
+- **A-B 片段导出 MP4 / GIF**（`server/relay/clipper.py`、`server/relay/web.py`、`console.*`、`tests/test_relay_pinyin_clipper.py`）。新增基于本地 `ffmpeg` 列表参数的单并发片段导出管理器（1–30 秒、2 小时过期、上限 16 个、`0o700`/`0o600` 权限）；严格仅允许从本机片库条目或本机拖放令牌导出（拒绝任意路径与外链）。
+- **片库自定义标签、1–5 星评分与批量已看**（`server/relay/libtags.py`、`server/relay/collections.py`、`server/selfhost/backup.py`、`console.*`、`tests/test_relay_libtags.py`）。新增 `lib-tags.json`（原子 `0o600` 写入、纳入备份并联动智能合集 `tag`/`min_user_rating` 筛选与缓存失效）；片库详情新增星级与标签编辑，工具栏新增「批量已看 / 批量未看」。
+- **纯标准库拼音首字母搜索、历史单条删除与画质筛选**（`server/relay/pinyin.py`、`server/relay/localsearch.py`、`console.*`）。内置 GB2312 一级汉字边界映射与常用二级/繁体影视字表，聚合搜索支持 `lldq2`/`hnws` 等拼音首字母匹配（排在原文匹配之后）；搜索历史支持单条 `×` 删除，结果栏新增 `全部 / 4K / 1080p / HDR / 杜比` 筛选。
+
 ## v0.5.2
 
 - **儿童模式与每日观影时长锁**（`server/relay/kids.py`、`server/selfhost/backup.py`、`console.*`、`tests/test_relay_kids_reminders.py`）。新增按用户隔离的 `kids.json`（原子 `0o600` 写入、PBKDF2-SHA256 200k 哈希加盐家长 PIN、5 次失败/300 秒 429 限流、跨天自动清零并纳入备份）；开启后按标签过滤内容并隐藏私密保险箱入口，到时自动暂停并弹出 `#kidsLockOverlay` 需家长 PIN 解锁。

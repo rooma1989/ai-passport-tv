@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.5.3
+
+- **Audio / podcast-only mode** (`server/relay/assets/console.*`, `tests/console_combo18_test.mjs`). Added a toggle inside the `#pcFx` menu and `Cmd+K` palette showing a frosted vinyl artwork overlay (`#pcAudioCover`, disabling blur/animation in power-save mode, zero default `<video>` transforms), persisted in `localStorage["rootv.audioOnly"]`.
+- **A-B clip MP4 / GIF export** (`server/relay/clipper.py`, `server/relay/web.py`, `console.*`, `tests/test_relay_pinyin_clipper.py`). Added a single-concurrency local `ffmpeg` clip exporter using safe list arguments (1–30s range, 2h TTL, max 16 files, `0o700`/`0o600` permissions). Strictly accepts only local library IDs or localdrop tokens (never arbitrary paths or URLs).
+- **Library custom tags, 1–5 star ratings & batch watched** (`server/relay/libtags.py`, `server/relay/collections.py`, `server/selfhost/backup.py`, `console.*`, `tests/test_relay_libtags.py`). Added per-user `lib-tags.json` (atomic `0o600` writes, included in backups, integrated with smart collection `tag`/`min_user_rating` rules and response cache keys), inline star/tag controls in library detail, and batch watched/unwatched toolbar actions.
+- **Pure-stdlib pinyin initial search, history delete & quality chips** (`server/relay/pinyin.py`, `server/relay/localsearch.py`, `console.*`). Added GB2312 Level-1 boundary mapping plus curated Level-2/Traditional overrides for local search pinyin initials (ranked below direct text matches), per-chip search history removal, and `All / 4K / 1080p / HDR / Dolby` result filter chips.
+
 ## v0.5.2
 
 - **Kids Mode & daily watch-time lock** (`server/relay/kids.py`, `server/selfhost/backup.py`, `console.*`, `tests/test_relay_kids_reminders.py`). Added per-user `kids.json` (atomic `0o600` writes, PBKDF2-SHA256 200k-iteration salted parent PIN, 5-fail/300s HTTP 429 lockout, automatic midnight rollover, included in backups). Filters rendered lists by allowed tags, hides Privacy Vault entry points when enabled, tracks playback via heartbeats, and pauses with `#kidsLockOverlay` requiring the parent PIN when the daily limit is reached.
