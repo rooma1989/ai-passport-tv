@@ -3485,6 +3485,41 @@ def _manage_handler(relay: Relay):
             raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             body = raw
             out_headers = dict(headers) if headers else {}
+
+            def _merge_vary(target: dict) -> None:
+                vary_key = next((k for k in target if k.lower() == "vary"), None)
+                if vary_key is None:
+                    target["Vary"] = "Accept-Encoding"
+                else:
+                    parts = [p.strip() for p in str(target[vary_key]).split(",") if p.strip()]
+                    if not any(p.lower() == "accept-encoding" for p in parts):
+                        parts.append("Accept-Encoding")
+                    target[vary_key] = ", ".join(parts)
+
+            if (self.command == "GET" and code == 200 and len(raw) >= 2048
+                    and not any(k.lower() == "etag" for k in out_headers)):
+                etag = f'W/"{hashlib.sha256(raw).hexdigest()[:16]}"'
+                out_headers["ETag"] = etag
+                if static._matches(self.headers.get("If-None-Match"), etag):
+                    _merge_vary(out_headers)
+                    cache_key = next((k for k in out_headers if k.lower() == "cache-control"), None)
+                    vary_key = next((k for k in out_headers if k.lower() == "vary"), None)
+                    self.send_response(304)
+                    self.send_header("Cache-Control", out_headers[cache_key] if cache_key is not None else "no-store")
+                    self.send_header("Referrer-Policy", "no-referrer")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("ETag", etag)
+                    self.send_header("Vary", out_headers[vary_key])
+                    skip = {
+                        "cache-control", "referrer-policy", "x-content-type-options",
+                        "etag", "vary", "content-encoding", "content-length", "content-type",
+                    }
+                    for name, value in out_headers.items():
+                        if name.lower() not in skip:
+                            self.send_header(name, value)
+                    self.end_headers()
+                    return
+
             if (len(raw) >= 2048
                     and not any(k.lower() == "content-encoding" for k in out_headers)
                     and static.accepts_gzip(self.headers.get("Accept-Encoding"))):
@@ -3492,14 +3527,7 @@ def _manage_handler(relay: Relay):
                 if len(gz) < len(raw):
                     body = gz
                     out_headers["Content-Encoding"] = "gzip"
-                    vary_key = next((k for k in out_headers if k.lower() == "vary"), None)
-                    if vary_key is None:
-                        out_headers["Vary"] = "Accept-Encoding"
-                    else:
-                        parts = [p.strip() for p in str(out_headers[vary_key]).split(",") if p.strip()]
-                        if not any(p.lower() == "accept-encoding" for p in parts):
-                            parts.append("Accept-Encoding")
-                        out_headers[vary_key] = ", ".join(parts)
+                    _merge_vary(out_headers)
             self._send(code, body, "application/json; charset=utf-8", out_headers)
 
         def _is_local_loopback(self) -> bool:
