@@ -342,6 +342,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let remoteMenuItem = NSMenuItem()
         mainMenu.addItem(remoteMenuItem)
         let remoteMenu = NSMenu(title: "遥控")
+        remoteMenu.addItem(withTitle: "全局命令面板…", action: #selector(openCommandPalette(_:)), keyEquivalent: "k")
+        remoteMenu.addItem(.separator())
+        remoteMenu.addItem(withTitle: "继续观看", action: #selector(quickContinue(_:)), keyEquivalent: "")
+        remoteMenu.addItem(withTitle: "切换客厅 TV 模式", action: #selector(quickToggleTvMode(_:)), keyEquivalent: "")
+        remoteMenu.addItem(withTitle: "锁定私密保险箱", action: #selector(quickLockVault(_:)), keyEquivalent: "")
+        remoteMenu.addItem(withTitle: "小电视伴侣 / 番茄钟", action: #selector(quickOpenCompanion(_:)), keyEquivalent: "")
+        remoteMenu.addItem(.separator())
         let qrItem = NSMenuItem(title: "手机遥控二维码…", action: #selector(openPhoneQR(_:)), keyEquivalent: "R")
         qrItem.keyEquivalentModifierMask = [.command, .shift]
         remoteMenu.addItem(qrItem)
@@ -408,6 +415,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         menu.addItem(.separator())
         menu.addItem(withTitle: "打开小鼠电视原生窗口", action: #selector(openMainWindow(_:)), keyEquivalent: "")
+        let trayQuickItem = NSMenuItem(title: "快捷操作", action: nil, keyEquivalent: "")
+        let trayQuickSubmenu = NSMenu(title: "快捷操作")
+        trayQuickSubmenu.addItem(withTitle: "全局命令面板…", action: #selector(openCommandPalette(_:)), keyEquivalent: "")
+        trayQuickSubmenu.addItem(.separator())
+        trayQuickSubmenu.addItem(withTitle: "继续观看", action: #selector(quickContinue(_:)), keyEquivalent: "")
+        trayQuickSubmenu.addItem(withTitle: "切换客厅 TV 模式", action: #selector(quickToggleTvMode(_:)), keyEquivalent: "")
+        trayQuickSubmenu.addItem(withTitle: "锁定私密保险箱", action: #selector(quickLockVault(_:)), keyEquivalent: "")
+        trayQuickSubmenu.addItem(withTitle: "小电视伴侣 / 番茄钟", action: #selector(quickOpenCompanion(_:)), keyEquivalent: "")
+        trayQuickItem.submenu = trayQuickSubmenu
+        menu.addItem(trayQuickItem)
         idleToggleHintItem.keyEquivalentModifierMask = [.command, .shift]
         menu.addItem(idleToggleHintItem)
         bossKeyItem.keyEquivalentModifierMask = [.command, .shift]
@@ -946,6 +963,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     @objc private func zoomOut(_ sender: Any?) {
         mainWindowController.zoomOut()
+    }
+
+    @objc private func openCommandPalette(_ sender: Any?) {
+        if !mainWindowController.isConsoleLoaded {
+            attemptLoadConsoleLink()
+        }
+        mainWindowController.openCommandPalette()
+    }
+
+    @objc private func quickContinue(_ sender: Any?) {
+        mainWindowController.showAndFocus()
+        if !mainWindowController.isConsoleLoaded {
+            attemptLoadConsoleLink()
+        }
+        mainWindowController.navigateToRoute("#/action/continue")
+    }
+
+    @objc private func quickToggleTvMode(_ sender: Any?) {
+        mainWindowController.showAndFocus()
+        if !mainWindowController.isConsoleLoaded {
+            attemptLoadConsoleLink()
+        }
+        mainWindowController.navigateToRoute("#/action/tv-mode")
+    }
+
+    @objc private func quickLockVault(_ sender: Any?) {
+        guard mainWindowController.isConsoleLoaded else { return }
+        mainWindowController.navigateToRoute("#/action/vault-lock")
+    }
+
+    @objc private func quickOpenCompanion(_ sender: Any?) {
+        mainWindowController.showAndFocus()
+        if !mainWindowController.isConsoleLoaded {
+            attemptLoadConsoleLink()
+        }
+        mainWindowController.navigateToRoute("#/devices")
     }
 
     @objc private func openPhoneQR(_ sender: Any?) {

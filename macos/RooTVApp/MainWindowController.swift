@@ -31,6 +31,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     private var hasLoadedConsole = false
     private var hasFinishedConsoleLoad = false
     private var pendingRoute: String?
+    private var pendingCommandPalette = false
     private var currentConsoleURL: URL?
     private var sniffWindowController: WebSniffWindowController?
     private var cnWindowController: CNPlatformWindowController?
@@ -635,6 +636,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         }
     }
 
+    func openCommandPalette() {
+        showAndFocus()
+        if !isConsoleLoaded || !hasFinishedConsoleLoad || webView.isLoading {
+            pendingCommandPalette = true
+            return
+        }
+        dispatchOpenCommandPalette()
+    }
+
+    private func dispatchOpenCommandPalette() {
+        webView.evaluateJavaScript(
+            "window.dispatchEvent(new CustomEvent('rootv-open-cmdk'));",
+            completionHandler: nil
+        )
+    }
+
     func navigateToRoute(_ route: String) {
         let trimmed = route.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -1040,6 +1057,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             if let route = pendingRoute, !route.isEmpty {
                 pendingRoute = nil
                 dispatchNavigateRoute(route)
+            }
+            if pendingCommandPalette {
+                pendingCommandPalette = false
+                dispatchOpenCommandPalette()
             }
         }
     }
