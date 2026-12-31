@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.4.9
+
+- **Zero-build lazy code splitting** (`server/relay/console.py`, `console-companion.js`, `console-libtools.js`, `tests/console_combo14_test.mjs`). Extracted ESP32 companion / Web Audio ambient noise / photoframe / iOS Shortcuts UI into `console-companion.js` and watch stats Canvas / smart collections / offline cache center / PanSou watch rules / privacy vault UI into `console-libtools.js`, loaded on demand with SHA-256 content hashes and pre-packed gzip.
+- **Revision-keyed backend response cache & test runner** (`server/relay/resp_cache.py`, `server/relay/web.py`, `server/relay/ytvod.py`, `tools/run_tests.py`). Added thread-safe LRU `ResponseCache` (pre-compressed gzip + weak ETag + 0-byte 304) wired onto `/api/stats/watch` and `/api/collections` keyed by user/params/file mtime; added public `YtVod.close()` lifecycle method and `--fast`/`--full` layered test runner.
+- **PWA Service Worker App Shell** (`server/relay/assets/sw.js`, `server/relay/console.py`, `server/relay/assets/console.*`). Added lightweight `sw.js` (`Service-Worker-Allowed: /tv/`, `worker-src 'self'`) caching only static shell assets (strictly bypassing `/api/`, `?token=`, `/stream`, `/media`, and HTML pages) with a `#swUpdBar` refresh prompt on updates.
+- **macOS CN platform memory reclamation & diagnostics health snapshot** (`macos/RooTVApp/CNPlatformWindowController.swift`, `server/selfhost/control.py`). Unloads heavy third-party video DOM and stops JS timers on window close with a cancellable 60s cache-only cleanup (preserving VIP cookies/logins); appends redacted `health-summary.json` to diagnostic archives.
+
 ## v0.4.8
 
 - **Playlist JSON / M3U import & export** (`server/relay/playlists.py`, `server/relay/assets/console.*`, `tests/test_relay_playlists.py`). Added `GET /api/playlists/export?id=<id>&format=json|m3u` and `POST /api/playlists/import` with auto format detection, strict URL sanitization, CRLF/M3U injection protection, deduplication, and `MAX_PLAYLISTS`/`MAX_ITEMS` limits; added inline import panel and one-click export buttons in the Playlists tab.

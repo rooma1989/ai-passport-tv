@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.4.9
+
+- **零构建前端按需分包懒加载**（`server/relay/console.py`、`console-companion.js`、`console-libtools.js`、`tests/console_combo14_test.mjs`）。将 ESP32 伴侣、纯 Web Audio 白噪音、海报相框与 iOS 快捷指令抽离为 `console-companion.js`，将观影统计 Canvas 长图、智能合集、离线缓存中心、网盘追更规则与保险箱 UI 抽离为 `console-libtools.js`，按路由懒加载并带内容哈希与预压 gzip。
+- **后端 Revision 级响应缓存与分层测试工具**（`server/relay/resp_cache.py`、`server/relay/web.py`、`server/relay/ytvod.py`、`tools/run_tests.py`）。新增线程安全 LRU `ResponseCache`（预压 gzip + 弱 ETag + 0 字节 304），接入 `/api/stats/watch` 与 `/api/collections`；新增公开 `YtVod.close()` 方法与 `--fast`/`--full` 分层测试入口。
+- **PWA Service Worker 离线壳秒开**（`server/relay/assets/sw.js`、`server/relay/console.py`、`server/relay/assets/console.*`）。新增轻量 `sw.js`（`Service-Worker-Allowed: /tv/`、`worker-src 'self'`），仅缓存静态壳资源（严格绕过 `/api/`、`?token=`、流媒体与 HTML 页面），新版本就绪时弹出 `#swUpdBar` 刷新提示。
+- **macOS 国内平台窗口内存回收与诊断健康快照**（`macos/RooTVApp/CNPlatformWindowController.swift`、`server/selfhost/control.py`）。关闭窗口时立即暂停媒体、停定时器、卸载重型 DOM，60 秒后仅清理内存/磁盘缓存（100% 保留 VIP 登录态与 cookies）；诊断包新增脱敏 `health-summary.json`。
+
 ## v0.4.8
 
 - **自定义片单 JSON / M3U 导入与导出**（`server/relay/playlists.py`、`server/relay/assets/console.*`、`tests/test_relay_playlists.py`）。新增 `GET /api/playlists/export?id=<id>&format=json|m3u` 与 `POST /api/playlists/import`，支持自动识别格式、严格 URL 校验、CRLF/M3U 注入防护、按 `key` 去重与数量上限控制；片单页新增「导入片单」面板与「导出 JSON / M3U」按钮。
