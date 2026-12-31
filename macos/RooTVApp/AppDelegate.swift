@@ -2,6 +2,7 @@ import Cocoa
 import MediaPlayer
 import Carbon
 import UserNotifications
+import CoreSpotlight
 
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private enum LaunchMode: String {
@@ -13,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private static let hotKeySignature: OSType = 0x5254_564B // 'RTVK'
     private static let hotKeyPlayPauseID: UInt32 = 1
     private static let hotKeyBossKeyID: UInt32 = 2
+    private static let hotKeyCmdKID: UInt32 = 3
 
     private let client: ControlClient
     private let coreManager: CoreManager
@@ -41,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var hotKeyHandlerRef: EventHandlerRef?
     private var playPauseHotKeyRef: EventHotKeyRef?
     private var bossKeyHotKeyRef: EventHotKeyRef?
+    private var cmdKHotKeyRef: EventHotKeyRef?
     private var wakeObserver: NSObjectProtocol?
     private var sleepObserver: NSObjectProtocol?
     private var screenLockObserver: NSObjectProtocol?
@@ -207,6 +210,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 mainWindowController.navigateToRoute(route)
             }
         }
+    }
+
+    @MainActor
+    func application(
+        _ application: NSApplication,
+        continue userActivity: NSUserActivity,
+        restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void
+    ) -> Bool {
+        guard userActivity.activityType == CSSearchableItemActionType else {
+            return false
+        }
+        let rawID = (userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String) ?? ""
+        let route = SpotlightIndexer.routeForIdentifier(rawID)
+        mainWindowController.showAndFocus()
+        if !mainWindowController.isConsoleLoaded {
+            attemptLoadConsoleLink()
+        }
+        mainWindowController.navigateToRoute(route)
+        return true
     }
 
     private static func parseDeepLinkRoute(_ url: URL) -> String? {
@@ -864,6 +886,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         let bossID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.hotKeyBossKeyID)
         RegisterEventHotKey(4, modifiers, bossID, GetApplicationEventTarget(), 0, &bossKeyHotKeyRef)
+
+        let cmdKID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.hotKeyCmdKID)
+        RegisterEventHotKey(40, modifiers, cmdKID, GetApplicationEventTarget(), 0, &cmdKHotKeyRef)
     }
 
     private func unregisterGlobalHotKeys() {
@@ -874,6 +899,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if let ref = bossKeyHotKeyRef {
             UnregisterEventHotKey(ref)
             bossKeyHotKeyRef = nil
+        }
+        if let ref = cmdKHotKeyRef {
+            UnregisterEventHotKey(ref)
+            cmdKHotKeyRef = nil
         }
         if let handler = hotKeyHandlerRef {
             RemoveEventHandler(handler)
@@ -887,6 +916,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             togglePlayPause(nil)
         case Self.hotKeyBossKeyID:
             toggleBossKey(nil)
+        case Self.hotKeyCmdKID:
+            NSApp.activate(ignoringOtherApps: true)
+            mainWindowController.showAndFocus()
+            if !mainWindowController.isConsoleLoaded {
+                attemptLoadConsoleLink()
+            }
+            mainWindowController.openCommandPalette()
         default:
             break
         }

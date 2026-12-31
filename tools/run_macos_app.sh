@@ -45,13 +45,16 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
         -framework UserNotifications \
         -framework LocalAuthentication \
         -framework Security \
+        -framework CoreSpotlight \
+        -framework UniformTypeIdentifiers \
         "$APP_SOURCE_DIR/main.swift" \
         "$APP_SOURCE_DIR/AppDelegate.swift" \
         "$APP_SOURCE_DIR/ControlClient.swift" \
         "$APP_SOURCE_DIR/MainWindowController.swift" \
         "$APP_SOURCE_DIR/WebSniffWindowController.swift" \
         "$APP_SOURCE_DIR/CNPlatformWindowController.swift" \
-        "$APP_SOURCE_DIR/PhoneQRWindowController.swift"
+        "$APP_SOURCE_DIR/PhoneQRWindowController.swift" \
+        "$APP_SOURCE_DIR/SpotlightIndexer.swift"
     echo "run_macos_app.sh --check: PASS (swiftc typecheck ok)"
     exit 0
 fi

@@ -748,6 +748,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             let notifBody = (body["body"] as? String) ?? ""
             let route = (body["route"] as? String) ?? "lib/calendar"
             onNotify?(id, title, notifBody, route)
+        case "syncSpotlight":
+            let items = body["items"] as? [[String: Any]] ?? []
+            SpotlightIndexer.shared.indexLibraryItems(items)
+        case "clearSpotlight":
+            SpotlightIndexer.shared.clearAll()
         case "vaultBiometricEnroll":
             let account = Self.sanitizeVaultAccount(body["account"])
             guard let token = body["token"] as? String, !token.isEmpty else {
