@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+## v0.5.5
+
+- **Tonight Picker blind-box selector** (`server/relay/assets/console.*`, `tests/console_combo20_test.mjs`). Added `#tonightSheet` accessible from Home and the `Cmd+K` palette with kind, max-duration, and unwatched filters strictly filtered through Privacy Vault and Kids Mode rules, supporting roll, play, and enqueue actions.
+- **Subtitle Traditional-to-Simplified conversion & offset export** (`server/relay/subtools.py`, `server/relay/web.py`, `console.js`, `tests/test_relay_subtools_handoff.py`). Added a pure-stdlib 776-character Traditional-to-Simplified map, SRT/VTT parsing and rendering, and `[-60s, +60s]` clamped timestamp shifting (2 MB limit) wired into the `#pcSubs` menu.
+- **Cross-device Handoff resume banner** (`server/relay/web.py`, `console.*`). Added `GET /api/handoff/latest?client=<id>` prioritizing active playback on other online peers and falling back to unfinished 24h progress while strictly excluding locked/hidden Privacy Vault items; renders `#handoffBanner` with resume and session dismiss controls.
+- **Persistent play queue with four loop modes** (`server/relay/assets/console.*`). Persisted up to 100 queued items in `localStorage["rootv.playQueue"]` with `#pcQueuePanel` supporting drag-and-drop and button reordering, `off / list / single / shuffle` loop modes, and one-click save-as-playlist.
+
 ## v0.5.4
 
 - **Local DVR Lite live recording** (`server/relay/dvr.py`, `server/relay/web.py`, `console.*`, `tests/test_relay_dvr_clock.py`). Added a local `ffmpeg` live recorder using safe list arguments (no `shell=True`, `0o700` dir, `0o600` index/recordings, max 2 concurrent, 1–240 min duration, 2 GB free-disk floor, retains latest 48). `/api/dvr/start` strictly resolves stream URLs from the channel table (rejecting raw URLs/paths); recordings support owner-isolated Range 200/206/416 streaming.

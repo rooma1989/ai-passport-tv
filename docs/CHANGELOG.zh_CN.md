@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.5.5
+
+- **「今晚看什么」盲盒选择器**（`server/relay/assets/console.*`、`tests/console_combo20_test.mjs`）。首页与 `⌘K` 命令面板新增 `#tonightSheet` 盲盒弹窗，支持按类型、时长（≤100 分）与未看优先筛选，严格经过隐私保险箱与儿童模式过滤，支持「换一个 / 立即播放 / 加入队列」。
+- **字幕繁转简与时间偏移导出**（`server/relay/subtools.py`、`server/relay/web.py`、`console.js`、`tests/test_relay_subtools_handoff.py`）。新增纯标准库 776 字繁体→简体转换表、SRT/VTT 双向解析渲染与 `[-60s, +60s]` 时间偏移钳制（上限 2 MB）；播放器 `#pcSubs` 菜单新增「繁转简并导出 SRT」「应用偏移导出 VTT」。
+- **跨设备接力播放横幅（Handoff）**（`server/relay/web.py`、`console.*`）。新增 `GET /api/handoff/latest?client=<id>`，优先发现其他在线设备的播放状态并回退至 24 小时内未看完进度，严格排除锁定及隐藏的隐私保险箱条目；前端浮动 `#handoffBanner` 支持一键「接着看」与本次会话「忽略」。
+- **持久化待播队列与 4 种循环模式**（`server/relay/assets/console.*`）。将播放队列持久化至 `localStorage["rootv.playQueue"]`（上限 100 条），新增 `#pcQueuePanel` 支持拖拽与按钮重排、顺序/列表循环/单集循环/随机 4 种模式，以及一键「保存为片单」。
+
 ## v0.5.4
 
 - **本地直播轻录 DVR Lite**（`server/relay/dvr.py`、`server/relay/web.py`、`console.*`、`tests/test_relay_dvr_clock.py`）。新增基于本地 `ffmpeg` 列表参数的直播录制管理（无 `shell=True`、目录 `0o700`、索引与成片 `0o600`、最多 2 路并发、单次 1–240 分钟、磁盘剩余低于 2 GB 拒绝起录、保留最近 48 条）；`/api/dvr/start` 严格从频道表解析流地址（拒绝裸 URL/路径），成片支持 Range 200/206/416 播放；播放器新增「录制 (DVR)」按钮与「我的录播」面板。
