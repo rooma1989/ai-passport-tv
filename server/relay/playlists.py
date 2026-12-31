@@ -4,12 +4,14 @@
 playlists/<用户 id>.json（目录 0700、文件 0600，原子写入）。
 
     GET  /api/playlists              全部播放列表（按 updated_at 倒序）
+    GET  /api/playlists/export       ?id=pl_...&format=json|m3u 导出播放列表
     POST /api/playlists/create       {"name": "...", "desc"?: "..."}
     POST /api/playlists/update       {"id": "pl_...", "name"?: "...", "desc"?: "..."}
     POST /api/playlists/delete       {"id": "pl_..."}
     POST /api/playlists/add          {"id": "pl_...", "item": {...}}
     POST /api/playlists/remove       {"id": "pl_...", "key": "..."}
     POST /api/playlists/reorder      {"id": "pl_...", "keys": ["..."]}
+    POST /api/playlists/import       {"format"?: "json"|"m3u"|"auto", "content": "...", "name"?: "...", "desc"?: "..."}
 """
 
 from __future__ import annotations
@@ -248,6 +250,118 @@ def _new_playlist_id(existing_ids: set[str]) -> str:
         pid = f"pl_{secrets.token_hex(4)}"
         if pid not in existing_ids:
             return pid
+
+
+def _http_url(value) -> str:
+    safe = _safe_url(value)
+    if safe and safe.lower().startswith(("http://", "https://")):
+        return safe
+    return ""
+
+
+def export_json_payload(pl: dict, now: float | None = None) -> dict:
+    ts = int(time.time() if now is None else now)
+    items = pl.get("items") if isinstance(pl.get("items"), list) else []
+    return {
+        "format": "rootv-playlist",
+        "version": 1,
+        "exported_at": ts,
+        "name": pl["name"],
+        "desc": pl.get("desc", ""),
+        "items": [dict(it) for it in items if isinstance(it, dict)],
+    }
+
+
+def export_m3u_text(pl: dict) -> str:
+    clean_name = _clean_line(pl.get("name") or "", MAX_NAME_LEN)
+    lines = ["#EXTM3U", f"#PLAYLIST:{clean_name}"]
+    items = pl.get("items") if isinstance(pl.get("items"), list) else []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        url = _http_url(item.get("url"))
+        if not url and isinstance(item.get("play"), dict):
+            url = _http_url(item["play"].get("url"))
+        if not url:
+            continue
+        dur = _clean_duration(item.get("duration"))
+        ext_dur = dur if dur > 0 else -1
+        title = _clean_line(item.get("title") or url, MAX_TITLE_LEN)
+        lines.append(f"#EXTINF:{ext_dur},{title}")
+        lines.append(url)
+    return "\n".join(lines) + "\n"
+
+
+_EXTINF_DUR_RE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)")
+
+
+def _parse_m3u(text: str) -> tuple[str, list[dict], int]:
+    name = ""
+    items: list[dict] = []
+    skipped = 0
+    pending_dur = 0
+    pending_title = ""
+    has_extinf = False
+    raw_text = text.lstrip("\ufeff")
+    for raw_line in re.split(r"\r\n|\n|\r", raw_text):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            upper = line.upper()
+            if upper.startswith("#PLAYLIST:"):
+                val = _clean_line(line.split(":", 1)[1], MAX_NAME_LEN)
+                if val and not name:
+                    name = val
+            elif upper.startswith("#EXTINF:"):
+                rest = line.split(":", 1)[1]
+                meta, _sep, raw_title = rest.partition(",")
+                m = _EXTINF_DUR_RE.match(meta)
+                if m:
+                    try:
+                        parsed_dur = float(m.group(1))
+                        pending_dur = int(parsed_dur) if math.isfinite(parsed_dur) and parsed_dur > 0 else 0
+                    except ValueError:
+                        pending_dur = 0
+                else:
+                    pending_dur = 0
+                pending_title = _clean_line(raw_title, MAX_TITLE_LEN)
+                has_extinf = True
+            continue
+
+        url = _http_url(line)
+        dur = pending_dur if has_extinf else 0
+        title = pending_title if has_extinf else ""
+        pending_dur = 0
+        pending_title = ""
+        has_extinf = False
+        if not url:
+            skipped += 1
+            continue
+        if len(items) >= MAX_ITEMS:
+            skipped += 1
+            continue
+        digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+        if not title:
+            parts = urllib.parse.urlsplit(url)
+            fallback = parts.path.rsplit("/", 1)[-1] or parts.netloc or url
+            title = _clean_line(fallback, MAX_TITLE_LEN)
+        items.append({
+            "key": f"web:{digest}",
+            "site": "web",
+            "id": digest,
+            "title": title,
+            "subtitle": "",
+            "duration": dur,
+            "url": url,
+            "play": {"kind": "cast", "url": url},
+        })
+    return name, items, skipped
+
+
+def parse_m3u_items(text: str) -> tuple[str, list[dict]]:
+    name, items, _skipped = _parse_m3u(text)
+    return name, items
 
 
 # ---------------------------------------------------------------- 存储（playlists/<用户 id>.json）
@@ -526,6 +640,135 @@ class Playlists:
             return {"ok": False, "error": outcome["error"]}
         return {"ok": True, "playlist": outcome["playlist"]}
 
+    def export_one(self, caller, pl_id: str, fmt: str = "json") -> tuple[bool, dict | str, str, int]:
+        fmt_norm = str(fmt or "json").strip().lower()
+        if fmt_norm not in ("json", "m3u"):
+            return False, "不支持的导出格式", "", 400
+        if not isinstance(pl_id, str) or not _PLAYLIST_ID_RE.match(pl_id):
+            return False, "播放列表编号不对", "", 400
+        data = self.store.load(caller.user)
+        pl = self._find(data, pl_id)
+        if pl is None:
+            return False, "播放列表不存在", "", 404
+        if fmt_norm == "m3u":
+            return True, export_m3u_text(pl), f"playlist-{pl_id}.m3u", 200
+        return True, export_json_payload(pl, now=self.clock()), f"playlist-{pl_id}.json", 200
+
+    def import_playlist(self, caller, body: dict) -> dict:
+        fmt = str(body.get("format") or "auto").strip().lower()
+        if fmt not in ("json", "m3u", "auto"):
+            return {"ok": False, "error": "不支持的导入格式"}
+
+        content = body.get("content")
+        parsed_json: dict | None = None
+        text = ""
+        if isinstance(content, dict):
+            if fmt == "m3u":
+                return {"ok": False, "error": "M3U 导入内容必须是文本"}
+            fmt = "json"
+            parsed_json = content
+        elif isinstance(content, str):
+            text = content
+            if not text.lstrip("\ufeff").strip():
+                return {"ok": False, "error": "导入内容不能为空"}
+        else:
+            return {"ok": False, "error": "导入内容格式不对"}
+
+        if fmt == "auto":
+            head = text.lstrip("\ufeff \t\r\n")
+            head_low = head.lower()
+            if head.startswith("{"):
+                fmt = "json"
+            elif (
+                head.upper().startswith(("#EXTM3U", "#PLAYLIST:", "#EXTINF:"))
+                or head_low.startswith(("http://", "https://"))
+            ):
+                fmt = "m3u"
+            else:
+                return {"ok": False, "error": "无法识别导入格式"}
+
+        m3u_skipped = 0
+        default_name = ""
+        default_desc = ""
+        raw_items: list = []
+
+        if fmt == "json":
+            if parsed_json is None:
+                try:
+                    loaded = json.loads(text.lstrip("\ufeff"))
+                except ValueError:
+                    return {"ok": False, "error": "JSON 格式不对"}
+                if not isinstance(loaded, dict):
+                    return {"ok": False, "error": "JSON 内容格式不对"}
+                parsed_json = loaded
+            if not isinstance(parsed_json.get("items"), list):
+                return {"ok": False, "error": "JSON 缺少 items 列表"}
+            raw_items = parsed_json["items"]
+            default_name = _clean_line(parsed_json.get("name") or "", MAX_NAME_LEN)
+            default_desc = _DESC_CTRL_RE.sub("", str(parsed_json.get("desc") or "")).strip()[:MAX_DESC_LEN]
+        else:
+            default_name, raw_items, m3u_skipped = _parse_m3u(text)
+
+        if "name" in body and body.get("name") is not None and body.get("name") != "":
+            name, err = _clean_name(body.get("name"))
+            if name is None:
+                return {"ok": False, "error": err}
+        else:
+            name = default_name or "导入的播放列表"
+
+        if "desc" in body and body.get("desc") is not None:
+            desc, err = _clean_desc(body.get("desc"))
+            if desc is None:
+                return {"ok": False, "error": err}
+        else:
+            desc = default_desc
+
+        now = int(self.clock())
+        items: list[dict] = []
+        seen: set[str] = set()
+        skipped = m3u_skipped
+        for raw in raw_items:
+            if len(items) >= MAX_ITEMS:
+                skipped += 1
+                continue
+            item, _err = _normalize_item(raw, now)
+            if item is None:
+                skipped += 1
+                continue
+            if item["key"] in seen:
+                skipped += 1
+                continue
+            seen.add(item["key"])
+            items.append(item)
+
+        outcome: dict = {}
+
+        def change(data: dict) -> None:
+            if len(data["playlists"]) >= MAX_PLAYLISTS:
+                outcome["error"] = f"最多只能创建 {MAX_PLAYLISTS} 个播放列表"
+                return
+            existing = {pl["id"] for pl in data["playlists"]}
+            pl = {
+                "id": _new_playlist_id(existing),
+                "name": name,
+                "desc": desc,
+                "created_at": now,
+                "updated_at": now,
+                "items": items,
+            }
+            data["playlists"].append(pl)
+            outcome["playlist"] = _public_playlist(pl)
+
+        self.store.update(caller.user, change)
+        if "error" in outcome:
+            return {"ok": False, "error": outcome["error"]}
+        return {
+            "ok": True,
+            "playlist": outcome["playlist"],
+            "imported": len(items),
+            "skipped": skipped,
+        }
+
     def forget(self, user: int) -> None:
         self.store.delete(user)
 
@@ -565,14 +808,37 @@ def caller_of(handler, relay):
 
 
 def get(handler, relay, path: str) -> bool:
-    if path != PREFIX:
-        return False
-    caller = caller_of(handler, relay)
-    if caller is None:
-        handler._not_found()
+    if path == PREFIX:
+        caller = caller_of(handler, relay)
+        if caller is None:
+            handler._not_found()
+            return True
+        handler._json(relay.playlists.list_all(caller))
         return True
-    handler._json(relay.playlists.list_all(caller))
-    return True
+    if path == PREFIX + "/export":
+        caller = caller_of(handler, relay)
+        if caller is None:
+            handler._not_found()
+            return True
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
+        pl_id = (qs.get("id") or [""])[0]
+        fmt = (qs.get("format") or ["json"])[0]
+        ok, result, fname, status = relay.playlists.export_one(caller, pl_id, fmt)
+        if not ok:
+            handler._json({"ok": False, "error": result}, status)
+            return True
+        disp = f'attachment; filename="{fname}"'
+        if isinstance(result, str):
+            handler._send(
+                200,
+                result.encode("utf-8"),
+                "audio/x-mpegurl; charset=utf-8",
+                {"Content-Disposition": disp},
+            )
+        else:
+            handler._json(result, 200, {"Content-Disposition": disp})
+        return True
+    return False
 
 
 _POST_ACTIONS = {
@@ -582,6 +848,7 @@ _POST_ACTIONS = {
     PREFIX + "/add": "add",
     PREFIX + "/remove": "remove",
     PREFIX + "/reorder": "reorder",
+    PREFIX + "/import": "import_playlist",
 }
 
 

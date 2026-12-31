@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import http.client
 import json
 import os
 import stat
@@ -314,6 +316,302 @@ class PlaylistsTests(RelayHarness):
         self.assertEqual(s_get, 404)
         self.assertEqual(s_post, 404)
 
+    def _request_full(self, method, path, body=None, user=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.manage.server_address[1], timeout=5)
+        data = json.dumps(body).encode() if body is not None else None
+        headers = {"Content-Type": "application/json"} if data is not None else {}
+        if user is not None:
+            headers["Cookie"] = "tvs=" + self.tokens[user]
+        connection.request(method, path, body=data, headers=headers)
+        response = connection.getresponse()
+        raw = response.read()
+        resp_headers = dict(response.getheaders())
+        connection.close()
+        return response.status, resp_headers, raw
+
+    def test_export_json_and_m3u_helpers_and_endpoints(self):
+        # Pure helper checks for M3U CRLF / control char sanitization and URL filtering
+        dirty_pl = {
+            "id": "pl_deadbeef",
+            "name": "片单\r\n#EXTINF:1,Injected\x00名",
+            "desc": "简介",
+            "items": [
+                {
+                    "key": "web:1",
+                    "site": "web",
+                    "title": "标题\r\nEVIL\t一行",
+                    "duration": 95,
+                    "url": "https://example.com/a.m3u8",
+                    "play": {"kind": "cast", "url": "https://example.com/a.m3u8"},
+                },
+                {
+                    "key": "cast:2",
+                    "site": "cast",
+                    "title": "来自 play.url",
+                    "duration": 0,
+                    "url": "",
+                    "play": {"kind": "cast", "url": "http://example.com/b.mp4"},
+                },
+                {
+                    "key": "library:local1",
+                    "site": "library",
+                    "title": "本地片库",
+                    "duration": 180,
+                    "url": "api/library/stream?id=1",
+                    "play": {"kind": "library", "id": "local1"},
+                },
+                {
+                    "key": "web:unsafe",
+                    "site": "web",
+                    "title": "危险链接",
+                    "duration": 10,
+                    "url": "javascript:alert(1)",
+                    "play": {"kind": "cast", "url": "javascript:alert(1)"},
+                },
+            ],
+        }
+        j_payload = playlists.export_json_payload(dirty_pl, now=1760000123.9)
+        self.assertEqual(j_payload["format"], "rootv-playlist")
+        self.assertEqual(j_payload["version"], 1)
+        self.assertEqual(j_payload["exported_at"], 1760000123)
+        self.assertEqual(j_payload["name"], dirty_pl["name"])
+        self.assertEqual(j_payload["desc"], "简介")
+        self.assertEqual(len(j_payload["items"]), 4)
+        # Mutating exported payload must not mutate original playlist
+        j_payload["items"][0]["title"] = "changed"
+        self.assertNotEqual(dirty_pl["items"][0]["title"], "changed")
+
+        m3u_text = playlists.export_m3u_text(dirty_pl)
+        lines = m3u_text.splitlines()
+        self.assertEqual(lines[0], "#EXTM3U")
+        self.assertTrue(lines[1].startswith("#PLAYLIST:"))
+        self.assertNotIn("\r", m3u_text)
+        self.assertNotIn("\x00", m3u_text)
+        # Injected CRLF did not create a spurious EXTINF line
+        extinf_lines = [ln for ln in lines if ln.startswith("#EXTINF:")]
+        self.assertEqual(len(extinf_lines), 2)
+        self.assertEqual(extinf_lines[0], "#EXTINF:95,标题 EVIL 一行")
+        self.assertEqual(lines[lines.index(extinf_lines[0]) + 1], "https://example.com/a.m3u8")
+        self.assertEqual(extinf_lines[1], "#EXTINF:-1,来自 play.url")
+        self.assertEqual(lines[lines.index(extinf_lines[1]) + 1], "http://example.com/b.mp4")
+        self.assertNotIn("api/library", m3u_text)
+        self.assertNotIn("javascript:", m3u_text)
+
+        # Endpoint checks
+        pl = self._create("导出测试", "说明文字")
+        self.request("POST", "/tv/api/playlists/add", {
+            "id": pl["id"],
+            "item": {
+                "key": "web:ep1",
+                "site": "web",
+                "title": "第1集",
+                "duration": 120,
+                "url": "https://example.com/ep1.m3u8",
+                "play": {"kind": "cast", "url": "https://example.com/ep1.m3u8"},
+            },
+        }, user=self.admin)
+        self.request("POST", "/tv/api/playlists/add", {
+            "id": pl["id"],
+            "item": {
+                "key": "library:skip",
+                "site": "library",
+                "title": "本地跳过",
+                "url": "api/library/video?id=9",
+                "play": {"kind": "library", "id": "skip"},
+            },
+        }, user=self.admin)
+
+        # Default (json) export
+        st_j, hdr_j, raw_j = self._request_full(
+            "GET", f"/tv/api/playlists/export?id={pl['id']}", user=self.admin,
+        )
+        self.assertEqual(st_j, 200)
+        self.assertIn(f'attachment; filename="playlist-{pl["id"]}.json"', hdr_j.get("Content-Disposition", ""))
+        body_j = json.loads(raw_j)
+        self.assertEqual(body_j["format"], "rootv-playlist")
+        self.assertEqual(body_j["version"], 1)
+        self.assertEqual(body_j["exported_at"], int(self.clock.t))
+        self.assertEqual(body_j["name"], "导出测试")
+        self.assertEqual(body_j["desc"], "说明文字")
+        self.assertEqual(len(body_j["items"]), 2)
+
+        # M3U export (uppercase query param)
+        st_m, hdr_m, raw_m = self._request_full(
+            "GET", f"/tv/api/playlists/export?id={pl['id']}&format=M3U", user=self.admin,
+        )
+        self.assertEqual(st_m, 200)
+        self.assertEqual(hdr_m.get("Content-Type"), "audio/x-mpegurl; charset=utf-8")
+        self.assertIn(f'attachment; filename="playlist-{pl["id"]}.m3u"', hdr_m.get("Content-Disposition", ""))
+        txt_m = raw_m.decode("utf-8")
+        self.assertIn("#PLAYLIST:导出测试\n", txt_m)
+        self.assertIn("#EXTINF:120,第1集\nhttps://example.com/ep1.m3u8\n", txt_m)
+        self.assertNotIn("api/library", txt_m)
+
+        # Error cases: bad format, bad id, missing / other user's playlist, unauth, guest
+        st_bad_fmt, _, raw_bad_fmt = self._request_full(
+            "GET", f"/tv/api/playlists/export?id={pl['id']}&format=xml", user=self.admin,
+        )
+        self.assertEqual(st_bad_fmt, 400)
+        self.assertFalse(json.loads(raw_bad_fmt)["ok"])
+
+        st_bad_id, _, _ = self._request_full(
+            "GET", "/tv/api/playlists/export?id=not_a_valid_id&format=json", user=self.admin,
+        )
+        self.assertEqual(st_bad_id, 400)
+
+        st_miss, _, _ = self._request_full(
+            "GET", "/tv/api/playlists/export?id=pl_00000000&format=json", user=self.admin,
+        )
+        self.assertEqual(st_miss, 404)
+
+        st_other, _, _ = self._request_full(
+            "GET", f"/tv/api/playlists/export?id={pl['id']}&format=json", user=self.kid,
+        )
+        self.assertEqual(st_other, 404)
+
+        st_unauth, _, _ = self._request_full(
+            "GET", f"/tv/api/playlists/export?id={pl['id']}&format=json", user=None,
+        )
+        self.assertEqual(st_unauth, 404)
+
+        self.accounts.register_device("bbbbbbbbbbb2", "xingzhi-cube-154", "s" * 43)
+        guest_token = self.accounts.new_session(None, "guest", device_id="bbbbbbbbbbb2")
+        self.tokens[-998] = guest_token
+        st_guest, _, _ = self._request_full(
+            "GET", f"/tv/api/playlists/export?id={pl['id']}&format=json", user=-998,
+        )
+        self.assertEqual(st_guest, 404)
+
+    def test_parse_m3u_and_import_playlist(self):
+        # Pure helper parse_m3u_items
+        m3u_src = (
+            "\ufeff#EXTM3U\r\n"
+            "#PLAYLIST:晚间\t精选\r\n"
+            "#EXTINF:180 tvg-id=\"c1\",新闻频道\r\n"
+            "https://example.com/news.m3u8\r\n"
+            "#EXTINF:60,坏链\r\n"
+            "javascript:alert(1)\r\n"
+            "file:///etc/passwd\r\n"
+            "https://example.com/has space.m3u8\r\n"
+            "https://example.com/with\x0bctrl.m3u8\r\n"
+            "http://example.com/bare.mp4\r\n"
+        )
+        parsed_name, parsed_items = playlists.parse_m3u_items(m3u_src)
+        self.assertEqual(parsed_name, "晚间 精选")
+        self.assertEqual(len(parsed_items), 2)
+        expected_key = "web:" + hashlib.sha256(b"https://example.com/news.m3u8").hexdigest()[:16]
+        self.assertEqual(parsed_items[0]["key"], expected_key)
+        self.assertEqual(parsed_items[0]["site"], "web")
+        self.assertEqual(parsed_items[0]["title"], "新闻频道")
+        self.assertEqual(parsed_items[0]["duration"], 180)
+        self.assertEqual(parsed_items[0]["play"], {"kind": "cast", "url": "https://example.com/news.m3u8"})
+        # Rejected EXTINF metadata must not leak onto bare URL
+        self.assertEqual(parsed_items[1]["duration"], 0)
+        self.assertEqual(parsed_items[1]["title"], "bare.mp4")
+
+        # Cap at MAX_ITEMS
+        many_m3u = "\n".join(["#EXTM3U"] + [f"https://example.com/v{i}.mp4" for i in range(playlists.MAX_ITEMS + 15)])
+        _, capped_items = playlists.parse_m3u_items(many_m3u)
+        self.assertEqual(len(capped_items), playlists.MAX_ITEMS)
+
+        # JSON import via auto detection (dedup, skips malformed & unkeyed unsafe, strips unsafe url on keyed item)
+        json_content = json.dumps({
+            "format": "rootv-playlist",
+            "version": 1,
+            "name": "导入 JSON",
+            "desc": "来自文件",
+            "items": [
+                {"key": "bilibili:BV1a", "site": "bilibili", "title": "第一条", "url": "https://www.bilibili.com/video/BV1a"},
+                {"key": "bilibili:BV1a", "site": "bilibili", "title": "重复条目"},
+                {"site": "web", "title": "无key且危险链接", "url": "javascript:alert(1)"},
+                {"key": "web:unsafe_keyed", "site": "web", "title": "带key危险链接", "url": "javascript:alert(2)", "art": "data:text/html,x", "play": {"kind": "cast", "url": "vbscript:x"}},
+                "not-a-dict",
+                {"site": "evil", "key": "evil:1", "title": "不支持来源"},
+                {"key": "web:notitle", "site": "web", "title": ""},
+            ],
+        })
+        st, res = self.request("POST", "/tv/api/playlists/import", {"content": json_content}, user=self.admin)
+        self.assertEqual(st, 200)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["imported"], 2)
+        self.assertEqual(res["skipped"], 5)
+        imp_pl = res["playlist"]
+        self.assertEqual(imp_pl["name"], "导入 JSON")
+        self.assertEqual(imp_pl["desc"], "来自文件")
+        self.assertEqual(imp_pl["items"][0]["key"], "bilibili:BV1a")
+        self.assertEqual(imp_pl["items"][1]["key"], "web:unsafe_keyed")
+        self.assertEqual(imp_pl["items"][1]["url"], "")
+        self.assertEqual(imp_pl["items"][1]["art"], "")
+        self.assertNotIn("url", imp_pl["items"][1]["play"])
+
+        # JSON dict content + explicit name/desc override
+        _, res_dict = self.request("POST", "/tv/api/playlists/import", {
+            "format": "json",
+            "name": "自定义名字",
+            "desc": "自定义简介",
+            "content": {
+                "name": "原名",
+                "items": [{"key": "web:d1", "site": "web", "title": "D1", "url": "https://example.com/d1.mp4"}],
+            },
+        }, user=self.admin)
+        self.assertTrue(res_dict["ok"], res_dict)
+        self.assertEqual(res_dict["playlist"]["name"], "自定义名字")
+        self.assertEqual(res_dict["playlist"]["desc"], "自定义简介")
+        self.assertEqual(res_dict["imported"], 1)
+        self.assertEqual(res_dict["skipped"], 0)
+
+        # M3U import via auto detection (includes duplicate URL and unsafe URL)
+        m3u_import = (
+            "#EXTM3U\n"
+            "#PLAYLIST:导入 M3U\n"
+            "#EXTINF:100,第一段\n"
+            "https://example.com/1.m3u8\n"
+            "#EXTINF:100,重复段\n"
+            "https://example.com/1.m3u8\n"
+            "#EXTINF:50,恶意段\n"
+            "javascript:alert(1)\n"
+            "#EXTINF:200,第二段\n"
+            "http://example.com/2.mp4\n"
+        )
+        _, res_m3u = self.request("POST", "/tv/api/playlists/import", {"content": m3u_import}, user=self.admin)
+        self.assertTrue(res_m3u["ok"], res_m3u)
+        self.assertEqual(res_m3u["playlist"]["name"], "导入 M3U")
+        self.assertEqual(res_m3u["imported"], 2)
+        self.assertEqual(res_m3u["skipped"], 2)
+
+        # Auto-detect bare URL list as M3U
+        _, res_bare = self.request("POST", "/tv/api/playlists/import", {
+            "content": "https://example.com/only-url.m3u8\n",
+        }, user=self.admin)
+        self.assertTrue(res_bare["ok"], res_bare)
+        self.assertEqual(res_bare["imported"], 1)
+
+        # Error handling
+        for bad_body in (
+            {"content": "   "},
+            {"format": "xml", "content": "<xml/>"},
+            {"content": "not json and not m3u"},
+            {"format": "json", "content": "{bad json"},
+            {"format": "json", "content": '{"name": "no items"}'},
+            {"format": "m3u", "content": {"items": []}},
+        ):
+            _, bad = self.request("POST", "/tv/api/playlists/import", bad_body, user=self.admin)
+            self.assertFalse(bad["ok"], bad_body)
+
+        # Auth gate
+        st_unauth, _ = self.request("POST", "/tv/api/playlists/import", {"content": m3u_import}, user=None)
+        self.assertEqual(st_unauth, 404)
+
+    def test_import_respects_max_playlists_cap(self):
+        for i in range(playlists.MAX_PLAYLISTS):
+            self._create(f"已占 {i}")
+        _, over = self.request("POST", "/tv/api/playlists/import", {
+            "format": "m3u",
+            "content": "#EXTM3U\nhttps://example.com/x.m3u8\n",
+        }, user=self.admin)
+        self.assertFalse(over["ok"])
+        self.assertIn(str(playlists.MAX_PLAYLISTS), over["error"])
+
     def test_max_playlists_and_max_items_caps(self):
         # Create MAX_PLAYLISTS playlists
         created = [self._create(f"清单 {i}") for i in range(playlists.MAX_PLAYLISTS)]
@@ -354,8 +652,12 @@ class PlaylistsCloudTests(RelayHarness):
         self.assertIsNone(self.relay.playlists)
         s1, _ = self.request("GET", "/tv/api/playlists", user=self.admin)
         s2, _ = self.request("POST", "/tv/api/playlists/create", {"name": "X"}, user=self.admin)
+        s3, _ = self.request("GET", "/tv/api/playlists/export?id=pl_00000000&format=json", user=self.admin)
+        s4, _ = self.request("POST", "/tv/api/playlists/import", {"content": "#EXTM3U\nhttps://example.com/a.m3u8"}, user=self.admin)
         self.assertEqual(s1, 404)
         self.assertEqual(s2, 404)
+        self.assertEqual(s3, 404)
+        self.assertEqual(s4, 404)
 
 
 if __name__ == "__main__":
