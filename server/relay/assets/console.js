@@ -1195,6 +1195,7 @@ function showRoute() {
   if (name !== "home" && !$("updBar").hidden) $("updBar").hidden = true;
   if (name === "live" && was !== name) loadEpg();
   if (name === "devices") { loadDevices(); loadCompanionState(false); loadCompanionBundle().then(() => { if (route === "devices") renderCompanionCard(); }).catch(() => {}); }
+  else if (window.__rootvCompanion && typeof window.__rootvCompanion.stopClockPreviewTimer === "function") { window.__rootvCompanion.stopClockPreviewTimer(); }
   if (name === "settings") { loadCompanionBundle().then(() => { if (route === "settings") renderShortcutsCard(); }).catch(() => {}); if (!isGuest()) loadFeeds(true);
     if (!isGuest()) loadSessions(); if (was !== name) ytBrowsers = null; loadYouTube(); loadBili(); renderAbout(); loadUpdate(true); settingsNav(); }
   if (typeof adminRoute === "function") adminRoute(name === "admin" ? routeParts()[1] || "" : null);
@@ -1265,7 +1266,7 @@ const LT_API = {
   wrDelete: (body) => call("POST", "api/watchrules/delete", body),
   wrRun: (body) => call("POST", "api/watchrules/run", body),
   wrAck: (body) => call("POST", "api/watchrules/ack", body),
-  statsWatch: (days) => call("GET", `api/stats/watch?days=${days}`),
+  statsWatch: (days, month) => call("GET", month ? "api/stats/watch?month=" + encodeURIComponent(month) : "api/stats/watch?days=" + days),
   collList: () => call("GET", "api/collections"),
   collCreate: (body) => call("POST", "api/collections/create", body),
   collDelete: (body) => call("POST", "api/collections/delete", body),
@@ -5103,6 +5104,7 @@ function renderPc() {
   const seekable = !!watching.seekable;
   $("pcLive").hidden = !live;
   $("pcTime").hidden = live;
+  if (typeof syncPcDvrBtn === "function") syncPcDvrBtn(live);
   if (!live) $("pcTime").textContent = clock(pos) + (dur ? " / " + clock(dur) : "");
   const bar = $("pcSeek");
   bar.classList.toggle("off", !seekable || !dur);
@@ -7063,6 +7065,50 @@ function removeSearchHistoryItem(list, query) {
   return list.filter((x) => String(x == null ? "" : x) !== target);
 }
 // ---- 组合18纯函数到此 ----
+
+// ---- 组合19纯函数（tests/console_combo19_test.mjs 截出这一段单独测）----
+const VALID_CLOCK_STYLES = ["pixel", "neon", "retro", "minimal"];
+function normalizeClockStyle(v) {
+  const s = typeof v === "string" ? v.trim().toLowerCase() : "";
+  return VALID_CLOCK_STYLES.includes(s) ? s : "pixel";
+}
+function formatMonthParam(year, month) {
+  const y = Number(year);
+  const m = Number(month);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || y < 1970 || y > 2100 || m < 1 || m > 12) return "";
+  return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}`;
+}
+function buildRecentMonths(nowDate, count = 6) {
+  const d = nowDate instanceof Date ? new Date(nowDate.getTime()) : (nowDate != null ? new Date(nowDate) : new Date());
+  if (Number.isNaN(d.getTime())) return [];
+  const n = Math.max(1, Math.min(24, Math.floor(Number(count) || 6)));
+  const out = [];
+  let y = d.getFullYear();
+  let m = d.getMonth() + 1;
+  for (let i = 0; i < n; i++) {
+    const value = formatMonthParam(y, m);
+    if (value) out.push({ value, label: `${y} 年 ${m} 月` });
+    m -= 1;
+    if (m < 1) { m = 12; y -= 1; }
+  }
+  return out;
+}
+function formatDvrDuration(sec) {
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n <= 0) return "00:00";
+  const total = Math.floor(n);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+function sanitizeShortReview(text) {
+  if (text == null) return "";
+  return String(text).trim().slice(0, 300);
+}
+// ---- 组合19纯函数到此 ----
 
 // ---- 组合18：#4 纯音频 / 播客模式 ----
 const AUDIO_ONLY_KEY = "rootv.audioOnly";
@@ -10612,6 +10658,236 @@ function renderLive() {
   $("liveGuide").hidden = liveView !== "guide";
   if (liveView === "grid") renderChannels(); else renderGuide();
   renderLiveHint();
+  renderDvrPanel();
+  if (!dvrState.loaded && !dvrState.busy && !isGuest()) loadDvr(false);
+}
+
+// ---- 组合19：#9 本地录播 Lite (DVR) ----
+const dvrState = { items: [], loaded: false, busy: false, error: "", at: 0 };
+function dvrIsRecording(item) {
+  if (!item || typeof item !== "object") return false;
+  return !!(item.recording || item.status === "recording" || item.state === "recording");
+}
+function dvrActiveForChannel(channelId) {
+  if (!channelId) return null;
+  return dvrState.items.find((x) => dvrIsRecording(x) && String(x.channel_id || x.channel || "") === String(channelId)) || null;
+}
+async function loadDvr(force) {
+  if (isGuest() || dvrState.busy) return;
+  if (!force && dvrState.loaded && Date.now() - dvrState.at < 8000) return;
+  dvrState.busy = true;
+  dvrState.error = "";
+  try {
+    const ans = await call("GET", "api/dvr");
+    if (ans && ans.ok !== false) {
+      const list = Array.isArray(ans.recordings) ? ans.recordings : (Array.isArray(ans.items) ? ans.items : (Array.isArray(ans.dvr) ? ans.dvr : []));
+      dvrState.items = list;
+      dvrState.loaded = true;
+      dvrState.at = Date.now();
+    } else {
+      dvrState.error = (ans && ans.error) || "读取录播列表失败";
+    }
+  } catch (err) {
+    if (err instanceof SignedOut) { dvrState.busy = false; signedOut(); return; }
+    dvrState.error = "网络不通";
+  } finally {
+    dvrState.busy = false;
+  }
+  renderDvrPanel();
+  syncPcDvrBtn(!!(watching && watching.kind === "live"));
+}
+async function toggleDvrRecord(channelId, title, btn) {
+  if (isGuest() || !channelId) return;
+  const active = dvrActiveForChannel(channelId);
+  if (btn) btn.disabled = true;
+  try {
+    if (active) {
+      const ans = await call("POST", "api/dvr/stop", { id: active.id });
+      if (ans && ans.ok !== false) toast("已停止录制");
+      else toast((ans && ans.error) || "停止录制失败", true);
+    } else {
+      const ans = await call("POST", "api/dvr/start", { channel_id: channelId, title: title || channelId, duration_min: 60 });
+      if (ans && ans.ok !== false) toast("已开始录制：" + (title || channelId));
+      else toast((ans && ans.error) || "开始录制失败", true);
+    }
+    await loadDvr(true);
+  } catch (err) {
+    if (err instanceof SignedOut) { signedOut(); return; }
+    toast("录制操作失败：网络不通", true);
+  } finally {
+    if (btn) btn.disabled = false;
+    syncPcDvrBtn(!!(watching && watching.kind === "live"));
+  }
+}
+async function stopDvrById(id, btn) {
+  if (!id || isGuest()) return;
+  if (btn) btn.disabled = true;
+  try {
+    const ans = await call("POST", "api/dvr/stop", { id });
+    if (ans && ans.ok !== false) toast("已停止录制");
+    else toast((ans && ans.error) || "停止录制失败", true);
+    await loadDvr(true);
+  } catch (err) {
+    if (err instanceof SignedOut) { signedOut(); return; }
+    toast("停止录制失败：网络不通", true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+async function deleteDvrRecording(id, btn) {
+  if (!id || isGuest()) return;
+  if (btn) btn.disabled = true;
+  try {
+    const ans = await call("POST", "api/dvr/delete", { id });
+    if (ans && ans.ok !== false) {
+      dvrState.items = dvrState.items.filter((x) => String(x.id) !== String(id));
+      toast("已删除录播");
+      renderDvrPanel();
+    } else {
+      toast((ans && ans.error) || "删除录播失败", true);
+    }
+  } catch (err) {
+    if (err instanceof SignedOut) { signedOut(); return; }
+    toast("删除录播失败：网络不通", true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+function playDvrRecording(item) {
+  if (!item || !item.url) { toast("该录播暂不支持播放", true); return; }
+  const title = item.title || item.channel_name || item.channel_id || "录播回看";
+  const playItem = { kind: "direct", url: item.url, title };
+  openDirect({
+    sid: "dvr-" + (item.id || Date.now()),
+    mode: "vod",
+    url: item.url,
+    channel: "dvr",
+    kind: "vod",
+    name: title,
+    title,
+    start: 0,
+    duration: Number(item.duration || item.duration_sec || 0),
+    seekable: true,
+    bounded: true,
+    routes: 1,
+  }, { group: "我的录播", item: playItem, poster: item.poster || "" });
+}
+function ensurePcDvrBtn() {
+  let btn = $("pcDvrBtn");
+  if (btn) return btn;
+  const anchor = $("pcLive");
+  if (!anchor || !anchor.parentNode) return null;
+  btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = "pcDvrBtn";
+  btn.className = "pctxt dvr-btn";
+  btn.hidden = true;
+  btn.textContent = "录制 (DVR)";
+  btn.onclick = () => {
+    if (!watching || watching.kind !== "live" || !watching.channel) return;
+    toggleDvrRecord(watching.channel, watching.title || watching.name || watching.channel, btn);
+  };
+  anchor.parentNode.insertBefore(btn, anchor.nextSibling);
+  return btn;
+}
+function syncPcDvrBtn(live) {
+  const btn = ensurePcDvrBtn();
+  if (!btn) return;
+  const show = !!live && !!watching && !!watching.channel && !isGuest() && !isRelay(watching.channel);
+  btn.hidden = !show;
+  if (!show) return;
+  const active = dvrActiveForChannel(watching.channel);
+  btn.classList.toggle("rec", !!active);
+  btn.setAttribute("aria-pressed", String(!!active));
+  btn.innerHTML = active ? `<span class="dvr-rec-dot" aria-hidden="true"></span>停止录制` : "录制 (DVR)";
+}
+function ensureDvrPanel() {
+  let box = $("dvrPanel");
+  if (box) return box;
+  const host = $("liveTvWrap");
+  if (!host) return null;
+  box = document.createElement("section");
+  box.id = "dvrPanel";
+  box.className = "dvr-panel noguest";
+  box.setAttribute("aria-label", "我的录播");
+  box.addEventListener("click", (event) => {
+    const b = event.target.closest("button");
+    if (!b) return;
+    const ds = b.dataset;
+    if (ds.dvrRefresh) { loadDvr(true); return; }
+    if (ds.dvrStart) {
+      const ch = ds.dvrStart;
+      const title = ds.dvrTitle || ch;
+      toggleDvrRecord(ch, title, b);
+      return;
+    }
+    if (ds.dvrStop) { stopDvrById(ds.dvrStop, b); return; }
+    if (ds.dvrPlay) {
+      const it = dvrState.items.find((x) => String(x.id) === String(ds.dvrPlay));
+      if (it) playDvrRecording(it);
+      return;
+    }
+    if (ds.dvrDel) {
+      if (b.dataset.sure !== "1") {
+        b.dataset.sure = "1"; b.textContent = "确认删除？";
+        setTimeout(() => { if (b.isConnected) { b.dataset.sure = ""; b.textContent = "删除"; } }, 4000);
+        return;
+      }
+      deleteDvrRecording(ds.dvrDel, b);
+    }
+  });
+  host.appendChild(box);
+  return box;
+}
+function renderDvrPanel() {
+  if (route !== "live" || livePlat !== "tv") return;
+  const box = ensureDvrPanel();
+  if (!box) return;
+  if (isGuest()) { box.hidden = true; return; }
+  box.hidden = false;
+  const activeCount = dvrState.items.filter(dvrIsRecording).length;
+  const liveCh = watching && watching.kind === "live" && watching.channel && !isRelay(watching.channel) ? watching : null;
+  const quickBtn = liveCh
+    ? (() => {
+      const rec = dvrActiveForChannel(liveCh.channel);
+      return rec
+        ? `<button type="button" class="btn sm dvr-btn rec" data-dvr-stop="${esc(rec.id)}"><span class="dvr-rec-dot" aria-hidden="true"></span>停止录制</button>`
+        : `<button type="button" class="btn sm dvr-btn" data-dvr-start="${esc(liveCh.channel)}" data-dvr-title="${esc(liveCh.title || liveCh.name || liveCh.channel)}">录制 (DVR)</button>`;
+    })()
+    : "";
+  const head = `<div class="dvr-head"><h3>${activeCount ? `<span class="dvr-rec-dot" aria-hidden="true"></span>` : ""}我的录播${activeCount ? ` <small class="hint">（${activeCount} 个录制中）</small>` : ""}</h3><div class="inline">${quickBtn}<button type="button" class="ghost sm" data-dvr-refresh="1">刷新</button></div></div>`;
+  if (dvrState.busy && !dvrState.loaded) {
+    box.innerHTML = head + `<p class="hint">正在读取录播列表…</p>`;
+    return;
+  }
+  if (dvrState.error && !dvrState.loaded) {
+    box.innerHTML = head + `<p class="hint bad">${esc(dvrState.error)}</p>`;
+    return;
+  }
+  if (!dvrState.items.length) {
+    box.innerHTML = head + `<p class="hint">暂无本地录播。在电脑上观看直播时点击「录制 (DVR)」即可录下当前频道。</p>`;
+    return;
+  }
+  const rows = dvrState.items.map((it) => {
+    const rec = dvrIsRecording(it);
+    const title = it.title || it.channel_name || it.channel_id || "未命名录播";
+    const dur = formatDvrDuration(it.duration || it.duration_sec || 0);
+    const meta = [
+      rec ? "录制中" : "已完成",
+      it.channel_name || it.channel_id || "",
+      dur,
+      it.size_bytes ? formatBytes(it.size_bytes) : "",
+    ].filter(Boolean).join(" · ");
+    return `<div class="dvr-item">
+      <div class="dvr-item-main"><b>${rec ? `<span class="dvr-rec-dot" aria-hidden="true"></span>` : ""}${esc(title)}</b><small>${esc(meta)}</small></div>
+      <div class="dvr-item-acts">
+        ${rec ? `<button type="button" class="btn sm dvr-btn rec" data-dvr-stop="${esc(it.id)}">停止录制</button>` : ""}
+        ${it.url ? `<button type="button" class="btn pri sm" data-dvr-play="${esc(it.id)}">播放</button>` : ""}
+        <button type="button" class="ghost sm red" data-dvr-del="${esc(it.id)}">删除</button>
+      </div>
+    </div>`;
+  }).join("");
+  box.innerHTML = head + `<div class="dvr-list">${rows}</div>`;
 }
 function renderLiveHint() {
   const to = currentTarget();
@@ -17200,7 +17476,20 @@ function plReorderKeys(items, index, delta) {
   keys[next] = tmp;
   return keys;
 }
-const plState = { list: [], loaded: false, busy: false, at: 0, error: "", activeId: "", creating: false, importing: false, editing: false, pickItem: null };
+const plState = { list: [], shared: [], sharedLoaded: false, loaded: false, busy: false, at: 0, error: "", activeId: "", activeSharedId: "", creating: false, importing: false, editing: false, pickItem: null };
+async function loadSharedPlaylists() {
+  if (isGuest()) { plState.shared = []; plState.sharedLoaded = true; return; }
+  try {
+    const ans = await call("GET", "api/playlists/shared");
+    if (ans && ans.ok !== false) {
+      const raw = Array.isArray(ans.playlists) ? ans.playlists : (Array.isArray(ans.shared) ? ans.shared : []);
+      plState.shared = raw.map((p) => Object.assign({}, p, {
+        items: vaultFilterList(Array.isArray(p.items) ? p.items : [], (it) => it && it.key),
+      }));
+      plState.sharedLoaded = true;
+    }
+  } catch (_) {}
+}
 async function loadPlaylists(force) {
   if (plState.busy) return;
   if (!force && plState.loaded && Date.now() - plState.at < 8000) {
@@ -17211,7 +17500,7 @@ async function loadPlaylists(force) {
   plState.error = "";
   if (route === "lib" && libTab === "playlists" && !plState.loaded) renderPlaylists();
   try {
-    const ans = await call("GET", "api/playlists");
+    const [ans] = await Promise.all([call("GET", "api/playlists"), loadSharedPlaylists()]);
     plState.busy = false;
     if (!ans || !ans.ok) {
       plState.error = (ans && ans.error) || "读取片单失败";
@@ -17273,6 +17562,32 @@ function renderPlaylists() {
     box.innerHTML = `<p class="hint bad">${esc(plState.error)}</p><button type="button" class="ghost sm" data-pl-refresh="1">重试</button>`;
     return;
   }
+  const activeShared = plState.activeSharedId ? plState.shared.find((p) => p.id === plState.activeSharedId) : null;
+  if (activeShared) {
+    const sItems = vaultFilterList(Array.isArray(activeShared.items) ? activeShared.items : [], (it) => it && it.key);
+    const sRows = sItems.length ? sItems.map((it, idx) => {
+      const thumb = it.art ? `<img src="${esc(it.art)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : "";
+      const sub = [it.subtitle, it.duration > 0 ? clock(it.duration) : ""].filter(Boolean).join(" · ");
+      return `<div class="pl-row">
+        <button type="button" class="pl-row-play" data-pl-splay="${idx}">
+          <span class="pl-row-art">${thumb}</span>
+          <span class="pl-row-tx"><b>${esc(it.title)}</b><small><span class="pl-badge">${esc(plSiteLabel(it.site))}</span>${esc(sub || "点击播放")}</small></span>
+        </button>
+      </div>`;
+    }).join("") : `<div class="fav-empty"><b>片单里暂无可显示条目</b></div>`;
+    box.innerHTML = `<div class="pl-head">
+      <div class="pl-head-l">
+        <button type="button" class="ghost sm" data-pl-back="1">${ic("back", 16)}全部片单</button>
+        <h2>${esc(activeShared.name)}</h2>
+        <span class="pl-shared-badge">家庭共享</span>
+        <span class="hint">${sItems.length} 条${activeShared.owner ? " · 来自 " + esc(activeShared.owner) : ""}${activeShared.desc ? " · " + esc(activeShared.desc) : ""}</span>
+      </div>
+      <div class="inline">
+        ${sItems.length ? `<button type="button" class="btn pri sm" data-pl-splayall="1">${ic("play", 15)}全部连播</button>` : ""}
+      </div>
+    </div><div class="pl-items">${sRows}</div>`;
+    return;
+  }
   const active = plState.activeId ? plState.list.find((p) => p.id === plState.activeId) : null;
   if (active) {
     const items = active.items || [];
@@ -17300,10 +17615,12 @@ function renderPlaylists() {
       <div class="pl-head-l">
         <button type="button" class="ghost sm" data-pl-back="1">${ic("back", 16)}全部片单</button>
         <h2>${esc(active.name)}</h2>
+        ${active.shared ? `<span class="pl-shared-badge">家庭共享</span>` : ""}
         <span class="hint">${items.length} 条${active.desc ? " · " + esc(active.desc) : ""}</span>
       </div>
       <div class="inline">
         ${items.length ? `<button type="button" class="btn pri sm" data-pl-playall="1">${ic("play", 15)}全部连播</button>` : ""}
+        <button type="button" class="ghost sm pl-share-btn" data-pl-share="${esc(active.id)}" aria-pressed="${!!active.shared}">${active.shared ? "取消共享" : "家庭共享"}</button>
         <button type="button" class="ghost sm" data-pl-export="json" data-pl-id="${esc(active.id)}">导出 JSON</button>
         <button type="button" class="ghost sm" data-pl-export="m3u" data-pl-id="${esc(active.id)}">导出 M3U</button>
         <button type="button" class="ghost sm" data-pl-edit="${plState.editing ? "0" : "1"}">编辑</button>
@@ -17326,8 +17643,16 @@ function renderPlaylists() {
   </form>` : "";
   const cards = plState.list.length ? `<div class="pl-grid">${plState.list.map((p) => {
     const sub = [p.count + " 条", p.updated_at ? ago(p.updated_at) : ""].filter(Boolean).join(" · ");
-    return `<button type="button" class="pl-card" data-pl-open="${esc(p.id)}">${plCoverHTML(p.covers)}<b>${esc(p.name)}</b><small>${esc(p.desc || sub)}</small></button>`;
+    const sharedBadge = p.shared ? `<span class="pl-shared-badge">家庭共享</span>` : "";
+    return `<button type="button" class="pl-card" data-pl-open="${esc(p.id)}">${plCoverHTML(p.covers)}<b>${esc(p.name)} ${sharedBadge}</b><small>${esc(p.desc || sub)}</small></button>`;
   }).join("")}</div>` : `<div class="fav-empty"><b>还没有自定义片单</b>点击「新建片单」，把片库、B 站、YouTube、腾讯/优酷/爱奇艺/芒果 TV 的内容编排在一起。</div>`;
+  const sharedCards = plState.shared.length ? `<div class="pl-grid">${plState.shared.map((p) => {
+    const fItems = vaultFilterList(Array.isArray(p.items) ? p.items : [], (it) => it && it.key);
+    const cnt = Array.isArray(p.items) ? fItems.length : Number(p.count || 0);
+    const sub = [p.owner ? `来自 ${p.owner}` : "", `${cnt} 条`].filter(Boolean).join(" · ");
+    return `<button type="button" class="pl-card" data-pl-sopen="${esc(p.id)}">${plCoverHTML(p.covers)}<b>${esc(p.name)} <span class="pl-shared-badge">家庭共享</span></b><small>${esc(p.desc || sub)}</small></button>`;
+  }).join("")}</div>` : `<p class="hint">暂时没有家人共享的片单。打开自己的片单点击「家庭共享」即可共享给家庭成员。</p>`;
+  const sharedSec = `<section class="pl-shared-sec" aria-label="家庭共享片单"><div class="pl-head"><div class="pl-head-l"><h2>家庭共享片单</h2><span class="hint">${plState.shared.length} 个片单</span></div></div>${sharedCards}</section>`;
   box.innerHTML = `<div class="pl-head">
     <div class="pl-head-l"><h2>我的片单</h2><span class="hint">${plState.list.length} 个片单</span></div>
     <div class="inline">
@@ -17335,7 +17660,7 @@ function renderPlaylists() {
       <button type="button" class="ghost sm" data-pl-import="${plState.importing ? "0" : "1"}">导入片单</button>
       <button type="button" class="ghost sm" data-pl-refresh="1">刷新</button>
     </div>
-  </div>${createForm}${importForm}${cards}`;
+  </div>${createForm}${importForm}${cards}${sharedSec}`;
 }
 function openPlaylistPicker(item) {
   if (!item) return;
@@ -17372,10 +17697,44 @@ if ($("plBox")) {
     if (ds.plRefresh) { loadPlaylists(true); return; }
     if (ds.plCreate !== undefined) { plState.creating = ds.plCreate === "1"; if (plState.creating) plState.importing = false; renderPlaylists(); return; }
     if (ds.plImport !== undefined) { plState.importing = ds.plImport === "1"; if (plState.importing) plState.creating = false; renderPlaylists(); return; }
-    if (ds.plOpen) { plState.activeId = ds.plOpen; plState.editing = false; renderPlaylists(); return; }
-    if (ds.plBack) { plState.activeId = ""; plState.editing = false; renderPlaylists(); return; }
+    if (ds.plOpen) { plState.activeId = ds.plOpen; plState.activeSharedId = ""; plState.editing = false; renderPlaylists(); return; }
+    if (ds.plSopen) { plState.activeSharedId = ds.plSopen; plState.activeId = ""; plState.editing = false; renderPlaylists(); return; }
+    if (ds.plBack) { plState.activeId = ""; plState.activeSharedId = ""; plState.editing = false; renderPlaylists(); return; }
     if (ds.plEdit !== undefined) { plState.editing = ds.plEdit === "1"; renderPlaylists(); return; }
+    const activeShared = plState.shared.find((p) => p.id === plState.activeSharedId);
+    if (activeShared && (ds.plSplayall || ds.plSplay !== undefined)) {
+      const fItems = vaultFilterList(Array.isArray(activeShared.items) ? activeShared.items : [], (it) => it && it.key);
+      if (ds.plSplayall && fItems.length) {
+        const queueable = fItems.filter((x) => x.play && x.play.kind !== "cnplat");
+        plPlayItem(fItems[0], queueable.length ? queueable : null);
+      } else if (ds.plSplay !== undefined) {
+        const idx = Number(ds.plSplay);
+        const it = fItems[idx];
+        if (it) {
+          const rest = fItems.slice(idx).filter((x) => x.play && x.play.kind !== "cnplat");
+          plPlayItem(it, rest.length ? rest : null);
+        }
+      }
+      return;
+    }
     const active = plState.list.find((p) => p.id === plState.activeId);
+    if (ds.plShare && active) {
+      const nextShared = !active.shared;
+      t.disabled = true;
+      try {
+        const ans = await call("POST", "api/playlists/update", { id: active.id, shared: nextShared });
+        if (ans && ans.ok && ans.playlist) {
+          plReplaceLocal(ans.playlist);
+          await loadSharedPlaylists();
+          toast(nextShared ? "已共享到家庭共享片单" : "已取消家庭共享");
+          renderPlaylists();
+        } else {
+          toast((ans && ans.error) || "更新共享状态失败", true);
+        }
+      } catch (_) { toast("网络不通", true); }
+      finally { t.disabled = false; }
+      return;
+    }
     if (ds.plExport && active) {
       const fmt = ds.plExport === "m3u" ? "m3u" : "json";
       const a = document.createElement("a");
@@ -17545,22 +17904,23 @@ if ($("plSheetBody")) {
 const LIB_TABS = [["local", "我的片库", "lib"], ["pansou", "网盘找片", "search"], ["web", "网址片源", "link"], ["history", "历史", "hist"], ["calendar", "日历", "cal"], ["favs", "收藏", "star"], ["bookmarks", "书签", "bookmark"], ["playlists", "片单", "list"], ["stats", "统计", "chart"], ["vault", "保险箱", "lock"], ["douban", "豆瓣", "star"]];
 
 // ---- 观影统计与报告导出（#5，#/lib/stats，UI 与 Canvas 导出见 console-libtools.js）----
-const statsState = { days: 30, data: null, busy: false, error: "", at: 0 };
+const statsState = { days: 30, month: "", data: null, busy: false, error: "", at: 0 };
 const statsWallMap = new Map();
 function openStats() {
   loadLibToolsBundle().then(() => { if (route === "lib" && libTab === "stats") renderStats(); }).catch(() => {});
   renderStats();
-  if (!statsState.data || Date.now() - statsState.at > 15000) loadStats(statsState.days, false);
+  if (!statsState.data || Date.now() - statsState.at > 15000) loadStats(statsState.days, false, statsState.month);
 }
-async function loadStats(days, force) {
+async function loadStats(days, force, month) {
   const d = Number.isFinite(Number(days)) ? Number(days) : 30;
   if (statsState.busy && !force) return;
   statsState.days = d;
+  if (month !== undefined) statsState.month = month ? String(month).trim() : "";
   statsState.busy = true;
   statsState.error = "";
   renderStats();
   try {
-    const ans = await LT_API.statsWatch(d);
+    const ans = await LT_API.statsWatch(d, statsState.month || "");
     statsState.busy = false;
     if (!ans || !ans.ok) statsState.error = (ans && ans.error) || "加载统计失败";
     else { statsState.data = ans; statsState.at = Date.now(); }
@@ -17577,7 +17937,8 @@ function renderStats() {
   if (box) box.innerHTML = `<p class="hint">正在汇总观影数据…</p>`;
 }
 function exportStatsReport() {
-  loadLibToolsBundle().then((lt) => lt.exportStatsPng("RooTV-观影报告.png")).catch(() => toast("导出失败", true));
+  const name = statsState.month ? `RooTV-观影月报-${statsState.month}.png` : "RooTV-观影报告.png";
+  loadLibToolsBundle().then((lt) => lt.exportStatsPng(name)).catch(() => toast("导出失败", true));
 }
 
 const bmState = { items: [], busy: false, error: "", at: 0 };
@@ -19685,18 +20046,19 @@ async function loadLibTags(force) {
 }
 function getLibTagEntry(key) {
   const e = key && libTagsState.map[key];
-  if (!e || typeof e !== "object") return { tags: [], rating: 0 };
-  return { tags: normalizeUserTags(e.tags || []), rating: clampStarRating(e.rating) };
+  if (!e || typeof e !== "object") return { tags: [], rating: 0, review: "" };
+  return { tags: normalizeUserTags(e.tags || []), rating: clampStarRating(e.rating), review: sanitizeShortReview(e.review || "") };
 }
-async function saveLibTagEntry(key, tags, rating) {
+async function saveLibTagEntry(key, tags, rating, review) {
   if (!key || isGuest()) return;
   const cleanTags = normalizeUserTags(tags);
   const cleanRating = clampStarRating(rating);
   const prev = getLibTagEntry(key);
-  libTagsState.map[key] = { tags: cleanTags, rating: cleanRating };
+  const cleanReview = review !== undefined ? sanitizeShortReview(review) : prev.review;
+  libTagsState.map[key] = { tags: cleanTags, rating: cleanRating, review: cleanReview };
   renderLib();
   try {
-    const ans = await call("POST", "api/library/tags/set", { key, tags: cleanTags, rating: cleanRating });
+    const ans = await call("POST", "api/library/tags/set", { key, tags: cleanTags, rating: cleanRating, review: cleanReview });
     if (!ans || !ans.ok) {
       libTagsState.map[key] = prev;
       renderLib();
@@ -19712,6 +20074,27 @@ async function saveLibTagEntry(key, tags, rating) {
     toast("保存失败：网络不通", true);
   }
 }
+async function saveLibReview(key, review, btn) {
+  if (!key || isGuest()) return;
+  const cleanReview = sanitizeShortReview(review);
+  const prev = getLibTagEntry(key);
+  if (btn) btn.disabled = true;
+  try {
+    const ans = await call("POST", "api/library/tags/set", { key, review: cleanReview });
+    if (!ans || !ans.ok) {
+      toast((ans && ans.error) || "保存短评失败", true);
+      return;
+    }
+    libTagsState.map[key] = { tags: prev.tags, rating: prev.rating, review: cleanReview };
+    if (Array.isArray(ans.all_tags)) libTagsState.allTags = normalizeUserTags(ans.all_tags);
+    toast(cleanReview ? "已保存短评" : "已清空短评");
+  } catch (err) {
+    if (err instanceof SignedOut) { signedOut(); return; }
+    toast("保存失败：网络不通", true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
 function libUserMetaHTML(key) {
   const entry = getLibTagEntry(key);
   const stars = [1, 2, 3, 4, 5].map((n) =>
@@ -19720,7 +20103,8 @@ function libUserMetaHTML(key) {
   const chips = entry.tags.map((tag) =>
     `<span class="tag-chip">${esc(tag)}<button type="button" data-libtagdel="${esc(tag)}" data-libtagkey="${esc(key)}" aria-label="移除标签 ${esc(tag)}">×</button></span>`
   ).join("");
-  return `<div class="lib-user-meta" data-libuserkey="${esc(key)}"><div class="star-rating" role="group" aria-label="我的评分">${stars}<small>${entry.rating ? entry.rating + " / 5" : "未评分"}</small></div><div class="tag-chips" aria-label="自定义标签">${chips}<button type="button" class="tag-add-btn" data-libtagadd="${esc(key)}">+ 标签</button></div></div>`;
+  const reviewBox = `<div class="lib-review-box"><textarea class="field lib-review-input" maxlength="300" rows="2" placeholder="写一句观后短评（最多 300 字）" data-libreview-in="${esc(key)}" aria-label="我的短评">${esc(entry.review)}</textarea><div class="lib-review-foot"><small class="lib-review-cnt">${entry.review.length}/300</small><button type="button" class="btn sm" data-libreview-save="${esc(key)}">保存短评</button></div></div>`;
+  return `<div class="lib-user-meta" data-libuserkey="${esc(key)}"><div class="star-rating" role="group" aria-label="我的评分">${stars}<small>${entry.rating ? entry.rating + " / 5" : "未评分"}</small></div>${reviewBox}<div class="tag-chips" aria-label="自定义标签">${chips}<button type="button" class="tag-add-btn" data-libtagadd="${esc(key)}">+ 标签</button></div></div>`;
 }
 function libVisibleItemKeys() {
   const d = lib.data;
@@ -19766,7 +20150,26 @@ async function batchSetLibWatched(watched) {
   loadHome(true);
 }
 
+$("libBox").addEventListener("input", (event) => {
+  const rv = event.target.closest("[data-libreview-in]");
+  if (!rv) return;
+  const box = rv.closest(".lib-review-box");
+  const cnt = box && box.querySelector(".lib-review-cnt");
+  if (cnt) cnt.textContent = `${sanitizeShortReview(rv.value).length}/300`;
+});
 $("libBox").addEventListener("click", async (event) => {
+  const rvSave = event.target.closest("[data-libreview-save]");
+  if (rvSave) {
+    const key = rvSave.dataset.libreviewSave || "";
+    const box = rvSave.closest(".lib-review-box");
+    const inp = box && box.querySelector("[data-libreview-in]");
+    const val = inp ? inp.value : "";
+    if (inp) inp.value = sanitizeShortReview(val);
+    const cnt = box && box.querySelector(".lib-review-cnt");
+    if (cnt) cnt.textContent = `${sanitizeShortReview(val).length}/300`;
+    saveLibReview(key, val, rvSave);
+    return;
+  }
   const starBtn = event.target.closest("[data-libstar]");
   if (starBtn) {
     const key = starBtn.dataset.libtagkey || "";

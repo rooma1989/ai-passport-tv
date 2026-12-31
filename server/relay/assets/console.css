@@ -3811,6 +3811,208 @@ html.rootv-kids-mode #kidsModeBadge { display: inline-flex; }
   display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px;
 }
 
+/* ---- 组合19：#22 像素时钟看板 / #9 本地录播 DVR / #14 家庭共享片单 / #15 短评与月报 ---- */
+.comp-clock-wrap {
+  display: grid; gap: 14px;
+}
+.comp-clock-preview {
+  display: grid; gap: 6px; justify-items: center; text-align: center;
+  padding: 20px 18px; border-radius: 16px;
+  border: 1px solid var(--sep);
+  background: #101116; color: #f5f5f7;
+  transition: background var(--t-fast), border-color var(--t-fast);
+}
+.comp-clock-time {
+  font: 800 clamp(30px, 5vw, 48px)/1.08 var(--mono);
+  letter-spacing: 2px;
+}
+.comp-clock-meta {
+  font: 500 12.5px/1.35 var(--sans);
+  opacity: .78;
+}
+.comp-clock-np {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 3px 10px; border-radius: 999px;
+  font: 600 11.5px/1.3 var(--sans);
+  background: rgba(255, 255, 255, .1);
+}
+.comp-clock-preview.clock-pixel {
+  background: #0d1117; border-color: rgba(86, 211, 100, .4);
+  color: #7ee787;
+  box-shadow: inset 0 0 24px rgba(46, 160, 67, .12);
+}
+.comp-clock-preview.clock-pixel .comp-clock-time {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  letter-spacing: 4px;
+  text-shadow: 0 0 10px rgba(126, 231, 135, .45);
+}
+.comp-clock-preview.clock-neon {
+  background: radial-gradient(circle at 50% 35%, #1d1033 0%, #09070f 75%);
+  border-color: rgba(0, 229, 255, .45);
+  color: #6df2ff;
+  box-shadow: 0 0 24px rgba(0, 229, 255, .16), inset 0 0 20px rgba(255, 79, 216, .14);
+}
+.comp-clock-preview.clock-neon .comp-clock-time {
+  color: #e6fbff;
+  text-shadow: 0 0 8px rgba(0, 229, 255, .85), 0 0 20px rgba(255, 79, 216, .55);
+  animation: compNeonPulse 3.2s ease-in-out infinite;
+}
+.comp-clock-preview.clock-retro {
+  background: #231910; border-color: rgba(255, 179, 71, .45);
+  color: #ffb347;
+  box-shadow: inset 0 0 18px rgba(255, 140, 0, .12);
+}
+.comp-clock-preview.clock-retro .comp-clock-time {
+  font-family: Georgia, "Times New Roman", serif;
+  letter-spacing: 2px;
+  text-shadow: 0 2px 6px rgba(255, 140, 0, .35);
+}
+.comp-clock-preview.clock-minimal {
+  background: var(--fill); border-color: var(--sep);
+  color: var(--label);
+}
+.comp-clock-preview.clock-minimal .comp-clock-time {
+  font-family: var(--sans); font-weight: 700; letter-spacing: .5px;
+}
+@keyframes compNeonPulse {
+  0%, 100% { text-shadow: 0 0 8px rgba(0, 229, 255, .85), 0 0 20px rgba(255, 79, 216, .55); }
+  50% { text-shadow: 0 0 5px rgba(0, 229, 255, .5), 0 0 12px rgba(255, 79, 216, .28); }
+}
+.comp-clock-cfg {
+  display: grid; gap: 10px;
+}
+.comp-clock-styles {
+  display: flex; flex-wrap: wrap; gap: 6px;
+}
+.comp-clock-styles button {
+  padding: 5px 12px; border-radius: 999px;
+  background: var(--fill); border: 1px solid var(--sep);
+  color: var(--label-2); font: 600 12.5px/1.2 var(--sans); cursor: pointer;
+}
+.comp-clock-styles button[aria-pressed="true"] {
+  background: rgba(255, 107, 61, .2);
+  border-color: rgba(255, 107, 61, .45);
+  color: var(--brand);
+}
+.comp-clock-toggles {
+  display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
+  font-size: 13px; color: var(--label-2);
+}
+.comp-clock-toggles label {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+}
+.comp-clock-row {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+}
+.comp-clock-row .field {
+  flex: 1; min-width: 160px; max-width: 280px;
+}
+:root[data-power-save="1"] .comp-clock-preview,
+:root[data-power-save="1"] .comp-clock-preview.clock-neon,
+:root[data-power-save="1"] .comp-clock-preview.clock-pixel,
+:root[data-power-save="1"] .comp-clock-preview.clock-retro {
+  box-shadow: none;
+}
+:root[data-power-save="1"] .comp-clock-preview .comp-clock-time {
+  animation: none; text-shadow: none;
+}
+
+.dvr-panel {
+  margin: 18px 0 6px; padding: 14px 16px; border-radius: var(--r-l);
+  background: var(--glass-bg); border: 1px solid var(--mat-line);
+  display: grid; gap: 10px;
+}
+.dvr-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+}
+.dvr-head h3 {
+  margin: 0; font: 700 15px/1.3 var(--sans);
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.dvr-list {
+  display: grid; gap: 8px;
+}
+.dvr-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 9px 12px; border-radius: 12px;
+  background: var(--fill); border: 1px solid var(--sep);
+}
+.dvr-item-main {
+  min-width: 180px; flex: 1; display: grid; gap: 2px;
+}
+.dvr-item-main b {
+  font: 600 13.5px/1.3 var(--sans);
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.dvr-item-main small {
+  font-size: 12px; color: var(--label-2);
+}
+.dvr-item-acts {
+  display: flex; align-items: center; gap: 6px; flex: none;
+}
+.dvr-rec-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: #ff3b30; flex: none;
+  animation: dvrPulse 1.3s ease-in-out infinite;
+}
+@keyframes dvrPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .35; transform: scale(.82); }
+}
+:root[data-power-save="1"] .dvr-rec-dot { animation: none; }
+.dvr-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.dvr-btn.rec {
+  color: #ff6961;
+  border-color: rgba(255, 59, 48, .55);
+}
+
+.pl-shared-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--brand) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--brand) 40%, transparent);
+  color: var(--brand); font: 600 11px/1.4 var(--sans);
+  white-space: nowrap;
+}
+.pl-shared-sec {
+  margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--sep);
+}
+.pl-share-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--brand) 18%, transparent);
+  border-color: color-mix(in srgb, var(--brand) 48%, transparent);
+  color: var(--brand);
+}
+
+.lib-review-box {
+  width: 100%; max-width: 520px;
+  display: grid; gap: 6px; margin-top: 4px;
+}
+.lib-review-input {
+  width: 100%; min-height: 54px; resize: vertical;
+  font: 400 13px/1.45 var(--sans);
+}
+.lib-review-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.lib-review-cnt {
+  font-size: 11.5px; color: var(--label-3);
+}
+.st-month-pick {
+  height: 32px; padding: 0 10px; border-radius: 999px;
+  font: 600 12.5px/1.2 var(--sans);
+  min-width: 132px;
+}
+:root[data-theme=light] .dvr-panel,
+:root[data-theme=light] .dvr-item {
+  background: rgba(255, 255, 255, .86); border-color: rgba(0, 0, 0, .09);
+}
+:root[data-theme=light] .comp-clock-preview.clock-minimal {
+  background: rgba(0, 0, 0, .04); border-color: rgba(0, 0, 0, .12); color: #1d1d1f;
+}
+
+
 
 
 

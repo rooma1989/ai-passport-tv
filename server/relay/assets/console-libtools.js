@@ -271,8 +271,11 @@
   function renderStats() {
     const box = $("statsBox");
     if (!box) return;
-    const rangeHTML = `<div class="chips" role="group" aria-label="统计时间范围">${STATS_RANGES.map(([d, label]) => `<button type="button" data-st-days="${d}" aria-pressed="${statsState.days === d}">${label}</button>`).join("")}</div>`;
-    const barHTML = `<div class="st-bar">${rangeHTML}<div class="st-bar-acts"><button type="button" class="btn sm" id="stFresh">${ic("refresh", 15)}刷新</button><button type="button" class="btn sm pri" id="stExport"${statsState.data ? "" : " disabled"}>导出观影报告长图</button></div></div>`;
+    const activeMonth = statsState.month || "";
+    const recentMonths = typeof buildRecentMonths === "function" ? buildRecentMonths(new Date(), 6) : [];
+    const rangeHTML = `<div class="chips" role="group" aria-label="统计时间范围">${STATS_RANGES.map(([d, label]) => `<button type="button" data-st-days="${d}" aria-pressed="${!activeMonth && statsState.days === d}">${label}</button>`).join("")}</div>`;
+    const monthHTML = `<select class="field st-month-pick" id="stMonthPick" aria-label="月度报告"><option value="">月度报告</option>${recentMonths.map((m) => `<option value="${esc(m.value)}"${activeMonth === m.value ? " selected" : ""}>${esc(m.label)}</option>`).join("")}</select>`;
+    const barHTML = `<div class="st-bar">${rangeHTML}<div class="st-bar-acts">${monthHTML}<button type="button" class="btn sm" id="stFresh">${ic("refresh", 15)}刷新</button><button type="button" class="btn sm pri" id="stExport"${statsState.data ? "" : " disabled"}>导出观影报告长图</button></div></div>`;
     if (statsState.busy && !statsState.data) {
       box.innerHTML = barHTML + `<p class="hint">正在汇总观影数据…</p>`;
       return;
@@ -336,7 +339,8 @@
   }
 
   function exportStatsPng(filename) {
-    const outName = filename || "RooTV-观影报告.png";
+    const mm = statsState.month && /^(\d{4})-(\d{2})$/.exec(String(statsState.month).trim());
+    const outName = filename || (mm ? `RooTV-观影月报-${statsState.month}.png` : "RooTV-观影报告.png");
     const d = statsState.data;
     if (!d) { toast("请先等待统计数据加载完成", true); return; }
     const W = 760, H = 980;
@@ -377,14 +381,15 @@
 
     const font = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
     const rangeObj = STATS_RANGES.find(([v]) => v === statsState.days);
-    const rangeLabel = rangeObj ? rangeObj[1] : `近 ${statsState.days} 天`;
+    const rangeLabel = mm ? `${mm[1]} 年 ${Number(mm[2])} 月` : (rangeObj ? rangeObj[1] : `近 ${statsState.days} 天`);
+    const reportTitle = mm ? `${mm[1]} 年 ${Number(mm[2])} 月观影月报` : "我的观影报告";
     const todayStr = new Date().toISOString().slice(0, 10);
     ctx.fillStyle = "#ff6b3d";
     ctx.font = `700 18px ${font}`;
     ctx.fillText("RooTV · 小鼠电视", 68, 92);
     ctx.fillStyle = "#f5f5f7";
     ctx.font = `800 44px ${font}`;
-    ctx.fillText("我的观影报告", 68, 150);
+    ctx.fillText(reportTitle, 68, 150);
     ctx.fillStyle = "rgba(235,235,245,0.68)";
     ctx.font = `500 18px ${font}`;
     ctx.fillText(`${rangeLabel} · 生成于 ${todayStr}`, 68, 186);
@@ -873,18 +878,25 @@
 
   function bindLibToolsEvents() {
     if ($("statsBox")) {
+      $("statsBox").addEventListener("change", (event) => {
+        const pick = event.target.closest("#stMonthPick");
+        if (pick) {
+          const val = String(pick.value || "").trim();
+          loadStats(statsState.days, true, val);
+        }
+      });
       $("statsBox").addEventListener("click", (event) => {
         const dBtn = event.target.closest("[data-st-days]");
         if (dBtn) {
-          loadStats(Number(dBtn.dataset.stDays || 0), true);
+          loadStats(Number(dBtn.dataset.stDays || 0), true, "");
           return;
         }
         if (event.target.closest("#stFresh")) {
-          loadStats(statsState.days, true);
+          loadStats(statsState.days, true, statsState.month || "");
           return;
         }
         if (event.target.closest("#stExport")) {
-          exportStatsPng("RooTV-观影报告.png");
+          exportStatsPng();
           return;
         }
         const open = event.target.closest("[data-st-open]");

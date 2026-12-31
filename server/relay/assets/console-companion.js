@@ -11,7 +11,128 @@
     ["mirror", "桌面观影联动"],
     ["pomodoro", "番茄钟专注"],
     ["photoframe", "海报数字相框"],
+    ["clock", "像素时钟看板"],
   ];
+  const CLOCK_STYLES = [
+    ["pixel", "像素"],
+    ["neon", "霓虹"],
+    ["retro", "复古"],
+    ["minimal", "极简"],
+  ];
+  let clockPreviewTimer = 0;
+  let clockDraft = null;
+  let clockDraftKey = "";
+  function stopClockPreviewTimer() {
+    if (clockPreviewTimer) {
+      clearInterval(clockPreviewTimer);
+      clockPreviewTimer = 0;
+    }
+  }
+  function getClockStyle(v) {
+    if (typeof normalizeClockStyle === "function") return normalizeClockStyle(v);
+    const s = String(v == null ? "" : v).trim().toLowerCase();
+    return CLOCK_STYLES.some(([id]) => id === s) ? s : "pixel";
+  }
+  function getClockConfig(st) {
+    const raw = (st && st.clock) || {};
+    const key = JSON.stringify([raw.style, raw.hour24, raw.show_seconds, raw.show_date, raw.show_now_playing, raw.city]);
+    if (!clockDraft || key !== clockDraftKey) {
+      clockDraftKey = key;
+      clockDraft = {
+        style: getClockStyle(raw.style),
+        hour24: raw.hour24 !== false,
+        show_seconds: raw.show_seconds !== false,
+        show_date: raw.show_date !== false,
+        show_now_playing: raw.show_now_playing !== false,
+        city: String(raw.city || "").trim().slice(0, 40),
+      };
+    }
+    return clockDraft;
+  }
+  function formatClockPreview(cfg, now) {
+    const d = now || new Date();
+    let h = d.getHours();
+    const ap = cfg.hour24 ? "" : (h >= 12 ? " PM" : " AM");
+    if (!cfg.hour24) h = h % 12 || 12;
+    const hh = String(h).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    const ss = String(d.getSeconds()).padStart(2, "0");
+    const time = cfg.show_seconds ? `${hh}:${mm}:${ss}${ap}` : `${hh}:${mm}${ap}`;
+    const metaParts = [];
+    if (cfg.show_date) {
+      const wd = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][d.getDay()];
+      metaParts.push(`${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日 · ${wd}`);
+    }
+    if (cfg.city) metaParts.push(cfg.city);
+    return { time, meta: metaParts.join(" · ") };
+  }
+  function syncClockPreviewDOM(st) {
+    const elPrev = $("compClockPreview");
+    if (!elPrev || !elPrev.isConnected) {
+      stopClockPreviewTimer();
+      return;
+    }
+    const cfg = getClockConfig(st);
+    const { time, meta } = formatClockPreview(cfg);
+    const elTime = $("compClockTime");
+    if (elTime) elTime.textContent = time;
+    const elMeta = $("compClockMeta");
+    if (elMeta) {
+      elMeta.textContent = meta;
+      elMeta.hidden = !meta;
+    }
+    const np = (st && st.mirror && st.mirror.now_playing) || (st && st.now_playing) || {};
+    const elNp = $("compClockNp");
+    if (elNp) {
+      const show = !!cfg.show_now_playing && !!(np && np.title);
+      elNp.hidden = !show;
+      if (show) elNp.textContent = `正在播放：${np.title}`;
+    }
+    elPrev.className = `comp-clock-preview clock-${cfg.style}`;
+  }
+  function startClockPreviewTimer(st) {
+    stopClockPreviewTimer();
+    syncClockPreviewDOM(st);
+    clockPreviewTimer = setInterval(() => {
+      if (typeof route !== "undefined" && route !== "devices") { stopClockPreviewTimer(); return; }
+      const curSt = (typeof comp !== "undefined" && comp && comp.state) || {};
+      if (curSt.mode !== "clock") { stopClockPreviewTimer(); return; }
+      syncClockPreviewDOM(curSt);
+    }, 1000);
+  }
+  async function saveClockSettings(btn) {
+    const st = (typeof comp !== "undefined" && comp && comp.state) || {};
+    const cfg = getClockConfig(st);
+    const cityInp = $("compClockCity");
+    if (cityInp) cfg.city = String(cityInp.value || "").trim().slice(0, 40);
+    const payload = {
+      style: getClockStyle(cfg.style),
+      hour24: !!cfg.hour24,
+      show_seconds: !!cfg.show_seconds,
+      show_date: !!cfg.show_date,
+      show_now_playing: !!cfg.show_now_playing,
+      city: cfg.city,
+    };
+    if (btn) btn.disabled = true;
+    try {
+      const ans = await call("POST", "api/companion/clock", payload);
+      if (ans && ans.ok !== false) {
+        const nextClock = ans.clock || payload;
+        if (!comp.state) comp.state = { mode: "clock" };
+        comp.state.clock = Object.assign({}, payload, nextClock);
+        clockDraft = null;
+        clockDraftKey = "";
+        toast("已保存像素时钟看板设置");
+        renderCompanionCard();
+      } else {
+        toast((ans && ans.error) || "保存看板设置失败", true);
+      }
+    } catch (_) {
+      toast("保存看板设置失败：网络不通", true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
   const COMP_NOISES = [
     ["off", "静音"],
     ["rain", "雨声"],
@@ -188,8 +309,35 @@
       bodyHTML = `<div class="comp-pf"><div class="comp-pf-thumb">${thumb}</div>
         <div><b>${esc((cur && cur.title) || "暂无已匹配海报")}</b><p class="hint" style="margin:4px 0 10px">第 ${pf.total ? (pf.index || 0) + 1 : 0} / ${pf.total || 0} 张 · 每 ${pf.interval_sec || 20} 秒轮播</p>
         <div class="vault-acts"><button type="button" class="ghost sm" data-pf-act="prev">上一张</button><button type="button" class="ghost sm" data-pf-act="next">下一张</button><button type="button" class="btn pri sm" data-pf-full="1"${cur && cur.poster ? "" : " disabled"}>全屏相框</button></div></div></div>`;
+    } else if (mode === "clock") {
+      const cfg = getClockConfig(st);
+      const { time, meta } = formatClockPreview(cfg);
+      const np = (st.mirror && st.mirror.now_playing) || st.now_playing || {};
+      const showNp = !!cfg.show_now_playing && !!(np && np.title);
+      bodyHTML = `<div class="comp-clock-wrap">
+        <div class="comp-clock-preview clock-${esc(cfg.style)}" id="compClockPreview">
+          <div class="comp-clock-time" id="compClockTime">${esc(time)}</div>
+          <div class="comp-clock-meta" id="compClockMeta"${meta ? "" : " hidden"}>${esc(meta)}</div>
+          <div class="comp-clock-np" id="compClockNp"${showNp ? "" : " hidden"}>${showNp ? esc(`正在播放：${np.title}`) : ""}</div>
+        </div>
+        <div class="comp-clock-cfg">
+          <div class="comp-clock-styles" role="group" aria-label="时钟风格">${CLOCK_STYLES.map(([id, lbl]) => `<button type="button" data-clock-style="${id}" aria-pressed="${cfg.style === id}">${lbl}</button>`).join("")}</div>
+          <div class="comp-clock-toggles">
+            <label><input type="checkbox" data-clock-opt="hour24"${cfg.hour24 ? " checked" : ""}> 24 小时制</label>
+            <label><input type="checkbox" data-clock-opt="show_seconds"${cfg.show_seconds ? " checked" : ""}> 显示秒数</label>
+            <label><input type="checkbox" data-clock-opt="show_date"${cfg.show_date ? " checked" : ""}> 显示日期</label>
+            <label><input type="checkbox" data-clock-opt="show_now_playing"${cfg.show_now_playing ? " checked" : ""}> 显示正在播放</label>
+          </div>
+          <div class="comp-clock-row">
+            <input type="text" class="field" id="compClockCity" maxlength="40" placeholder="城市名称（例如：上海）" value="${esc(cfg.city)}" aria-label="城市名称">
+            <button type="button" class="btn pri sm" data-clock-save="1">保存看板设置</button>
+          </div>
+        </div>
+      </div>`;
     }
-    box.innerHTML = `<div class="comp-head"><div><h2>ESP32 小电视伴侣</h2><small>桌面联动 · 专注番茄钟与白噪音 · 片库海报相框</small></div>${modesHTML}</div><div class="comp-body">${bodyHTML}</div>`;
+    box.innerHTML = `<div class="comp-head"><div><h2>ESP32 小电视伴侣</h2><small>桌面联动 · 专注番茄钟与白噪音 · 片库海报相框 · 像素时钟看板</small></div>${modesHTML}</div><div class="comp-body">${bodyHTML}</div>`;
+    if (mode === "clock") startClockPreviewTimer(st);
+    else stopClockPreviewTimer();
     emitPomodoroTick(st);
   }
 
@@ -213,6 +361,32 @@
           else startAmbientNoise(noise);
         } else if (b.dataset.pfAct) compPfAction(b.dataset.pfAct);
         else if (b.dataset.pfFull) openPhotoFrame();
+        else if (b.dataset.clockStyle) {
+          const st = (comp && comp.state) || {};
+          const cfg = getClockConfig(st);
+          cfg.style = getClockStyle(b.dataset.clockStyle);
+          for (const sb of qsa("#companionCard [data-clock-style]")) {
+            sb.setAttribute("aria-pressed", String(sb.dataset.clockStyle === cfg.style));
+          }
+          syncClockPreviewDOM(st);
+        } else if (b.dataset.clockSave) {
+          saveClockSettings(b);
+        }
+      });
+      $("companionCard").addEventListener("change", (e) => {
+        const inp = e.target.closest("[data-clock-opt]");
+        if (!inp) return;
+        const st = (comp && comp.state) || {};
+        const cfg = getClockConfig(st);
+        cfg[inp.dataset.clockOpt] = !!inp.checked;
+        syncClockPreviewDOM(st);
+      });
+      $("companionCard").addEventListener("input", (e) => {
+        if (!e.target || e.target.id !== "compClockCity") return;
+        const st = (comp && comp.state) || {};
+        const cfg = getClockConfig(st);
+        cfg.city = String(e.target.value || "").trim().slice(0, 40);
+        syncClockPreviewDOM(st);
       });
     }
     if ($("pfCloseBtn")) $("pfCloseBtn").onclick = closePhotoFrame;
@@ -225,10 +399,12 @@
     SHORTCUT_DEFS,
     COMP_MODES,
     COMP_NOISES,
+    CLOCK_STYLES,
     copyQuickText,
     renderShortcutsCard,
     startAmbientNoise,
     stopAmbientNoise,
+    stopClockPreviewTimer,
     openPhotoFrame,
     closePhotoFrame,
     renderCompanionCard,
