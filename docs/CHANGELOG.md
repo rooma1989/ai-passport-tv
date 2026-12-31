@@ -6,9 +6,16 @@
 
 ## Unreleased
 
+## v0.4.4
+
+- **Privacy Vault** (`server/relay/vault.py`, `macos/RooTVApp`, `server/selfhost/backup.py`, PC console). Added a per-user PIN-locked vault (`vault/<id>.json`, `0700`/`0600`, included in backups) using salted PBKDF2-SHA256 (200k iterations), 5-fail/300s rate limiting, session-scoped auto-lock, and SHA-256 key hiding across Home, Library, and Favorites while locked. Added macOS Touch ID Keychain enrollment/unlock (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, tokens never backed up) and boss-key (`Cmd+Shift+H`) global auto-lock.
+- **LAN Watch Party** (`server/relay/watchparty.py`, PC console). Added in-memory 6-character watch-party rooms (`MAX_ROOMS=16`, `MAX_MEMBERS=12`, automatic host handoff) with host-authoritative sync, guest drift interpolation/seek, and rate-limited floating danmaku/emoji reactions (`#pcPartyDanmu`, power-save bubble fallback).
+- **ESP32 TV deep companion** (`server/relay/companion.py`, `server/selfhost/backup.py`, PC console). Added persistent companion modes (`companion.json`, `0600`, included in backups): desktop now-playing mirror, Pomodoro focus timer with lazy pure-Web-Audio ambient noise (`rain`/`fireplace`/`ocean`/`cafe`, optional auto-mute on online TVs), and matched library poster photo frame with fullscreen overlay.
+- **Mobile PWA & iOS Shortcuts deep links** (`server/relay/assets/manifest.webmanifest`, `macos/RooTVApp`, PC console). Added 4 PWA `shortcuts` (`#/action/continue`, `#/action/tv-mode`, `#/remote`, `#/lib/local`), `rootv://` macOS URL scheme with cold-start route queue, unified `#/action/*` and `#/party/<CODE>` routing, Settings 1-click copy guide for iOS Shortcuts, mobile landscape auto-fullscreen toggle, and safe tactile `navigator.vibrate` feedback.
+
 ## v0.4.3
 
-- **Watch statistics & exportable report PNG** (`server/relay/watchstats.py`, PC console). Added pure-local `GET /api/stats/watch` under Library → Stats showing total watch time, items, completions, streak days, 24-hour heatmap, platform share, top genres/people, and a finished poster wall, plus offscreen Canvas PNG report export (`RooTV-观影报告.png`).
+- **Watch statistics & exportable report PNG** (`server/relay/watchstats.py`, PC console). Added pure-local `GET /api/stats/watch` under Library → Stats showing total watch time, items, completions, streak days, 24-hour heatmap, platform share, top genres/people, and a finished poster wall, plus offscreen Canvas export to a shareable watch-report PNG.
 - **Auto movie franchises & smart rule collections** (`server/relay/collections.py`, `server/selfhost/backup.py`, PC console). Automatically groups multi-film franchises sorted by year for sequential playback; includes 4 built-in dynamic collections plus custom multi-filter rule collections (`smart-collections.json`, included in backups).
 - **Visual offline cache center** (`server/relay/libraryfull.py`, `server/relay/library.py`, PC console). Added `60 GB` cap choice, whole-file prefetch queue (`whole=True`, yields to live playback), Library → Offline Cache view with usage bar and single/all cleanup, and 1-click prefetch/season-prefetch buttons on WebDAV titles.
 - **PanSou auto watch rules** (`server/relay/watchrules.py`, `server/selfhost/backup.py`, PC console). Added a Watch Rules mode under Cloud Drive Search (`watch-rules/<id>.json`, `0700`/`0600`, included in backups) with custom keyword/platform/quality/interval rules, polite background polling (zero calls when empty), unread red badges, and 1-click QR resolve.

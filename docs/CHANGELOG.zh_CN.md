@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.4.4
+
+- **私密片库保险箱**（`server/relay/vault.py`、`macos/RooTVApp`、`server/selfhost/backup.py`、电脑版）。新增按用户保存的保险箱（`vault/<id>.json`，`0700`/`0600`，已纳入备份），采用加盐 PBKDF2-SHA256（20 万次迭代）存储 PIN 哈希、5 次/300 秒防暴力限流、按会话自动上锁；锁定期间通过纯 JS SHA-256 在首页、片库与收藏中隐藏私密条目。macOS 端接入 Touch ID 钥匙串解锁（`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`，令牌仅留本机不入备份）及 `⌘⇧H` 老板键全局自动上锁。
+- **局域网「一起看」同步观影房**（`server/relay/watchparty.py`、电脑版）。新增内存态 6 位房号观影房（最多 16 房 / 每房 12 人，支持房主离线自动移交），房主权威同步播放/暂停/进度/倍速，成员端基于漂移插值自动对齐；内置限流轻量化浮动弹幕与快捷表情互动（省电模式自动降级为气泡提示）。
+- **ESP32 小电视深度伴侣联动**（`server/relay/companion.py`、`server/selfhost/backup.py`、电脑版）。新增持久化伴侣模式（`companion.json`，`0600`，已纳入备份）：桌面观影状态联动、番茄钟专注计时器（含纯 Web Audio 合成环境白噪音：雨声/壁炉/海浪/咖啡馆，及可选自动静音在线小电视）和片库海报数字相框（支持全屏预览）。
+- **手机端极致 PWA 与 iOS 快捷指令联动**（`server/relay/assets/manifest.webmanifest`、`macos/RooTVApp`、电脑版）。新增 4 个 PWA 桌面快捷入口、macOS `rootv://` URL Scheme（含冷启动路由队列）、统一 `#/action/*` 与 `#/party/<CODE>` 深链路由、设置页 iOS 快捷指令一键复制指南，以及手机横屏自动全屏开关与安全触觉反馈（`navigator.vibrate`）。
+
 ## v0.4.3
 
 - **观影数据统计与观影报告长图导出**（`server/relay/watchstats.py`、电脑版）。新增纯本地聚合的 `GET /api/stats/watch`（「片库 → 统计」），展示观影总时长、观看数、完结数、连续打卡天数、24 小时观影热力柱图、多平台占比、最爱类型/人物与完结海报墙；支持离屏 Canvas 一键导出 `RooTV-观影报告.png` 长图。
