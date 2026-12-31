@@ -6250,6 +6250,62 @@ function buildVideoFilter(cfg) {
 }
 // ---- 视听黑科技纯函数到此 ----
 
+// ---- 组合8纯函数（tests/console_combo8_test.mjs 截出这一段单独测）----
+function formatWatchDuration(seconds) {
+  const s = Math.max(0, Number(seconds) || 0);
+  if (s === 0) return "0 分钟";
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} 分钟`;
+  const h = s / 3600;
+  return Number.isInteger(h) ? `${h} 小时` : `${h.toFixed(1).replace(/\.0$/, "")} 小时`;
+}
+function statsHeatLevel(count, maxCount) {
+  const c = Math.max(0, Number(count) || 0);
+  const m = Math.max(0, Number(maxCount) || 0);
+  if (c <= 0 || m <= 0) return 0;
+  const r = c / m;
+  if (r >= 0.75) return 4;
+  if (r >= 0.5) return 3;
+  if (r >= 0.25) return 2;
+  return 1;
+}
+function collectionRuleDesc(rule) {
+  const r = rule && typeof rule === "object" ? rule : {};
+  const parts = [];
+  if (r.kind === "movie") parts.push("电影");
+  else if (r.kind === "show") parts.push("剧集");
+  if (Number(r.min_rating) > 0) parts.push(`≥${Number(r.min_rating).toFixed(1)} 分`);
+  if (r.genre) parts.push(String(r.genre).trim());
+  if (r.country) parts.push(String(r.country).trim());
+  if (r.resolution) parts.push(String(r.resolution).trim());
+  if (r.unwatched_only) parts.push("仅未看");
+  if (Number(r.max_minutes) > 0) parts.push(`≤${Math.round(Number(r.max_minutes))} 分钟`);
+  const yf = Number(r.year_from) || 0;
+  const yt = Number(r.year_to) || 0;
+  if (yf && yt) parts.push(`${yf}–${yt}`);
+  else if (yf) parts.push(`${yf} 年起`);
+  else if (yt) parts.push(`${yt} 年前`);
+  if (Number(r.recent_days) > 0) parts.push(`近 ${Math.round(Number(r.recent_days))} 天`);
+  return parts.length ? parts.join(" · ") : "全部片库";
+}
+function cacheBarPct(usedBytes, limitBytes) {
+  const u = Math.max(0, Number(usedBytes) || 0);
+  const l = Math.max(0, Number(limitBytes) || 0);
+  if (l <= 0 || u <= 0) return 0;
+  return Math.min(100, Math.round((u / l) * 1000) / 10);
+}
+function watchRuleDueText(lastCheck, intervalHours, nowSec) {
+  const last = Number(lastCheck) || 0;
+  if (!last) return "尚未巡检";
+  const iv = Math.max(1, Number(intervalHours) || 24) * 3600;
+  const now = nowSec != null && Number.isFinite(Number(nowSec)) ? Number(nowSec) : Math.floor(Date.now() / 1000);
+  const elapsed = now - last;
+  if (elapsed >= iv) return "已到期";
+  const remainH = (iv - elapsed) / 3600;
+  if (remainH < 1) return "即将巡检";
+  return `约 ${Math.round(remainH)} 小时后`;
+}
+// ---- 组合8纯函数到此 ----
+
 // ---- Combo 7 运行时状态与交互：章节/书签、双语副字幕/在线搜字幕、音效 EQ、A-B 复读、逐帧、画面色彩、长按倍速 ----
 const HOLD_RATES = [2, 2.5, 3];
 const AUDIO_FX_PRESETS = [
@@ -15012,9 +15068,122 @@ async function loadPsConfig(force) {
   }
 }
 
+// ---- 网盘追更规则状态与渲染（#8，集成在 #/lib/pansou）----
+const WR_PLATS = [["", "全部平台"], ["quark", "夸克"], ["baidu", "百度"], ["aliyun", "阿里"], ["uc", "UC"], ["115", "115"]];
+const WR_QUALS = [["", "不限画质"], ["4K", "4K"], ["1080P", "1080P"]];
+const WR_INTERVALS = [6, 12, 24, 48];
+const wrState = { mode: "search", rules: [], totalNew: 0, busy: false, error: "", at: 0, formOpen: false, saving: false, runningId: "", runningAll: false, expandedId: "" };
+const wrHitMap = new Map();
+
+async function loadWatchRules(silent) {
+  if (wrState.busy) return;
+  if (!silent) { wrState.busy = true; wrState.error = ""; if (route === "lib" && libTab === "pansou") renderPanSou(); }
+  try {
+    const ans = await call("GET", "api/watchrules");
+    wrState.busy = false;
+    if (!ans || !ans.ok) {
+      if (!silent) wrState.error = (ans && ans.error) || "加载追更规则失败";
+    } else {
+      wrState.rules = Array.isArray(ans.rules) ? ans.rules : [];
+      wrState.totalNew = Number(ans.total_new || 0);
+      wrState.at = Date.now();
+    }
+  } catch (error) {
+    wrState.busy = false;
+    if (error instanceof SignedOut) { signedOut(); return; }
+    if (!silent) wrState.error = "网络不通，请稍后重试";
+  }
+  if (route === "lib" && libTab === "pansou") renderPanSou();
+}
+
+function wrModeSwitchHTML() {
+  const badge = wrState.totalNew > 0 ? `<em class="wr-badge">${wrState.totalNew}</em>` : "";
+  return `<div class="wr-switch" role="group" aria-label="网盘找片模式">
+    <button type="button" data-wr-mode="search" aria-pressed="${wrState.mode === "search"}">资源找片</button>
+    <button type="button" data-wr-mode="rules" aria-pressed="${wrState.mode === "rules"}">追更规则${badge}</button>
+  </div>`;
+}
+
+function renderWatchRulesHTML() {
+  wrHitMap.clear();
+  const bar = `<div class="wr-bar">
+    <div><h3>自动追更规则</h3><p class="hint">定期巡检盘搜新资源，命中后红点提醒并一键扫码转存</p></div>
+    <div class="wr-bar-acts">
+      <button type="button" class="btn sm${wrState.formOpen ? "" : " pri"}" id="wrFormToggle">${wrState.formOpen ? "收起表单" : "+ 新建追更规则"}</button>
+      <button type="button" class="btn sm" id="wrRunAll"${wrState.runningAll ? " disabled" : ""}>${wrState.runningAll ? "巡检中…" : "立即巡检全部"}</button>
+    </div>
+  </div>`;
+  const form = wrState.formOpen ? `<form class="wr-form" id="wrCreateForm" autocomplete="off">
+    <div class="wr-form-grid">
+      <label><span>名称</span><input class="field" name="name" maxlength="60" placeholder="例如：庆余年2 4K" required></label>
+      <label><span>搜索关键词</span><input class="field" name="query" maxlength="80" placeholder="例如：庆余年2" required></label>
+      <label><span>平台</span><select class="field" name="platform">${WR_PLATS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select></label>
+      <label><span>画质偏好</span><select class="field" name="quality">${WR_QUALS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select></label>
+      <label><span>巡检周期</span><select class="field" name="interval_hours">${WR_INTERVALS.map((h) => `<option value="${h}"${h === 24 ? " selected" : ""}>每 ${h} 小时</option>`).join("")}</select></label>
+    </div>
+    <div class="wr-form-acts"><button type="submit" class="btn sm pri"${wrState.saving ? " disabled" : ""}>${wrState.saving ? "创建中…" : "创建规则"}</button><button type="button" class="ghost sm" id="wrFormCancel">取消</button></div>
+  </form>` : "";
+  let body = "";
+  if (wrState.busy && !wrState.rules.length) {
+    body = `<p class="hint">正在加载追更规则…</p>`;
+  } else if (wrState.error && !wrState.rules.length) {
+    body = `<div class="fav-empty"><b>加载失败</b>${esc(wrState.error)}</div>`;
+  } else if (!wrState.rules.length) {
+    body = `<div class="fav-empty"><b>还没有追更规则</b>点击「+ 新建追更规则」添加关键词，系统会自动帮你盯盘搜新资源。</div>`;
+  } else {
+    body = `<div class="wr-list">` + wrState.rules.map((r) => {
+      const due = watchRuleDueText(r.last_check, r.interval_hours);
+      const platLabel = r.platform ? psPlatformLabel(r.platform) : "全部平台";
+      const qualPill = r.quality ? `<span class="wr-pill qual">${esc(r.quality)}</span>` : "";
+      const unread = Number(r.new_count || 0) > 0 ? `<span class="wr-unread">${Number(r.new_count)} 条新发现</span>` : "";
+      const hits = Array.isArray(r.last_hits) ? r.last_hits : [];
+      const expanded = wrState.expandedId === r.id;
+      const runBusy = wrState.runningId === r.id || wrState.runningAll;
+      let hitsHTML = "";
+      if (expanded) {
+        if (!hits.length) {
+          hitsHTML = `<div class="wr-hits"><p class="hint">暂无命中记录，可点击「巡检」立即搜一次。</p></div>`;
+        } else {
+          hitsHTML = `<div class="wr-hits">` + hits.map((h, idx) => {
+            const hKey = `${r.id}:${idx}`;
+            wrHitMap.set(hKey, h);
+            const hPlat = h.platform || (Array.isArray(h.links) && h.links[0] && h.links[0].platform) || r.platform || "";
+            const hTags = Array.isArray(h.tags) ? h.tags.slice(0, 4).map((tg) => `<span class="ps-tag">${esc(tg)}</span>`).join("") : "";
+            return `<div class="wr-hit">
+              <div class="wr-hit-tx"><b>${esc(h.title || "网盘资源")}</b><div class="wr-hit-meta"><span class="ps-plat ${psPlatCls(hPlat)}">${esc(h.platform_label || psPlatformLabel(hPlat))}</span>${hTags}</div></div>
+              <button type="button" class="btn sm pri" data-wr-resolve="${esc(hKey)}">获取资源</button>
+            </div>`;
+          }).join("") + `</div>`;
+        }
+      }
+      return `<article class="wr-card${r.enabled === false ? " off" : ""}">
+        <div class="wr-card-top">
+          <div class="wr-card-title"><b>${esc(r.name || r.query)}</b>${unread}</div>
+          <button type="button" class="sw" role="switch" aria-checked="${r.enabled !== false}" data-wr-toggle="${esc(r.id)}" aria-label="${r.enabled !== false ? "停用" : "启用"}规则"></button>
+        </div>
+        <div class="wr-card-meta">
+          <span class="wr-pill">词：${esc(r.query)}</span>
+          <span class="wr-pill">${esc(platLabel)}</span>
+          ${qualPill}
+          <span class="wr-due">每 ${Number(r.interval_hours || 24)} 小时 · ${esc(due)}</span>
+        </div>
+        <div class="wr-card-acts">
+          <button type="button" class="btn sm" data-wr-run="${esc(r.id)}"${runBusy ? " disabled" : ""}>${wrState.runningId === r.id ? "巡检中…" : "巡检"}</button>
+          <button type="button" class="btn sm${expanded ? " pri" : ""}" data-wr-hits="${esc(r.id)}" aria-expanded="${expanded}">${expanded ? "收起命中" : `查看命中 (${hits.length})`}</button>
+          <button type="button" class="ghost sm red" data-wr-del="${esc(r.id)}">删除</button>
+        </div>
+        ${hitsHTML}
+      </article>`;
+    }).join("") + `</div>`;
+  }
+  return bar + form + body;
+}
+
 function openPanSou() {
   if (!feedsOn()) { renderPanSou(); return; }
   loadPsConfig(false).then(() => { if (route === "lib" && libTab === "pansou") renderPanSou(); });
+  if (!wrState.at || Date.now() - wrState.at > 60000) loadWatchRules(wrState.mode !== "rules");
+  if (wrState.mode === "rules") { renderPanSou(); return; }
   if (ps.searched && ps.q) renderPanSou();
   else if (!ps.squareItems.length && !ps.busy && ps.squareSupported) loadPsSquare(false, false);
   else renderPanSou();
@@ -15200,6 +15369,11 @@ function renderPanSou() {
     box.innerHTML = `<div class="fav-empty"><b>当前模式不支持网盘找片</b>仅自建服务与电脑客户端可用。</div>`;
     return;
   }
+  const switchHTML = wrModeSwitchHTML();
+  if (wrState.mode === "rules") {
+    box.innerHTML = switchHTML + renderWatchRulesHTML();
+    return;
+  }
   const srcHost = (() => { try { return new URL(ps.cfg.base_url).host; } catch (_) { return ps.cfg.base_url; } })();
   const cfgHTML = ps.cfgOpen ? `<div class="ps-cfg"><h4>盘搜源设置（方案 C · 支持切换自建 fish2018/pansou）</h4>
     <div class="ps-cfg-row"><input id="psBaseUrl" type="url" value="${esc(ps.cfg.base_url)}" placeholder="https://www.pansou1.com 或你的 PanSou 地址"${ps.cfg.can_edit ? "" : " disabled"}>
@@ -15254,7 +15428,7 @@ function renderPanSou() {
     else body = catHTML + `<div class="ps-grid">${filtered.map(psItemCardHTML).join("")}</div>` +
       (ps.squareMore ? `<div class="ps-more"><button type="button" class="ghost" id="psMore"${ps.busy ? " disabled" : ""}>${ps.busy ? "加载中…" : "加载更多"}</button></div>` : "");
   }
-  box.innerHTML = barHTML + hotHTML + body;
+  box.innerHTML = switchHTML + barHTML + hotHTML + body;
 }
 
 async function openPsResolve(item, linkIndex) {
@@ -15384,14 +15558,178 @@ document.addEventListener("click", (event) => {
   if (it) openPsResolve(it, Number(op.dataset.psLink || 0));
 });
 if ($("pansouBox")) {
-  $("pansouBox").addEventListener("submit", (event) => {
+  $("pansouBox").addEventListener("submit", async (event) => {
     if (event.target.id === "psForm") {
       event.preventDefault();
       const input = $("psQuery");
       runPsSearch(input ? input.value : "", ps.platform, false);
+      return;
+    }
+    if (event.target.id === "wrCreateForm") {
+      event.preventDefault();
+      if (wrState.saving) return;
+      const fd = new FormData(event.target);
+      const body = {
+        name: String(fd.get("name") || "").trim(),
+        query: String(fd.get("query") || "").trim(),
+        platform: String(fd.get("platform") || ""),
+        quality: String(fd.get("quality") || ""),
+        interval_hours: Number(fd.get("interval_hours") || 24),
+      };
+      if (!body.name || !body.query) { toast("请填写规则名称与搜索关键词", true); return; }
+      wrState.saving = true; renderPanSou();
+      try {
+        const ans = await call("POST", "api/watchrules/create", body);
+        wrState.saving = false;
+        if (ans && ans.ok && ans.rule) {
+          wrState.rules.unshift(ans.rule);
+          wrState.formOpen = false;
+          toast("已创建追更规则「" + body.name + "」");
+        } else toast((ans && ans.error) || "创建失败", true);
+      } catch (error) {
+        wrState.saving = false;
+        if (error instanceof SignedOut) signedOut(); else toast("网络不通", true);
+      }
+      renderPanSou();
     }
   });
   $("pansouBox").addEventListener("click", async (event) => {
+    const modeBtn = event.target.closest("[data-wr-mode]");
+    if (modeBtn) {
+      const next = modeBtn.dataset.wrMode || "search";
+      if (next !== wrState.mode) {
+        wrState.mode = next;
+        if (next === "rules") {
+          renderPanSou();
+          if (!wrState.at || Date.now() - wrState.at > 15000) loadWatchRules(false);
+        } else {
+          openPanSou();
+        }
+      }
+      return;
+    }
+    if (event.target.closest("#wrFormToggle") || event.target.closest("#wrFormCancel")) {
+      wrState.formOpen = event.target.closest("#wrFormCancel") ? false : !wrState.formOpen;
+      renderPanSou();
+      return;
+    }
+    if (event.target.closest("#wrRunAll")) {
+      if (wrState.runningAll) return;
+      wrState.runningAll = true; renderPanSou();
+      try {
+        const ans = await call("POST", "api/watchrules/run", {});
+        wrState.runningAll = false;
+        if (ans && ans.ok) {
+          if (Array.isArray(ans.rules)) wrState.rules = ans.rules;
+          wrState.totalNew = Number(ans.total_new || 0);
+          wrState.at = Date.now();
+          toast(`巡检完成：检查 ${ans.checked || 0} 条规则，新发现 ${ans.new_found || 0} 条`);
+        } else toast((ans && ans.error) || "巡检失败", true);
+      } catch (error) {
+        wrState.runningAll = false;
+        if (error instanceof SignedOut) signedOut(); else toast("巡检失败", true);
+      }
+      renderPanSou();
+      return;
+    }
+    const wrRun = event.target.closest("[data-wr-run]");
+    if (wrRun) {
+      const id = wrRun.dataset.wrRun;
+      if (!id || wrState.runningId) return;
+      wrState.runningId = id; renderPanSou();
+      try {
+        const ans = await call("POST", "api/watchrules/run", { id });
+        wrState.runningId = "";
+        if (ans && ans.ok) {
+          if (Array.isArray(ans.rules)) wrState.rules = ans.rules;
+          wrState.totalNew = Number(ans.total_new || 0);
+          wrState.at = Date.now();
+          wrState.expandedId = id;
+          toast(`巡检完成，新发现 ${ans.new_found || 0} 条`);
+        } else toast((ans && ans.error) || "巡检失败", true);
+      } catch (error) {
+        wrState.runningId = "";
+        if (error instanceof SignedOut) signedOut(); else toast("巡检失败", true);
+      }
+      renderPanSou();
+      return;
+    }
+    const wrToggle = event.target.closest("[data-wr-toggle]");
+    if (wrToggle) {
+      const id = wrToggle.dataset.wrToggle;
+      const r = wrState.rules.find((x) => x.id === id);
+      if (!r) return;
+      const nextEnabled = r.enabled === false;
+      wrToggle.disabled = true;
+      try {
+        const ans = await call("POST", "api/watchrules/update", { id, enabled: nextEnabled });
+        if (ans && ans.ok && ans.rule) {
+          wrState.rules = wrState.rules.map((x) => (x.id === id ? ans.rule : x));
+          toast(nextEnabled ? "已启用规则" : "已停用规则");
+        } else toast((ans && ans.error) || "更新失败", true);
+      } catch (error) {
+        if (error instanceof SignedOut) signedOut(); else toast("网络不通", true);
+      }
+      renderPanSou();
+      return;
+    }
+    const wrHits = event.target.closest("[data-wr-hits]");
+    if (wrHits) {
+      const id = wrHits.dataset.wrHits;
+      wrState.expandedId = wrState.expandedId === id ? "" : id;
+      const r = wrState.rules.find((x) => x.id === id);
+      renderPanSou();
+      if (wrState.expandedId === id && r && Number(r.new_count || 0) > 0) {
+        try {
+          const ans = await call("POST", "api/watchrules/ack", { id });
+          if (ans && ans.ok) {
+            const dec = Number(r.new_count || 0);
+            r.new_count = 0;
+            if (ans.rule) wrState.rules = wrState.rules.map((x) => (x.id === id ? ans.rule : x));
+            wrState.totalNew = Math.max(0, wrState.totalNew - dec);
+            renderPanSou();
+          }
+        } catch (_) {}
+      }
+      return;
+    }
+    const wrResolve = event.target.closest("[data-wr-resolve]");
+    if (wrResolve) {
+      const raw = wrHitMap.get(wrResolve.dataset.wrResolve);
+      if (!raw) return;
+      const norm = Object.assign({}, raw);
+      if ((!Array.isArray(norm.links) || !norm.links.length) && norm.url) {
+        norm.links = [{ url: norm.url, passcode: norm.passcode || "", platform: norm.platform || "" }];
+      }
+      psCacheItems.set(norm.id || wrResolve.dataset.wrResolve, norm);
+      openPsResolve(norm, 0);
+      return;
+    }
+    const wrDel = event.target.closest("[data-wr-del]");
+    if (wrDel) {
+      const id = wrDel.dataset.wrDel;
+      if (wrDel.dataset.sure !== "1") {
+        wrDel.dataset.sure = "1";
+        wrDel.textContent = "确认删除？";
+        setTimeout(() => { if (wrDel.isConnected) { wrDel.dataset.sure = ""; wrDel.textContent = "删除"; } }, 4000);
+        return;
+      }
+      wrDel.disabled = true;
+      try {
+        const ans = await call("POST", "api/watchrules/delete", { id });
+        if (ans && ans.ok) {
+          const old = wrState.rules.find((x) => x.id === id);
+          if (old && old.new_count) wrState.totalNew = Math.max(0, wrState.totalNew - Number(old.new_count || 0));
+          wrState.rules = wrState.rules.filter((x) => x.id !== id);
+          if (wrState.expandedId === id) wrState.expandedId = "";
+          toast("已删除追更规则");
+        } else toast((ans && ans.error) || "删除失败", true);
+      } catch (error) {
+        if (error instanceof SignedOut) signedOut(); else toast("网络不通", true);
+      }
+      renderPanSou();
+      return;
+    }
     const hot = event.target.closest("[data-ps-hot]");
     if (hot) { runPsSearch(hot.dataset.psHot, ps.platform, false); return; }
     const cat = event.target.closest("[data-ps-cat]");
@@ -15788,7 +16126,297 @@ if ($("plSheetBody")) {
   });
 }
 
-const LIB_TABS = [["local", "我的片库", "lib"], ["pansou", "网盘找片", "search"], ["web", "网址片源", "link"], ["history", "历史", "hist"], ["calendar", "日历", "cal"], ["favs", "收藏", "star"], ["bookmarks", "书签", "bookmark"], ["playlists", "片单", "list"], ["douban", "豆瓣", "star"]];
+const LIB_TABS = [["local", "我的片库", "lib"], ["pansou", "网盘找片", "search"], ["web", "网址片源", "link"], ["history", "历史", "hist"], ["calendar", "日历", "cal"], ["favs", "收藏", "star"], ["bookmarks", "书签", "bookmark"], ["playlists", "片单", "list"], ["stats", "统计", "chart"], ["douban", "豆瓣", "star"]];
+
+// ---- 观影统计与报告导出（#5，#/lib/stats）----
+const STATS_RANGES = [[7, "近 7 天"], [30, "近 30 天"], [90, "近 90 天"], [365, "近一年"], [0, "全部"]];
+const statsState = { days: 30, data: null, busy: false, error: "", at: 0 };
+const statsWallMap = new Map();
+function openStats() {
+  renderStats();
+  if (!statsState.data || Date.now() - statsState.at > 15000) loadStats(statsState.days, false);
+}
+async function loadStats(days, force) {
+  const d = Number.isFinite(Number(days)) ? Number(days) : 30;
+  if (statsState.busy && !force) return;
+  statsState.days = d;
+  statsState.busy = true;
+  statsState.error = "";
+  renderStats();
+  try {
+    const ans = await call("GET", `api/stats/watch?days=${d}`);
+    statsState.busy = false;
+    if (!ans || !ans.ok) statsState.error = (ans && ans.error) || "加载统计失败";
+    else { statsState.data = ans; statsState.at = Date.now(); }
+  } catch (err) {
+    statsState.busy = false;
+    if (err instanceof SignedOut) { signedOut(); return; }
+    statsState.error = "网络不通，请稍后重试";
+  }
+  if (route === "lib" && libTab === "stats") renderStats();
+}
+function renderStats() {
+  const box = $("statsBox");
+  if (!box) return;
+  const rangeHTML = `<div class="chips" role="group" aria-label="统计时间范围">${STATS_RANGES.map(([d, label]) => `<button type="button" data-st-days="${d}" aria-pressed="${statsState.days === d}">${label}</button>`).join("")}</div>`;
+  const barHTML = `<div class="st-bar">${rangeHTML}<div class="st-bar-acts"><button type="button" class="btn sm" id="stFresh">${ic("refresh", 15)}刷新</button><button type="button" class="btn sm pri" id="stExport"${statsState.data ? "" : " disabled"}>导出观影报告长图</button></div></div>`;
+  if (statsState.busy && !statsState.data) {
+    box.innerHTML = barHTML + `<p class="hint">正在汇总观影数据…</p>`;
+    return;
+  }
+  if (statsState.error && !statsState.data) {
+    box.innerHTML = barHTML + `<div class="fav-empty"><b>加载失败</b>${esc(statsState.error)}</div>`;
+    return;
+  }
+  const d = statsState.data;
+  if (!d) {
+    box.innerHTML = barHTML + `<p class="hint">暂无统计数据</p>`;
+    return;
+  }
+  const s = d.summary || {};
+  const kpiHTML = `<div class="st-kpis">
+    <div class="st-kpi"><span>观影总时长</span><b>${esc(formatWatchDuration(s.total_seconds))}</b><small>活跃 ${Number(s.active_days || 0)} 天</small></div>
+    <div class="st-kpi"><span>观看条目数</span><b>${Number(s.total_items || 0)}</b><small>收藏 ${Number(s.favorites_count || 0)} 部</small></div>
+    <div class="st-kpi"><span>完结打卡</span><b>${Number(s.finished_count || 0)}</b><small>书签 ${Number(s.bookmarks_count || 0)} 个</small></div>
+    <div class="st-kpi"><span>连续打卡</span><b>${Number(s.streak_days || 0)} 天</b><small>片单 ${Number(s.playlists_count || 0)} 个</small></div>
+  </div>`;
+  const hourly = Array.isArray(d.hourly) && d.hourly.length === 24 ? d.hourly.map((x) => Number(x) || 0) : new Array(24).fill(0);
+  const maxH = Math.max(0, ...hourly);
+  const peakIdx = maxH > 0 ? hourly.indexOf(maxH) : -1;
+  const hoursHTML = `<section class="st-card"><div class="st-card-h"><h3>24 小时观影时段</h3><small>${peakIdx >= 0 ? `最常在 ${String(peakIdx).padStart(2, "0")}:00 时段观看` : "暂无时段记录"}</small></div>
+    <div class="st-hours">${hourly.map((val, h) => {
+      const lv = statsHeatLevel(val, maxH);
+      const pct = maxH > 0 ? Math.max(lv > 0 ? 12 : 4, Math.round((val / maxH) * 100)) : 4;
+      const showLbl = h % 3 === 0 || h === 23;
+      return `<div class="st-hcol" title="${String(h).padStart(2, "0")}:00 · ${val} 次"><span class="st-hbar" data-lv="${lv}" style="height:${pct}%"></span><em>${showLbl ? String(h).padStart(2, "0") : ""}</em></div>`;
+    }).join("")}</div>
+  </section>`;
+  const plats = Array.isArray(d.platforms) ? d.platforms : [];
+  const platHTML = `<section class="st-card"><div class="st-card-h"><h3>平台占比</h3><small>${plats.length ? `共 ${plats.length} 个平台` : "暂无平台数据"}</small></div>
+    ${plats.length ? `<div class="st-plats">${plats.map((p) => {
+      const pct = Math.max(0, Math.min(100, Number(p.pct) || 0));
+      return `<div class="st-plat"><div class="st-plat-top"><b>${esc(p.label || p.site)}</b><span>${Number(p.count || 0)} 条 · ${esc(formatWatchDuration(p.seconds))} · ${pct.toFixed(pct % 1 ? 1 : 0)}%</span></div><div class="st-plat-bar"><i style="width:${pct}%"></i></div></div>`;
+    }).join("")}</div>` : `<p class="hint">看完一些内容后这里会展示各平台占比。</p>`}
+  </section>`;
+  const genres = Array.isArray(d.top_genres) ? d.top_genres : [];
+  const people = Array.isArray(d.top_people) ? d.top_people : [];
+  const tasteHTML = `<div class="st-grid2">
+    <section class="st-card"><div class="st-card-h"><h3>最爱类型</h3></div>
+      ${genres.length ? `<div class="st-tags">${genres.map((g) => `<span class="st-tag">${esc(g.name)}<em>${Number(g.count || 0)}</em></span>`).join("")}</div>` : `<p class="hint">暂无类型标签</p>`}
+    </section>
+    <section class="st-card"><div class="st-card-h"><h3>最爱导演 / 演员</h3></div>
+      ${people.length ? `<div class="st-tags">${people.map((p) => `<span class="st-tag people">${esc(p.name)}${p.role ? `<i>${esc(p.role)}</i>` : ""}<em>${Number(p.count || 0)}</em></span>`).join("")}</div>` : `<p class="hint">暂无演职人员统计</p>`}
+    </section>
+  </div>`;
+  statsWallMap.clear();
+  const wall = Array.isArray(d.finished_wall) ? d.finished_wall : [];
+  const wallHTML = `<section class="st-card"><div class="st-card-h"><h3>完结打卡海报墙</h3><small>${wall.length} 部</small></div>
+    ${wall.length ? `<div class="st-wall">${wall.map((w, i) => {
+      const wid = w.id || `w-${i}`;
+      statsWallMap.set(wid, w);
+      const cover = w.art ? `<img src="${esc(w.art)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : art(w.title || "已完结", "p");
+      const meta = [w.site || "", w.duration ? formatWatchDuration(w.duration) : ""].filter(Boolean).join(" · ");
+      return `<button type="button" class="st-wcard" data-st-open="${esc(wid)}"><span class="st-wcover">${cover}</span><b>${esc(w.title || "未知标题")}</b>${meta ? `<small>${esc(meta)}</small>` : ""}</button>`;
+    }).join("")}</div>` : `<p class="hint">当前时间范围内还没有完结打卡的作品。</p>`}
+  </section>`;
+  box.innerHTML = barHTML + kpiHTML + `<div class="st-grid2">${hoursHTML}${platHTML}</div>` + tasteHTML + wallHTML;
+}
+function exportStatsReport() {
+  const d = statsState.data;
+  if (!d) { toast("请先等待统计数据加载完成", true); return; }
+  const W = 760, H = 980;
+  const cv = document.createElement("canvas");
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext("2d");
+  if (!ctx) { toast("浏览器不支持生成长图", true); return; }
+  const rrect = (x, y, w, h, r) => {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  };
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, "#0b0b0d");
+  bg.addColorStop(0.5, "#15151f");
+  bg.addColorStop(1, "#0d0d14");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  const g1 = ctx.createRadialGradient(140, 90, 20, 140, 90, 340);
+  g1.addColorStop(0, "rgba(255,107,61,0.28)");
+  g1.addColorStop(1, "rgba(255,107,61,0)");
+  ctx.fillStyle = g1; ctx.fillRect(0, 0, W, H);
+  const g2 = ctx.createRadialGradient(640, 240, 20, 640, 240, 360);
+  g2.addColorStop(0, "rgba(96,130,255,0.22)");
+  g2.addColorStop(1, "rgba(96,130,255,0)");
+  ctx.fillStyle = g2; ctx.fillRect(0, 0, W, H);
+
+  rrect(32, 32, W - 64, H - 64, 28);
+  ctx.fillStyle = "rgba(255,255,255,0.045)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.14)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const font = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+  const rangeObj = STATS_RANGES.find(([v]) => v === statsState.days);
+  const rangeLabel = rangeObj ? rangeObj[1] : `近 ${statsState.days} 天`;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  ctx.fillStyle = "#ff6b3d";
+  ctx.font = `700 18px ${font}`;
+  ctx.fillText("RooTV · 小鼠电视", 68, 92);
+  ctx.fillStyle = "#f5f5f7";
+  ctx.font = `800 44px ${font}`;
+  ctx.fillText("我的观影报告", 68, 150);
+  ctx.fillStyle = "rgba(235,235,245,0.68)";
+  ctx.font = `500 18px ${font}`;
+  ctx.fillText(`${rangeLabel} · 生成于 ${todayStr}`, 68, 186);
+
+  const s = d.summary || {};
+  const kpis = [
+    ["观影总时长", formatWatchDuration(s.total_seconds), "#ff6b3d"],
+    ["观看条目数", `${Number(s.total_items || 0)} 条`, "#ffb05a"],
+    ["完结打卡", `${Number(s.finished_count || 0)} 部`, "#34c76a"],
+    ["连续打卡", `${Number(s.streak_days || 0)} 天`, "#60a5fa"],
+  ];
+  kpis.forEach(([lbl, val, color], idx) => {
+    const col = idx % 2, row = Math.floor(idx / 2);
+    const x = 68 + col * 320, y = 224 + row * 126;
+    rrect(x, y, 304, 108, 20);
+    ctx.fillStyle = "rgba(255,255,255,0.065)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "rgba(235,235,245,0.68)";
+    ctx.font = `500 17px ${font}`;
+    ctx.fillText(lbl, x + 24, y + 38);
+    ctx.fillStyle = color;
+    ctx.font = `800 34px ${font}`;
+    ctx.fillText(val, x + 24, y + 84);
+  });
+
+  ctx.fillStyle = "rgba(235,235,245,0.65)";
+  ctx.font = `500 16px ${font}`;
+  ctx.fillText(`活跃 ${Number(s.active_days || 0)} 天  ·  收藏 ${Number(s.favorites_count || 0)} 部  ·  书签 ${Number(s.bookmarks_count || 0)} 个  ·  片单 ${Number(s.playlists_count || 0)} 个`, 68, 492);
+
+  // Top 3 platforms
+  ctx.fillStyle = "#f5f5f7";
+  ctx.font = `700 22px ${font}`;
+  ctx.fillText("最常使用平台 TOP 3", 68, 548);
+  const plats = (Array.isArray(d.platforms) ? d.platforms : []).slice(0, 3);
+  const pColors = ["#ff6b3d", "#60a5fa", "#34c76a"];
+  if (!plats.length) {
+    ctx.fillStyle = "rgba(235,235,245,0.55)";
+    ctx.font = `500 17px ${font}`;
+    ctx.fillText("暂无平台数据", 68, 592);
+  } else {
+    plats.forEach((p, idx) => {
+      const y = 582 + idx * 54;
+      const pct = Math.max(0, Math.min(100, Number(p.pct) || 0));
+      ctx.fillStyle = "#f5f5f7";
+      ctx.font = `600 18px ${font}`;
+      ctx.fillText(String(p.label || p.site || "未知"), 68, y);
+      const rightTxt = `${formatWatchDuration(p.seconds)} · ${pct.toFixed(pct % 1 ? 1 : 0)}%`;
+      ctx.fillStyle = "rgba(235,235,245,0.72)";
+      ctx.textAlign = "right";
+      ctx.fillText(rightTxt, W - 68, y);
+      ctx.textAlign = "left";
+      rrect(68, y + 12, W - 136, 12, 6);
+      ctx.fillStyle = "rgba(255,255,255,0.1)";
+      ctx.fill();
+      if (pct > 0) {
+        rrect(68, y + 12, Math.max(12, ((W - 136) * pct) / 100), 12, 6);
+        ctx.fillStyle = pColors[idx % pColors.length];
+        ctx.fill();
+      }
+    });
+  }
+
+  // Top genres
+  ctx.fillStyle = "#f5f5f7";
+  ctx.font = `700 22px ${font}`;
+  ctx.fillText("偏好类型", 68, 774);
+  const genres = (Array.isArray(d.top_genres) ? d.top_genres : []).slice(0, 6);
+  let gx = 68;
+  ctx.font = `600 16px ${font}`;
+  if (!genres.length) {
+    ctx.fillStyle = "rgba(235,235,245,0.55)";
+    ctx.fillText("暂无类型标签", 68, 814);
+  } else {
+    genres.forEach((g) => {
+      const txt = `${g.name} (${g.count})`;
+      const tw = ctx.measureText(txt).width + 28;
+      if (gx + tw > W - 68) return;
+      rrect(gx, 794, tw, 36, 18);
+      ctx.fillStyle = "rgba(255,107,61,0.18)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,107,61,0.45)";
+      ctx.stroke();
+      ctx.fillStyle = "#ffb05a";
+      ctx.fillText(txt, gx + 14, 818);
+      gx += tw + 10;
+    });
+  }
+
+  // Peak hour + sparkline
+  const hourly = Array.isArray(d.hourly) && d.hourly.length === 24 ? d.hourly.map((x) => Number(x) || 0) : new Array(24).fill(0);
+  const maxH = Math.max(0, ...hourly);
+  const peakIdx = maxH > 0 ? hourly.indexOf(maxH) : -1;
+  ctx.fillStyle = "rgba(235,235,245,0.72)";
+  ctx.font = `600 17px ${font}`;
+  ctx.fillText(peakIdx >= 0 ? `观影高峰时段：${String(peakIdx).padStart(2, "0")}:00 – ${String((peakIdx + 1) % 24).padStart(2, "0")}:00` : "观影高峰时段：暂无记录", 68, 872);
+  const barW = (W - 136 - 23 * 5) / 24;
+  hourly.forEach((v, h) => {
+    const lv = statsHeatLevel(v, maxH);
+    const bh = maxH > 0 ? Math.max(4, Math.round((v / maxH) * 42)) : 4;
+    const x = 68 + h * (barW + 5);
+    const y = 924 - bh;
+    rrect(x, y, barW, bh, 3);
+    ctx.fillStyle = lv === 4 ? "#ff6b3d" : lv === 3 ? "rgba(255,107,61,0.75)" : lv === 2 ? "rgba(255,176,90,0.55)" : lv === 1 ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.09)";
+    ctx.fill();
+  });
+
+  ctx.fillStyle = "rgba(235,235,245,0.42)";
+  ctx.font = `500 13px ${font}`;
+  ctx.textAlign = "right";
+  ctx.fillText("Generated by RooTV", W - 68, H - 46);
+
+  const a = document.createElement("a");
+  a.download = "RooTV-观影报告.png";
+  a.href = cv.toDataURL("image/png");
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  toast("已导出 RooTV-观影报告.png");
+}
+if ($("statsBox")) {
+  $("statsBox").addEventListener("click", (event) => {
+    const dBtn = event.target.closest("[data-st-days]");
+    if (dBtn) {
+      const days = Number(dBtn.dataset.stDays || 0);
+      loadStats(days, true);
+      return;
+    }
+    if (event.target.closest("#stFresh")) {
+      loadStats(statsState.days, true);
+      return;
+    }
+    if (event.target.closest("#stExport")) {
+      exportStatsReport();
+      return;
+    }
+    const open = event.target.closest("[data-st-open]");
+    if (open) {
+      const w = statsWallMap.get(open.dataset.stOpen);
+      if (w && w.id && w.site === "library") {
+        lib.show = ""; lib.item = w.id; location.hash = "#/lib/local";
+      }
+    }
+  });
+}
 
 const bmState = { items: [], busy: false, error: "", at: 0 };
 const bmItemMap = new Map();
@@ -16069,11 +16697,14 @@ function libNav() {
   if (cur === "pansou") { openPanSou(); }
   if (cur === "favs") { openFavs(); }
   if (cur === "playlists") { openPlaylists(); }
+  if (cur === "stats") { openStats(); }
   if (cur === "web") { webOpen(); loadWebLib(false); }
   if (cur === "local") {
     renderLib(); loadLib(false); loadDrive();
     if (lib.view === "folders") loadLibBrowse(lib.browse.source, lib.browse.dir, lib.browse.sort);
     if (lib.view === "recent") loadLibRecent(false);
+    if (lib.view === "collections") loadLibCollections(false);
+    if (lib.view === "cache") loadLibCache(false);
   }
   if (cur === "douban") dbRoute();
 }
@@ -16364,6 +16995,8 @@ const lib = { data: null, busy: false, at: 0, q: "", show: "", item: "", season:
               batch: { on: false, ids: new Set(), show: "", season: "1", startEp: "1", busy: false },
               detailsCache: new Map(), detailsOpen: {},
               dup: { data: null, busy: false, error: "" },
+              collections: { data: null, busy: false, error: "", at: 0, openType: "", openId: "", formOpen: false, saving: false },
+              cache: { data: null, busy: false, error: "", at: 0 },
               artPending: null };
 async function loadLibDirs(sid, relDir) {
   const dp = lib.dirPick || { sid, name: "", dir: "", breadcrumbs: [], dirs: [], selected: new Set(), busy: false, saving: false, error: "" };
@@ -17331,6 +17964,173 @@ function libDuplicatesHTML() {
   }).join("");
   return sum + body;
 }
+const libIsWebdav = (sid, item) => {
+  if (item && item.source_kind === "webdav") return true;
+  return !!(lib.data && Array.isArray(lib.data.sources) && lib.data.sources.some((s) => s.id === sid && s.kind === "webdav"));
+};
+async function loadLibCollections(force) {
+  if (lib.collections.busy) return;
+  if (!force && lib.collections.data && Date.now() - lib.collections.at < 20000) { renderLib(); return; }
+  lib.collections.busy = true;
+  lib.collections.error = "";
+  renderLib();
+  try {
+    const ans = await call("GET", "api/collections");
+    lib.collections.busy = false;
+    if (!ans || !ans.ok) lib.collections.error = (ans && ans.error) || "读取合集失败";
+    else { lib.collections.data = ans; lib.collections.at = Date.now(); }
+  } catch (error) {
+    lib.collections.busy = false;
+    if (error instanceof SignedOut) { signedOut(); return; }
+    lib.collections.error = "网络不通";
+  }
+  if (route === "lib" && libTab === "local") renderLib();
+}
+function libCollCollageHTML(covers, title) {
+  const arr = (Array.isArray(covers) ? covers : []).filter(Boolean).slice(0, 4);
+  if (arr.length >= 2) {
+    const cells = [0, 1, 2, 3].map((i) => arr[i] ? `<img src="${esc(arr[i])}" alt="" loading="lazy">` : `<span class="coll-cell-empty"></span>`).join("");
+    return `<div class="coll-collage">${cells}</div>`;
+  }
+  if (arr.length === 1) return `<div class="coll-collage single"><img src="${esc(arr[0])}" alt="" loading="lazy"></div>`;
+  return `<div class="coll-collage single">${art(title || "合集", "p")}</div>`;
+}
+function libCollectionsActive() {
+  const d = lib.collections.data;
+  if (!d || !lib.collections.openId) return null;
+  if (lib.collections.openType === "franchise") return (d.franchises || []).find((x) => x.id === lib.collections.openId) || null;
+  return (d.smart || []).find((x) => x.id === lib.collections.openId) || null;
+}
+function libCollectionsHTML() {
+  const c = lib.collections;
+  if (c.busy && !c.data) return `<p class="hint">正在整理系列电影与智能合集…</p>`;
+  if (c.error && !c.data) return `<div class="fav-empty"><b>加载失败</b>${esc(c.error)}<br><button type="button" class="btn sm" data-coll-fresh="1" style="margin-top:10px">重试</button></div>`;
+  const d = c.data;
+  if (!d) return `<p class="hint">正在加载…</p>`;
+  const active = libCollectionsActive();
+  if (active) {
+    const isSmart = c.openType === "smart";
+    const sub = isSmart ? (collectionRuleDesc(active.rule) || active.desc || "") : [active.year_span, `${Number(active.count || (active.items || []).length)} 部电影`].filter(Boolean).join(" · ");
+    const items = Array.isArray(active.items) ? active.items : [];
+    const canDel = isSmart && !active.builtin;
+    const grid = items.length ? `<div class="pgrid">${items.map((it) => {
+      const isShow = it.kind === "show";
+      const attr = isShow ? `data-libshow="${esc(it.id)}"` : `data-libitem="${esc(it.id)}"`;
+      const meta = [it.year || "", it.rating ? `豆瓣 ${it.rating}` : "", it.resolution || ""].filter(Boolean).join(" · ");
+      return `<button type="button" class="pcard" ${attr}>
+        <span class="art p">${art(it.title || "", "p")}${imgTag(it.art || "")}${it.rating ? `<span class="rat">${esc(it.rating)}</span>` : ""}</span>
+        <span class="t">${esc(it.title || "")}</span>
+        ${meta ? `<span class="s">${esc(meta)}</span>` : ""}
+      </button>`;
+    }).join("")}</div>` : `<p class="hint">这个合集暂时没有匹配的影片。</p>`;
+    return `<div class="coll-detail">
+      <div class="coll-dhead">
+        <button type="button" class="ghost sm" data-coll-back="1">${ic("back", 16)}返回合集</button>
+        <div class="coll-dtitle"><h2>${esc(active.name)}</h2>${sub ? `<p class="hint">${esc(sub)}</p>` : ""}</div>
+        <div class="coll-dacts">
+          <button type="button" class="btn pri sm" data-coll-play="1"${items.length ? "" : " disabled"}>▶ 顺序连播</button>
+          ${canDel ? `<button type="button" class="ghost sm red" data-coll-del="${esc(active.id)}">删除合集</button>` : ""}
+        </div>
+      </div>
+      ${grid}
+    </div>`;
+  }
+  const form = c.formOpen ? `<form class="coll-form" id="collCreateForm" autocomplete="off">
+    <div class="coll-form-grid">
+      <label><span>合集名称</span><input class="field" name="name" maxlength="40" placeholder="例如：睡前高分短片" required></label>
+      <label><span>种类</span><select class="field" name="kind"><option value="all">全部</option><option value="movie">电影</option><option value="show">剧集</option></select></label>
+      <label><span>最低评分</span><input class="field" name="min_rating" type="number" min="0" max="10" step="0.1" placeholder="如 8.0"></label>
+      <label><span>类型</span><input class="field" name="genre" maxlength="20" placeholder="如 科幻 / 悬疑"></label>
+      <label><span>地区</span><input class="field" name="country" maxlength="20" placeholder="如 日本 / 美国"></label>
+      <label><span>画质</span><select class="field" name="resolution"><option value="">不限</option><option value="4K">4K</option><option value="1080P">1080P</option></select></label>
+      <label><span>最长分钟</span><input class="field" name="max_minutes" type="number" min="1" max="600" placeholder="如 100"></label>
+      <label><span>年份起</span><input class="field" name="year_from" type="number" min="1900" max="2100" placeholder="如 2020"></label>
+      <label><span>年份止</span><input class="field" name="year_to" type="number" min="1900" max="2100" placeholder="如 2026"></label>
+      <label><span>最近天数</span><input class="field" name="recent_days" type="number" min="1" max="3650" placeholder="如 30"></label>
+      <label class="coll-chk"><input type="checkbox" name="unwatched_only" value="1"><span>仅未看</span></label>
+    </div>
+    <div class="coll-form-acts"><button type="submit" class="btn sm pri"${c.saving ? " disabled" : ""}>${c.saving ? "创建中…" : "保存智能合集"}</button><button type="button" class="ghost sm" data-coll-form="0">取消</button></div>
+  </form>` : "";
+  const franchises = Array.isArray(d.franchises) ? d.franchises : [];
+  const smart = Array.isArray(d.smart) ? d.smart : [];
+  const bar = `<div class="coll-bar"><p class="hint">自动识别系列电影，并按规则动态聚合片库</p><div class="coll-bar-acts"><button type="button" class="btn sm" data-coll-fresh="1">${ic("refresh", 15)}刷新</button><button type="button" class="btn sm pri" data-coll-form="${c.formOpen ? "0" : "1"}">${c.formOpen ? "收起表单" : "+ 新建智能合集"}</button></div></div>`;
+  const frHTML = `<section aria-label="系列电影合集"><div class="h2"><h2>系列电影合集</h2><small>${franchises.length}</small></div>
+    ${franchises.length ? `<div class="coll-grid">${franchises.map((f) => `<button type="button" class="coll-card" data-coll-open="franchise" data-coll-id="${esc(f.id)}">
+      ${libCollCollageHTML(f.covers, f.name)}
+      <div class="coll-info"><b>${esc(f.name)}</b><small>${esc([f.year_span, `${Number(f.count || 0)} 部电影`].filter(Boolean).join(" · "))}</small></div>
+    </button>`).join("")}</div>` : `<p class="hint">片库里暂无自动识别出的多部系列电影。</p>`}
+  </section>`;
+  const smHTML = `<section aria-label="智能规则合集"><div class="h2"><h2>智能规则合集</h2><small>${smart.length}</small></div>
+    ${smart.length ? `<div class="coll-grid">${smart.map((s) => `<button type="button" class="coll-card smart" data-coll-open="smart" data-coll-id="${esc(s.id)}">
+      ${libCollCollageHTML(s.covers, s.name)}
+      <div class="coll-info"><div class="coll-top"><b>${esc(s.name)}</b><span class="coll-badge${s.builtin ? " bi" : ""}">${s.builtin ? "内置" : "自定义"}</span></div><small>${esc(collectionRuleDesc(s.rule) || s.desc || "")}</small><em>${Number(s.count || 0)} 条内容</em></div>
+    </button>`).join("")}</div>` : `<p class="hint">暂无智能规则合集。</p>`}
+  </section>`;
+  return bar + form + frHTML + smHTML;
+}
+async function loadLibCache(force) {
+  if (lib.cache.busy) return;
+  if (!force && lib.cache.data && Date.now() - lib.cache.at < 8000) { renderLib(); return; }
+  lib.cache.busy = true;
+  lib.cache.error = "";
+  renderLib();
+  try {
+    const ans = await call("GET", "api/library/cache");
+    lib.cache.busy = false;
+    if (!ans || !ans.ok) lib.cache.error = (ans && ans.error) || "读取缓存列表失败";
+    else { lib.cache.data = ans; lib.cache.at = Date.now(); }
+  } catch (error) {
+    lib.cache.busy = false;
+    if (error instanceof SignedOut) { signedOut(); return; }
+    lib.cache.error = "网络不通";
+  }
+  if (route === "lib" && libTab === "local") renderLib();
+}
+function libCacheHTML() {
+  const c = lib.cache;
+  if (c.busy && !c.data) return `<p class="hint">正在读取离线缓存状态…</p>`;
+  if (c.error && !c.data) return `<div class="fav-empty"><b>加载失败</b>${esc(c.error)}<br><button type="button" class="btn sm" data-lcache-fresh="1" style="margin-top:10px">重试</button></div>`;
+  const d = c.data;
+  if (!d) return `<p class="hint">正在加载…</p>`;
+  const pct = cacheBarPct(d.used_bytes, d.limit_bytes);
+  const choices = Array.isArray(d.choices) && d.choices.length ? d.choices : [0, 5, 10, 30, 60];
+  const fullGb = Number(d.full_gb || 0);
+  const capHTML = isAdmin() ? `<div class="lcache-caps" role="group" aria-label="缓存容量上限">${choices.map((gb) => `<button type="button" class="lcache-cap${Number(gb) === fullGb ? " on" : ""}" data-lcache-gb="${Number(gb)}" aria-pressed="${Number(gb) === fullGb}">${Number(gb) === 0 ? "关" : `${Number(gb)} GB`}</button>`).join("")}</div>` : "";
+  const items = Array.isArray(d.items) ? d.items : [];
+  const sumHTML = `<div class="lcache-sum">
+    <div class="lcache-sum-top">
+      <div><h3>离线缓存中心 <span class="lcache-pill${d.enabled ? " on" : ""}">${d.enabled ? "已开启" : "已关闭"}</span></h3>
+      <p class="hint">已用 <b>${esc(d.used_bytes ? formatBytes(d.used_bytes) : "0 MB")}</b> / 上限 <b>${esc(d.limit_bytes ? formatBytes(d.limit_bytes) : "关")}</b> · 磁盘剩余 <b>${esc(formatBytes(d.disk_free))}</b></p></div>
+      <div class="lcache-sum-acts">
+        <button type="button" class="btn sm" data-lcache-fresh="1">${ic("refresh", 15)}刷新</button>
+        <button type="button" class="ghost sm red" data-lcache-dropall="1"${items.length || d.used_bytes ? "" : " disabled"}>清空全部缓存</button>
+      </div>
+    </div>
+    <div class="lcache-bar"><i style="width:${pct}%"></i></div>
+    <div class="lcache-sum-foot"><span>占用 ${pct}%</span>${capHTML}</div>
+  </div>`;
+  const rowsHTML = items.length ? `<div class="lcache-list">${items.map((it) => {
+    const ipct = Math.max(0, Math.min(100, Number(it.pct) || 0));
+    const stCls = it.done ? "done" : it.active ? "active" : it.queued ? "queued" : "part";
+    const stLbl = it.done ? "已完成" : it.active ? "缓存中" : it.queued ? "排队中" : "部分缓存";
+    const title = it.show ? `${it.show} · ${it.title || it.name}` : (it.title || it.name || it.id);
+    const pid = reg({ id: "lib:" + it.id, title, subtitle: it.source || "", art: { url: it.art || "", ratio: "poster" }, play: { kind: "library", id: it.id, playable: it.playable !== false } });
+    const thumb = it.art ? `<img src="${esc(it.art)}" alt="" loading="lazy">` : ic("play", 18);
+    return `<div class="lcache-row">
+      <span class="lcache-thumb">${thumb}</span>
+      <div class="lcache-main">
+        <div class="lcache-title"><b>${esc(title)}</b><span class="lcache-st ${stCls}">${stLbl}</span></div>
+        <div class="lcache-itembar"><i style="width:${ipct}%"></i></div>
+        <div class="lcache-meta"><span>${ipct.toFixed(ipct % 1 ? 1 : 0)}%</span><span>${esc(formatBytes(it.have))} / ${esc(formatBytes(it.size))}</span>${it.source ? `<span>${esc(it.source)}</span>` : ""}</div>
+      </div>
+      <div class="lcache-acts">
+        ${it.playable !== false ? `<button type="button" class="btn pri sm" data-play="${esc(pid)}">播放</button>` : ""}
+        <button type="button" class="ghost sm red" data-lcache-drop="${esc(it.id)}">清理</button>
+      </div>
+    </div>`;
+  }).join("")}</div>` : `<div class="fav-empty"><b>当前没有离线缓存条目</b>在网盘电影或剧集详情页点击「提前缓存」或「整季提前缓存」即可在后台预取。</div>`;
+  return sumHTML + rowsHTML;
+}
 function triggerLibArtUpload(key, slot) {
   const inp = $("libArtFile");
   if (!inp || !key) return;
@@ -17364,17 +18164,19 @@ function renderLib() {
       if (rows.length) {
         const row = libSeason(show);
         const eps = show.episodes.filter((e) => (e.season || 1) === row.n);
+        const preBtn = libIsWebdav(show.source_id, show) && eps.length ? `<button type="button" class="ghost sm" data-libcache-season="1">整季提前缓存</button>` : "";
         o += libInfoHTML(Object.assign({}, show, { key: row.key, meta: row.meta, art: row.art || show.art,
                                                    backdrop: row.backdrop || show.backdrop || "",
                                                    custom_poster: !!(row.custom_poster || show.custom_poster),
                                                    custom_backdrop: !!(row.custom_backdrop || show.custom_backdrop),
                                                    title: row.title || show.title + " 第 " + row.n + " 季",
-                                                   year: row.year || (row.n === rows[0].n ? show.year : null), guess: libSeasonGuess(show, row.n), have: libHave(row.count) }), libAsgActs(show));
+                                                   year: row.year || (row.n === rows[0].n ? show.year : null), guess: libSeasonGuess(show, row.n), have: libHave(row.count) }), preBtn + libAsgActs(show));
         o += libAsgPanel("show:" + show.id);
         o += `<div class="chips lseasons" role="group" aria-label="选季">${rows.map((r) => `<button type="button" data-libseason="${r.n}" aria-pressed="${r.n === row.n}">第 ${r.n} 季</button>`).join("")}</div>`;
         o += show.versions ? libEpsHTML(show, row.n) : `<div class="h2 leps"><h2>选集</h2><small>第 ${row.n} 季 · ${libHave(row.count)}</small></div><div class="hlist">${eps.map(libEpisode).join("")}</div>`;
       } else {
-        o += libInfoHTML(Object.assign({}, show, { have: libHave(show.count) }), libAsgActs(show));
+        const preBtn = libIsWebdav(show.source_id, show) && (show.episodes || []).length ? `<button type="button" class="ghost sm" data-libcache-season="1">整季提前缓存</button>` : "";
+        o += libInfoHTML(Object.assign({}, show, { have: libHave(show.count) }), preBtn + libAsgActs(show));
         o += libAsgPanel("show:" + show.id);
         const files = show.files > show.count ? " · " + show.files + " 个视频文件" : "";
         o += show.versions ? libEpsHTML(show, null) : `<div class="h2 leps"><h2>选集</h2><small>${libHave(show.count)}${files}</small></div><div class="hlist">${show.episodes.map(libEpisode).join("")}</div>`;
@@ -17385,11 +18187,12 @@ function renderLib() {
                        play: { kind: "library", id: item.id, playable: item.playable } });
       const to = currentTarget();
       const play = item.playable ? splitHTML(id, "播放", to ? (to === PC ? "在" + localDeviceName() + "上" : "到" + targetName(to)) : "") : '<span class="hint">这个文件放不了</span>';
+      const preBtn = libIsWebdav(item.source_id, item) && item.playable ? `<button type="button" class="ghost sm" data-libcache-pre="${esc(item.id)}">提前缓存</button>` : "";
       const folderBtn = item.source_id ? `<button class="ghost sm" data-openfolder="${esc(item.source_id)}" data-folder="${esc(item.folder || "")}">打开所在目录</button>` : "";
       o += `<div class="lshow"><button class="ghost sm" data-libback="1">${ic("back", 16)}全部</button>${folderBtn}</div>`;
       const where = [(item.ext || "").toUpperCase(), item.source, (item.folder ? item.folder + "/" : "") + (item.file || "")].filter(Boolean).join(" · ");
       const toShow = admin && item.kind === "video" ? `<button class="ghost sm" data-asgopen="item:${esc(item.id)}" data-k="asg-item">归到一部剧</button>` : "";
-      o += libInfoHTML(Object.assign({}, item, { sub: where, techHTML: libTechHTML(item.id, false) }), play + toShow);
+      o += libInfoHTML(Object.assign({}, item, { sub: where, techHTML: libTechHTML(item.id, false) }), play + preBtn + toShow);
       o += libAsgPanel("item:" + item.id);
       o += libMoreHTML(libDetailDid(), true);
       if (!lib.detailsCache.has(item.id)) setTimeout(() => loadLibDetails(item.id), 0);
@@ -17403,7 +18206,7 @@ function renderLib() {
       const unmatchedCount = unmatchedShows.length + unmatchedMovies.length;
       const pendingTotal = pendingCount + unmatchedCount;
       const views = [["all", "全部"], ["movies", "电影", d.movies.length], ["shows", "剧集", regularShows.length],
-                     ["folders", "文件夹"], ["recent", "最近加入"]];
+                     ["collections", "合集"], ["folders", "文件夹"], ["recent", "最近加入"], ["cache", "离线缓存"]];
       if (pendingTotal || lib.view === "pending") views.push(["pending", "待整理", pendingTotal]);
       const manageOpen = admin && (lib.manage || lib.form || drive.open || lib.tmdbForm || (lib.dirPick && lib.dirPick.sid));
       const scanBadge = d.scan.running ? `<span class="lscanpill">正在扫描 · ${d.scan.walked || 0}</span>`
@@ -17439,6 +18242,10 @@ function renderLib() {
         if (libAsgOpen("videos") || (lib.asg && lib.asg.from.startsWith("item:"))) o += libAsgPanel(lib.asg.from);
       } else if (lib.view === "duplicates") {
         o += libDuplicatesHTML();
+      } else if (lib.view === "collections") {
+        o += libCollectionsHTML();
+      } else if (lib.view === "cache") {
+        o += libCacheHTML();
       } else if (lib.view === "pending") {
         if (unmatchedCount) {
           const tmdbHintBtn = !libTmdb() ? `<button type="button" class="ghost sm" data-libtmdb="${lib.tmdbForm ? "0" : "1"}">配置 TMDB 备用资料</button>` : "";
@@ -17856,7 +18663,134 @@ $("libBox").addEventListener("click", async (event) => {
     if (lib.view === "folders") loadLibBrowse(lib.browse.source, lib.browse.dir, lib.browse.sort);
     else if (lib.view === "recent") loadLibRecent(false);
     else if (lib.view === "duplicates") loadLibDuplicates(false);
+    else if (lib.view === "collections") loadLibCollections(false);
+    else if (lib.view === "cache") loadLibCache(false);
     else renderLib();
+    return;
+  }
+  if (ds.collFresh) { loadLibCollections(true); return; }
+  if (ds.collForm !== undefined) { lib.collections.formOpen = ds.collForm === "1"; renderLib(); return; }
+  if (ds.collOpen) { lib.collections.openType = ds.collOpen; lib.collections.openId = ds.collId || ""; renderLib(); return; }
+  if (ds.collBack) { lib.collections.openType = ""; lib.collections.openId = ""; renderLib(); return; }
+  if (ds.collPlay) {
+    const active = libCollectionsActive();
+    const playable = active && Array.isArray(active.items)
+      ? active.items.filter((it) => it && it.playable !== false && (it.play || it.kind !== "show" || it.first_episode_id))
+      : [];
+    if (!playable.length) { toast("该合集没有可直接连播的项目", true); return; }
+    playCtx.list = playable.map((it) => ({
+      id: "coll:" + it.id, title: it.title || "", subtitle: active.name || "合集",
+      art: it.art ? { url: it.art, ratio: "poster" } : undefined,
+      play: it.play || { kind: "library", id: it.first_episode_id || it.id, playable: true },
+    }));
+    playCtx.current = playCtx.list[0];
+    const first = playCtx.list[0];
+    play(first.play, null, first.title, first.art && first.art.url);
+    return;
+  }
+  if (ds.collDel) {
+    if (t.dataset.sure !== "1") {
+      t.dataset.sure = "1"; t.textContent = "确认删除？";
+      setTimeout(() => { if (t.isConnected) { t.dataset.sure = ""; t.textContent = "删除合集"; } }, 4000);
+      return;
+    }
+    t.disabled = true;
+    try {
+      const ans = await call("POST", "api/collections/delete", { id: ds.collDel });
+      if (ans && ans.ok) {
+        toast("已删除智能合集");
+        lib.collections.openType = ""; lib.collections.openId = ""; lib.collections.at = 0;
+        await loadLibCollections(true);
+      } else toast((ans && ans.error) || "删除失败", true);
+    } catch (error) {
+      if (error instanceof SignedOut) signedOut(); else toast("网络不通", true);
+    }
+    return;
+  }
+  if (ds.lcacheFresh) { loadLibCache(true); return; }
+  if (ds.lcacheGb !== undefined) {
+    const gb = Number(ds.lcacheGb);
+    if (gb === 0 && lib.cache.data && (lib.cache.data.used_bytes || 0) > 0 && t.dataset.sure !== "1") {
+      t.dataset.sure = "1"; t.textContent = "确定关闭？";
+      setTimeout(() => { if (t.isConnected) { t.dataset.sure = ""; t.textContent = "关"; } }, 4000);
+      return;
+    }
+    const ans = await libAdmin("api/admin/library/settings", { full_gb: gb }, t);
+    if (ans && ans.ok) {
+      toast(gb ? `已设置离线缓存上限：${gb} GB` : "已关闭离线缓存并清理");
+      await Promise.all([loadLibCache(true), loadLib(true)]);
+    }
+    return;
+  }
+  if (ds.lcacheDrop) {
+    t.disabled = true;
+    try {
+      const ans = await call("POST", "api/library/cache/drop", { id: ds.lcacheDrop });
+      if (ans && ans.ok) {
+        toast(`已清理缓存（释放 ${formatBytes(ans.freed_bytes || 0)}）`);
+        await loadLibCache(true);
+      } else { t.disabled = false; toast((ans && ans.error) || "清理失败", true); }
+    } catch (error) {
+      t.disabled = false;
+      if (error instanceof SignedOut) signedOut(); else toast("网络不通", true);
+    }
+    return;
+  }
+  if (ds.lcacheDropall) {
+    if (t.dataset.sure !== "1") {
+      t.dataset.sure = "1"; t.textContent = "确认清空全部？";
+      setTimeout(() => { if (t.isConnected) { t.dataset.sure = ""; t.textContent = "清空全部缓存"; } }, 4000);
+      return;
+    }
+    t.disabled = true;
+    try {
+      const ans = await call("POST", "api/library/cache/drop", { all: true });
+      if (ans && ans.ok) {
+        toast(`已清空全部缓存（释放 ${formatBytes(ans.freed_bytes || 0)}）`);
+        await loadLibCache(true);
+      } else { t.disabled = false; toast((ans && ans.error) || "清空失败", true); }
+    } catch (error) {
+      t.disabled = false;
+      if (error instanceof SignedOut) signedOut(); else toast("网络不通", true);
+    }
+    return;
+  }
+  if (ds.libcachePre) {
+    t.disabled = true;
+    try {
+      const ans = await call("POST", "api/library/cache/prefetch", { id: ds.libcachePre });
+      if (ans && ans.ok) {
+        lib.cache.at = 0;
+        const msg = ans.done ? "该影片已完成缓存" : ans.started ? "已开始在后台提前缓存" : ans.queued ? "已加入离线缓存队列" : "已跳过（可能已关闭缓存）";
+        toast(msg);
+      } else toast((ans && ans.error) || "提前缓存失败", true);
+    } catch (error) {
+      if (error instanceof SignedOut) signedOut(); else toast("网络不通", true);
+    } finally { t.disabled = false; }
+    return;
+  }
+  if (ds.libcacheSeason && lib.data && lib.show) {
+    const show = (lib.data.shows || []).find((s) => s.id === lib.show);
+    if (!show) return;
+    const rows = show.season_rows || [];
+    const targetEps = rows.length ? show.episodes.filter((e) => (e.season || 1) === libSeason(show).n) : (show.episodes || []);
+    const ids = [];
+    for (const e of targetEps) {
+      const base = Array.isArray(e.versions) && e.versions.length ? e.versions[0] : e;
+      if (base && base.id && base.playable !== false) ids.push(base.id);
+      if (ids.length >= 20) break;
+    }
+    if (!ids.length) { toast("没有可提前缓存的剧集", true); return; }
+    t.disabled = true;
+    try {
+      const ans = await call("POST", "api/library/cache/prefetch", { ids });
+      if (ans && ans.ok) {
+        lib.cache.at = 0;
+        toast(`整季缓存：新增 ${ans.started || 0}，排队 ${ans.queued || 0}，完成 ${ans.done || 0}${ans.skipped ? `，跳过 ${ans.skipped}` : ""}`);
+      } else toast((ans && ans.error) || "整季提前缓存失败", true);
+    } catch (error) {
+      if (error instanceof SignedOut) signedOut(); else toast("网络不通", true);
+    } finally { t.disabled = false; }
     return;
   }
   if (ds.libduprefresh) { loadLibDuplicates(true); return; }
@@ -18124,6 +19058,43 @@ $("libBox").addEventListener("click", async (event) => {
 });
 $("libBox").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (event.target.id === "collCreateForm") {
+    if (lib.collections.saving) return;
+    const fd = new FormData(event.target);
+    const numOrUndef = (k) => { const v = String(fd.get(k) || "").trim(); return v === "" ? undefined : Number(v); };
+    const body = {
+      name: String(fd.get("name") || "").trim(),
+      kind: String(fd.get("kind") || "all"),
+      min_rating: numOrUndef("min_rating"),
+      genre: String(fd.get("genre") || "").trim() || undefined,
+      country: String(fd.get("country") || "").trim() || undefined,
+      resolution: String(fd.get("resolution") || "").trim() || undefined,
+      unwatched_only: fd.get("unwatched_only") === "1",
+      max_minutes: numOrUndef("max_minutes"),
+      year_from: numOrUndef("year_from"),
+      year_to: numOrUndef("year_to"),
+      recent_days: numOrUndef("recent_days"),
+    };
+    if (!body.name) { toast("请填写合集名称", true); return; }
+    lib.collections.saving = true; renderLib();
+    try {
+      const ans = await call("POST", "api/collections/create", body);
+      lib.collections.saving = false;
+      if (ans && ans.ok) {
+        lib.collections.formOpen = false;
+        lib.collections.at = 0;
+        toast("已创建智能合集「" + body.name + "」");
+        await loadLibCollections(true);
+        return;
+      }
+      toast((ans && ans.error) || "创建失败", true);
+    } catch (error) {
+      lib.collections.saving = false;
+      if (error instanceof SignedOut) signedOut(); else toast("网络不通", true);
+    }
+    renderLib();
+    return;
+  }
   if (event.target.id === "libMatch") { libSearch(new FormData(event.target).get("q") || ""); return; }
   if (event.target.id === "libAsg") { libAsgSubmit(event.target); return; }
   if (event.target.id === "libVadj") { libVadjSubmit(event.target); return; }
@@ -19948,9 +20919,12 @@ async function refreshCurrentPage() {
       await loadLib(true);
       if (lib.view === "folders") await loadLibBrowse(lib.browse.source, lib.browse.dir, lib.browse.sort);
       if (lib.view === "recent") await loadLibRecent(true);
+      if (lib.view === "collections") await loadLibCollections(true);
+      if (lib.view === "cache") await loadLibCache(true);
       toast("已刷新片库");
     } else if (libTab === "pansou") {
-      if (ps.searched && ps.q) await runPsSearch(ps.q, ps.platform, true);
+      if (wrState.mode === "rules") await loadWatchRules(false);
+      else if (ps.searched && ps.q) await runPsSearch(ps.q, ps.platform, true);
       else await loadPsSquare(false, true);
     } else if (libTab === "web") {
       await loadWebLib(true);
@@ -19969,6 +20943,9 @@ async function refreshCurrentPage() {
     } else if (libTab === "playlists") {
       await loadPlaylists(true);
       toast("已刷新片单");
+    } else if (libTab === "stats") {
+      await loadStats(statsState.days, true);
+      toast("已刷新观影统计");
     } else if (libTab === "douban") {
       await loadDb(true);
       toast("已刷新豆瓣榜单");
