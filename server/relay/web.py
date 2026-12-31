@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import http.cookies
 import json
@@ -40,6 +41,9 @@ from . import localsearch
 from . import detail
 from . import pcremote
 from . import platlive
+from .companion import CompanionStore
+from .vault import VaultError, VaultStore
+from .watchparty import WatchPartyHub
 from .bilibili import EPISODE_MEMBER_HINT, PC_QUALITY, PC_QUALITY_VIP, REFERER as BILIBILI_REFERER, \
     UA as BILIBILI_UA, BilibiliError, MemberOnly, SourceError, parse_series_link, pgc_refusal
 from .state import KINDS, RESUME_BACK_S, SESSION_S, CastSlot, State, Video, is_fav
@@ -348,6 +352,11 @@ class Relay:
         self.watchrules = watchrules.attach(self)
         # 优酷与腾讯视频（cnplat.py：统一检索/榜单 + 官方扫码登录持久化 + 原生内嵌播放）：只在自建 / 电脑客户端有。
         self.cnplat = cnplat.attach(self)
+        # Combo 9（v0.4.4）：私密片库保险箱、伴侣与番茄钟、远程一起看房间。
+        _state_dir = Path(accounts.path).parent if (selfhost is not None and accounts is not None) else None
+        self.vault = VaultStore(_state_dir) if (_state_dir is not None and VaultStore is not None) else None
+        self.companion = CompanionStore(_state_dir, clock=clock) if _state_dir is not None else None
+        self.watchparty = WatchPartyHub() if WatchPartyHub is not None else None
         # 电脑版首页大图后面的壁纸（wallpaper.py，GitHub 上的 dharmx/walls，中转下载、存在数据目录的 wallpapers/）：
         # 只在自建 / 电脑客户端有，云端为 None。第一次有人要壁纸时才开始取。
         self.wallpapers = wallpaper.attach(self)
@@ -3217,6 +3226,109 @@ def _pc_user_key(caller: Caller) -> str:
     return str(caller.user) if caller.user is not None else "default"
 
 
+def _combo9_unwrap(result) -> tuple[dict, int]:
+    if isinstance(result, tuple) and len(result) == 3:
+        ok, payload, status = result
+        code = int(status) if isinstance(status, int) else (200 if ok else 400)
+        if isinstance(payload, dict):
+            data = dict(payload)
+            data.setdefault("ok", bool(ok))
+            return data, code
+        if ok:
+            return {"ok": True, "data": payload}, code
+        return {"ok": False, "error": str(payload or "操作失败")}, code
+    if isinstance(result, dict):
+        data = dict(result)
+        ok = bool(data.setdefault("ok", True))
+        return data, (200 if ok else 400)
+    return {"ok": True, "data": result}, 200
+
+
+def _companion_library_items(relay: Relay) -> list[dict]:
+    library = getattr(relay, "library", None)
+    if library is None:
+        return []
+    try:
+        items = library.items()
+        entries = library.meta.all() if getattr(library, "meta", None) is not None else {}
+        custom_art = library._load_custom_art() if hasattr(library, "_load_custom_art") else {}
+        out: list[dict] = []
+        seen: set[str] = set()
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            item_id = str(item.get("id") or "")
+            if not item_id or item_id in seen:
+                continue
+            key = library.meta_key(item) if hasattr(library, "meta_key") else ""
+            poster = ""
+            priority = 2
+            if key and hasattr(library, "_custom_art_url"):
+                custom_url = library._custom_art_url(key, "poster", custom_art)
+                if custom_url:
+                    poster = custom_url
+                    priority = 0
+            if not poster and key:
+                entry = entries.get(key)
+                if isinstance(entry, dict) and entry.get("state") == "matched" and (entry.get("poster") or entry.get("img")):
+                    if hasattr(library, "_meta_art_url"):
+                        poster = library._meta_art_url(key, entry)
+                        priority = 1
+            if not poster and item.get("poster"):
+                poster = f"api/library/art/{item_id}"
+                priority = 2
+            if not poster:
+                continue
+            seen.add(item_id)
+            title = str(item.get("title") or item.get("show") or item.get("name") or item_id)
+            out.append({"id": item_id, "title": title, "poster": poster, "priority": priority})
+        out.sort(key=lambda r: r["priority"])
+        return out[:40]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _companion_pc_now(relay: Relay, caller: Caller) -> dict | None:
+    bridge = getattr(relay, "pc_remote", None)
+    if bridge is None:
+        return None
+    try:
+        status = bridge.status(_pc_user_key(caller))
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(status, dict) or not status.get("online"):
+        return None
+    st = status.get("state")
+    if not isinstance(st, dict):
+        return None
+    return {
+        "title": str(st.get("title") or st.get("name") or ""),
+        "position": float(st.get("position") or 0.0),
+        "duration": float(st.get("duration") or 0.0),
+        "paused": bool(st.get("paused")),
+        "updated_at": float(st.get("updated_at") or 0.0),
+    }
+
+
+def _companion_device_summary(relay: Relay, caller: Caller) -> dict | None:
+    try:
+        dev = relay.target(caller)
+        playing = relay._playing(dev)
+    except Exception:  # noqa: BLE001
+        return None
+    if not dev:
+        return None
+    device_info = playing.get("device") if isinstance(playing.get("device"), dict) else {}
+    return {
+        "id": dev.get("id") or "",
+        "name": dev.get("name") or "小电视",
+        "online": bool(playing.get("online")),
+        "channel": playing.get("channel") or "",
+        "audio_only": bool(device_info.get("audio_only")) if device_info else False,
+        "pet": device_info.get("pet") if device_info else None,
+    }
+
+
 def _stream_handler(relay: Relay):
     class StreamHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"
@@ -3276,6 +3388,12 @@ def _manage_handler(relay: Relay):
 
         def _query(self) -> dict:
             return {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).items()}
+
+        def _session_id(self) -> str:
+            raw = self._cookie() or self.headers.get("Authorization") or self.headers.get("X-Key") or ""
+            if not raw:
+                return "default"
+            return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
         def _cookie(self) -> str:
             jar = http.cookies.SimpleCookie()
@@ -3631,6 +3749,54 @@ def _manage_handler(relay: Relay):
                 ))
             elif path == "/api/lan-auth/pending" and relay.lan_auth is not None and not caller.guest:
                 self._json({"ok": True, "items": relay.lan_auth.pending()})
+            elif path == "/api/vault/status" and relay.vault is not None and not caller.guest:
+                uid = _pc_user_key(caller)
+                data = relay.vault.status(uid, self._session_id())
+                if isinstance(data, dict):
+                    data = dict(data)
+                    data.setdefault("ok", True)
+                self._json(data)
+            elif path == "/api/vault/hidden-hashes" and relay.vault is not None and not caller.guest:
+                uid = _pc_user_key(caller)
+                hashes = relay.vault.hidden_hashes(uid, self._session_id())
+                if isinstance(hashes, dict):
+                    self._json(hashes)
+                else:
+                    self._json({"ok": True, "hashes": list(hashes)})
+            elif path == "/api/vault/items" and relay.vault is not None and not caller.guest:
+                uid = _pc_user_key(caller)
+                try:
+                    items = relay.vault.list_items(uid, self._session_id())
+                    self._json({"ok": True, "items": list(items)})
+                except (VaultError, PermissionError) as error:
+                    self._json({"ok": False, "error": str(error) or "保险箱已锁定"}, getattr(error, "status", 403))
+            elif path == "/api/watchparty/poll" and relay.watchparty is not None and not caller.guest:
+                q = self._query()
+                code = (q.get("code") or "").strip()
+                member_id = (q.get("member_id") or "").strip()
+                try:
+                    after_seq = int(q.get("after_seq") or 0)
+                except ValueError:
+                    after_seq = 0
+                try:
+                    after_msg = int(q.get("after_msg") or 0)
+                except ValueError:
+                    after_msg = 0
+                if not code or not member_id:
+                    self._json({"ok": False, "error": "缺少房间号或成员编号"}, 400)
+                else:
+                    data, status = _combo9_unwrap(
+                        relay.watchparty.poll(code, member_id, after_seq=after_seq, after_msg=after_msg)
+                    )
+                    self._json(data, status)
+            elif path == "/api/companion/state" and relay.companion is not None and not caller.guest:
+                uid = _pc_user_key(caller)
+                self._json(relay.companion.state(
+                    uid,
+                    library_items=_companion_library_items(relay),
+                    pc_now=_companion_pc_now(relay, caller),
+                    device_summary=_companion_device_summary(relay, caller),
+                ))
             elif path == "/api/listen/time":
                 # 用手机听的对时（NTP 式，网页取往返最短的一次）：和电视服务同一台机器、同一个时钟。
                 self._json({"t": relay.clock() * 1000})
@@ -3863,6 +4029,169 @@ def _manage_handler(relay: Relay):
                 payload = {k: v for k, v in body.items() if k not in ("action", "client")}
                 self._json(relay.pc_remote.enqueue(_pc_user_key(caller), action, payload, client_id=client_id))
                 return
+            if path.startswith("/api/vault/") and relay.vault is not None and not caller.guest:
+                uid = _pc_user_key(caller)
+                sid = self._session_id()
+                try:
+                    if path == "/api/vault/setup":
+                        pin = body.get("pin")
+                        old_pin = body.get("old_pin")
+                        auto_lock = body.get("auto_lock_min", 15)
+                        data, status = _combo9_unwrap(relay.vault.setup(
+                            uid, sid, pin=pin, old_pin=old_pin, auto_lock_min=auto_lock,
+                        ))
+                        self._json(data, status)
+                        return
+                    if path == "/api/vault/disable":
+                        data, status = _combo9_unwrap(relay.vault.disable(uid, body.get("pin")))
+                        self._json(data, status)
+                        return
+                    if path == "/api/vault/unlock":
+                        token = body.get("biometric_token") or body.get("token")
+                        if token and not body.get("pin"):
+                            res = relay.vault.unlock_with_biometric(uid, sid, token)
+                        else:
+                            res = relay.vault.unlock(uid, sid, body.get("pin"))
+                        data, status = _combo9_unwrap(res)
+                        self._json(data, status)
+                        return
+                    if path == "/api/vault/lock":
+                        target_sid = None if (body.get("all") or body.get("all_sessions")) else sid
+                        data = relay.vault.lock(uid, session_id=target_sid)
+                        out, status = _combo9_unwrap(data)
+                        self._json(out, status)
+                        return
+                    if path == "/api/vault/biometric-enroll":
+                        data, status = _combo9_unwrap(relay.vault.enroll_biometric(uid, sid))
+                        self._json(data, status)
+                        return
+                    if path == "/api/vault/biometric-clear":
+                        data, status = _combo9_unwrap(relay.vault.clear_biometric(uid))
+                        self._json(data, status)
+                        return
+                    if path == "/api/vault/items":
+                        action = str(body.get("action") or "add").strip().lower()
+                        key = str(body.get("key") or "").strip()
+                        if not key:
+                            self._json({"ok": False, "error": "缺少条目 key"}, 400)
+                            return
+                        if action in ("remove", "delete"):
+                            removed = relay.vault.remove_item(uid, sid, key)
+                            if isinstance(removed, bool):
+                                self._json({"ok": removed, "removed": removed}, 200 if removed else 404)
+                            else:
+                                data, status = _combo9_unwrap(removed)
+                                self._json(data, status)
+                        elif action == "add":
+                            added = relay.vault.add_item(
+                                uid, sid,
+                                key=key,
+                                kind=str(body.get("kind") or ""),
+                                title=str(body.get("title") or ""),
+                                cover=str(body.get("cover") or ""),
+                            )
+                            if isinstance(added, dict) and "ok" not in added:
+                                self._json({"ok": True, "item": added}, 200)
+                            else:
+                                data, status = _combo9_unwrap(added)
+                                self._json(data, status)
+                        else:
+                            self._json({"ok": False, "error": "不支持的操作"}, 400)
+                        return
+                except (VaultError, PermissionError) as error:
+                    self._json({"ok": False, "error": str(error) or "保险箱已锁定"}, getattr(error, "status", 403))
+                    return
+                except ValueError as error:
+                    self._json({"ok": False, "error": str(error) or "请求参数不对"}, 400)
+                    return
+            if path.startswith("/api/watchparty/") and relay.watchparty is not None and not caller.guest:
+                uid = _pc_user_key(caller)
+                if path == "/api/watchparty/create":
+                    nickname = str(body.get("nickname") or caller.name or "房主")
+                    item = body.get("item") if isinstance(body.get("item"), dict) else None
+                    data, status = _combo9_unwrap(relay.watchparty.create_room(uid, nickname, item=item))
+                    self._json(data, status)
+                    return
+                if path == "/api/watchparty/join":
+                    code = str(body.get("code") or "").strip()
+                    nickname = str(body.get("nickname") or caller.name or "观众")
+                    data, status = _combo9_unwrap(relay.watchparty.join_room(code, uid, nickname))
+                    self._json(data, status)
+                    return
+                if path == "/api/watchparty/leave":
+                    code = str(body.get("code") or "").strip()
+                    member_id = str(body.get("member_id") or "").strip()
+                    data, status = _combo9_unwrap(relay.watchparty.leave_room(code, member_id))
+                    self._json(data, status)
+                    return
+                if path == "/api/watchparty/sync":
+                    code = str(body.get("code") or "").strip()
+                    member_id = str(body.get("member_id") or "").strip()
+                    pos = body.get("position")
+                    if isinstance(pos, bool) or not isinstance(pos, (int, float)):
+                        self._json({"ok": False, "error": "position 参数不对"}, 400)
+                        return
+                    paused = bool(body.get("paused"))
+                    raw_rate = body.get("rate", 1.0)
+                    rate = float(raw_rate) if (not isinstance(raw_rate, bool) and isinstance(raw_rate, (int, float))) else 1.0
+                    item = body.get("item") if isinstance(body.get("item"), dict) else None
+                    data, status = _combo9_unwrap(relay.watchparty.sync_state(
+                        code, member_id, position=float(pos), paused=paused, rate=rate, item=item,
+                    ))
+                    self._json(data, status)
+                    return
+                if path == "/api/watchparty/chat":
+                    code = str(body.get("code") or "").strip()
+                    member_id = str(body.get("member_id") or "").strip()
+                    text = str(body.get("text") or "")
+                    emoji = str(body.get("emoji") or "")
+                    data, status = _combo9_unwrap(relay.watchparty.send_chat(code, member_id, text, emoji=emoji))
+                    self._json(data, status)
+                    return
+            if path.startswith("/api/companion/") and relay.companion is not None and not caller.guest:
+                uid = _pc_user_key(caller)
+                if path == "/api/companion/mode":
+                    ans = relay.companion.set_mode(
+                        uid,
+                        mode=body.get("mode"),
+                        sync_pet=body.get("sync_pet"),
+                        sync_audio_only=body.get("sync_audio_only"),
+                        now_playing=body.get("now_playing"),
+                    )
+                    if ans.get("ok") and ans.get("mode") == "pomodoro" and ans.get("pomodoro", {}).get("auto_mute_tv"):
+                        try:
+                            dev = relay.target(caller)
+                            if dev and dev.get("id") and relay._playing(dev).get("online"):
+                                relay.set_audio(True, caller, dev["id"])
+                        except Exception:  # noqa: BLE001
+                            pass
+                    self._json(ans, 200 if ans.get("ok") else 400)
+                    return
+                if path == "/api/companion/pomodoro":
+                    ans = relay.companion.pomodoro_action(
+                        uid,
+                        str(body.get("action") or ""),
+                        work_min=body.get("work_min"),
+                        break_min=body.get("break_min"),
+                        noise=body.get("noise"),
+                        auto_mute_tv=body.get("auto_mute_tv"),
+                    )
+                    self._json(ans, 200 if ans.get("ok") else 400)
+                    return
+                if path == "/api/companion/photoframe":
+                    lib_items = _companion_library_items(relay)
+                    raw_total = body.get("total")
+                    total = raw_total if (isinstance(raw_total, int) and not isinstance(raw_total, bool) and raw_total > 0) else len(lib_items)
+                    ans = relay.companion.photoframe_action(
+                        uid,
+                        str(body.get("action") or ""),
+                        total=total,
+                        interval_sec=body.get("interval_sec"),
+                        shuffle=body.get("shuffle"),
+                        index=body.get("index"),
+                    )
+                    self._json(ans, 200 if ans.get("ok") else 400)
+                    return
             device = body.get("device")
             if device is not None and device != "" and not isinstance(device, str):
                 self._json({"ok": False, "error": "没有这台设备"}, 404)
