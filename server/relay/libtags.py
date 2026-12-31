@@ -1,11 +1,12 @@
 """片库自定义标签与个人评分（纯标准库，线程安全）。
 
 数据持久化到 ``<state_dir>/lib-tags.json``（原子写入，权限 ``0o600``）。
-- 按用户（``user_key``）隔离：``key -> {"tags": [str], "rating": int (0..5), "updated_at": float}``。
+- 按用户（``user_key``）隔离：``key -> {"tags": [str], "rating": int (0..5), "review": str, "updated_at": float}``。
 - 单用户最多 2000 个条目；key 去首尾空白后 1..120 字符且不含控制字符。
 - 单条目最多 12 个标签；每个标签去首尾空白后 1..20 字符且不含控制字符（按顺序去重）。
 - 个人评分 ``rating`` 为整数 ``0..5``（0 表示未评分）。
-- 当一个条目的 ``tags`` 为空且 ``rating == 0`` 时自动从存储中移除。
+- 短评 ``review`` 去首尾空白、剔除除 ``\\n`` 外的控制字符，最长 300 字符（默认 ``""``）。
+- 当一个条目的 ``tags`` 为空、``rating == 0`` 且 ``review`` 为空时自动从存储中移除。
 """
 
 from __future__ import annotations
@@ -24,9 +25,11 @@ MAX_TAG_LEN = 20
 MAX_BATCH_KEYS = 100
 MIN_RATING = 0
 MAX_RATING = 5
+MAX_REVIEW_LEN = 300
 
 _UID_RE = re.compile(r"[^A-Za-z0-9_.-]")
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_REVIEW_CTRL_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
 
 
 def _clean_uid(uid) -> str:
@@ -81,6 +84,12 @@ def _validate_rating(value) -> int:
     return value
 
 
+def _validate_review(value) -> str:
+    if not isinstance(value, str):
+        raise ValueError("短评格式不对")
+    return _REVIEW_CTRL_RE.sub("", value).strip()[:MAX_REVIEW_LEN]
+
+
 def _validate_keys(raw_keys) -> list[str]:
     if not isinstance(raw_keys, (list, tuple)):
         raise ValueError("条目列表格式不对")
@@ -122,11 +131,13 @@ def _normalize_loaded_entry(raw) -> dict | None:
         if isinstance(raw_rating, int) and not isinstance(raw_rating, bool) and MIN_RATING <= raw_rating <= MAX_RATING
         else 0
     )
-    if not tags and rating == 0:
+    raw_review = raw.get("review", "")
+    review = _REVIEW_CTRL_RE.sub("", raw_review).strip()[:MAX_REVIEW_LEN] if isinstance(raw_review, str) else ""
+    if not tags and rating == 0 and not review:
         return None
     raw_ts = raw.get("updated_at", 0.0)
     updated_at = float(raw_ts) if isinstance(raw_ts, (int, float)) and not isinstance(raw_ts, bool) else 0.0
-    return {"tags": tags, "rating": rating, "updated_at": updated_at}
+    return {"tags": tags, "rating": rating, "review": review, "updated_at": updated_at}
 
 
 def _atomic_write_json(path: Path, data: dict) -> None:
@@ -162,6 +173,7 @@ def _copy_entry(entry: dict) -> dict:
     return {
         "tags": list(entry["tags"]),
         "rating": int(entry["rating"]),
+        "review": str(entry.get("review") or ""),
         "updated_at": float(entry["updated_at"]),
     }
 
@@ -239,18 +251,20 @@ class LibTagsStore:
         with self._lock:
             entry = (self._users.get(ukey) or {}).get(cleaned_key)
             if entry is None:
-                return {"ok": True, "key": cleaned_key, "tags": [], "rating": 0}
+                return {"ok": True, "key": cleaned_key, "tags": [], "rating": 0, "review": ""}
             return {
                 "ok": True,
                 "key": cleaned_key,
                 "tags": list(entry["tags"]),
                 "rating": int(entry["rating"]),
+                "review": str(entry.get("review") or ""),
             }
 
-    def set_item(self, uid, key, *, tags=None, rating=None) -> dict:
+    def set_item(self, uid, key, *, tags=None, rating=None, review=None) -> dict:
         cleaned_key = _validate_key(key)
         new_tags_in = _validate_tags(tags, enforce_limit=True) if tags is not None else None
         new_rating_in = _validate_rating(rating) if rating is not None else None
+        new_review_in = _validate_review(review) if review is not None else None
         ukey = _clean_uid(uid)
 
         with self._lock:
@@ -262,8 +276,11 @@ class LibTagsStore:
             final_rating = new_rating_in if new_rating_in is not None else (
                 int(existing["rating"]) if existing is not None else 0
             )
+            final_review = new_review_in if new_review_in is not None else (
+                str(existing.get("review") or "") if existing is not None else ""
+            )
 
-            if not final_tags and final_rating == 0:
+            if not final_tags and final_rating == 0 and not final_review:
                 if existing is not None and mine is not None:
                     mine.pop(cleaned_key, None)
                     if not mine:
@@ -277,6 +294,7 @@ class LibTagsStore:
                 mine[cleaned_key] = {
                     "tags": final_tags,
                     "rating": final_rating,
+                    "review": final_review,
                     "updated_at": float(self.clock()),
                 }
                 self._save_locked()
@@ -287,6 +305,7 @@ class LibTagsStore:
                 "key": cleaned_key,
                 "tags": final_tags,
                 "rating": final_rating,
+                "review": final_review,
                 "all_tags": _all_tags(current_mine),
             }
 
@@ -302,11 +321,12 @@ class LibTagsStore:
 
             # Pre-validate capacity so the entire batch is atomic.
             new_needed = 0
-            planned: list[tuple[str, list[str], int, bool]] = []
+            planned: list[tuple[str, list[str], int, str, bool]] = []
             for key in cleaned_keys:
                 existing = existing_map.get(key)
                 old_tags = list(existing["tags"]) if existing is not None else []
                 rating = int(existing["rating"]) if existing is not None else 0
+                review = str(existing.get("review") or "") if existing is not None else ""
                 cur_tags = [t for t in old_tags if t not in to_remove]
                 seen = set(cur_tags)
                 for tag in to_add:
@@ -318,13 +338,13 @@ class LibTagsStore:
                     cur_tags.append(tag)
                 if cur_tags == old_tags:
                     continue
-                if not cur_tags and rating == 0:
+                if not cur_tags and rating == 0 and not review:
                     if existing is not None:
-                        planned.append((key, cur_tags, rating, True))
+                        planned.append((key, cur_tags, rating, review, True))
                 else:
                     if existing is None:
                         new_needed += 1
-                    planned.append((key, cur_tags, rating, False))
+                    planned.append((key, cur_tags, rating, review, False))
 
             if new_needed > 0 and len(existing_map) + new_needed > MAX_ITEMS_PER_USER:
                 raise ValueError(f"每个账号最多保存 {MAX_ITEMS_PER_USER} 个标签条目")
@@ -334,13 +354,14 @@ class LibTagsStore:
                 if mine is None:
                     mine = self._users[ukey] = {}
                 now = float(self.clock())
-                for key, cur_tags, rating, remove_entry in planned:
+                for key, cur_tags, rating, review, remove_entry in planned:
                     if remove_entry:
                         mine.pop(key, None)
                     else:
                         mine[key] = {
                             "tags": cur_tags,
                             "rating": rating,
+                            "review": review,
                             "updated_at": now,
                         }
                     updated += 1

@@ -4,9 +4,10 @@
 playlists/<用户 id>.json（目录 0700、文件 0600，原子写入）。
 
     GET  /api/playlists              全部播放列表（按 updated_at 倒序）
+    GET  /api/playlists/shared       全部家庭共享播放列表（自动剔除任意成员保险箱隐藏条目）
     GET  /api/playlists/export       ?id=pl_...&format=json|m3u 导出播放列表
-    POST /api/playlists/create       {"name": "...", "desc"?: "..."}
-    POST /api/playlists/update       {"id": "pl_...", "name"?: "...", "desc"?: "..."}
+    POST /api/playlists/create       {"name": "...", "desc"?: "...", "shared"?: bool}
+    POST /api/playlists/update       {"id": "pl_...", "name"?: "...", "desc"?: "...", "shared"?: bool}
     POST /api/playlists/delete       {"id": "pl_..."}
     POST /api/playlists/add          {"id": "pl_...", "item": {...}}
     POST /api/playlists/remove       {"id": "pl_...", "key": "..."}
@@ -47,11 +48,83 @@ ALLOWED_SITES = frozenset({
 ALLOWED_RATIOS = frozenset({"wide", "poster", "square", ""})
 
 _PLAYLIST_ID_RE = re.compile(r"^pl_[0-9a-f]{8}$")
+_USER_FILE_RE = re.compile(r"^[0-9]+$")
 _SAFE_KEY_RE = re.compile(r"^[A-Za-z0-9:_./=%?-]{1,200}$")
 _DICT_KEY_RE = re.compile(r"^[A-Za-z0-9_]{1,32}$")
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _DESC_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _URL_DICT_KEYS = frozenset({"url", "art", "cover", "face"})
+_DEFAULT_OWNER_NAME = "家庭成员"
+
+
+def _sha256_hex(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _all_vault_hidden_hashes(relay) -> set[str]:
+    """读取全部隐私保险箱文件中的隐藏条目 SHA-256 哈希（含未解锁保险箱）。
+
+    不解锁任何保险箱，也不暴露明文 key、标题或所属成员。
+    """
+    vault = getattr(relay, "vault", None)
+    if vault is None:
+        return set()
+    vault_dir = getattr(vault, "root", None)
+    if vault_dir is None:
+        return set()
+    vault_path = Path(vault_dir)
+    if not vault_path.is_dir():
+        return set()
+    out: set[str] = set()
+    try:
+        entries = list(vault_path.glob("*.json"))
+    except OSError:
+        return out
+    for fpath in entries:
+        if fpath.name.startswith("."):
+            continue
+        try:
+            if not fpath.is_file():
+                continue
+            raw = json.loads(fpath.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        raw_items = raw.get("items")
+        if not isinstance(raw_items, list):
+            continue
+        for it in raw_items:
+            if not isinstance(it, dict):
+                continue
+            key = str(it.get("key") or "").strip()
+            if key:
+                out.add(_sha256_hex(key))
+    return out
+
+
+def _owner_names(relay) -> dict[str, str]:
+    accounts = getattr(relay, "accounts", None)
+    if accounts is None:
+        return {}
+    users_fn = getattr(accounts, "users", None)
+    if not callable(users_fn):
+        return {}
+    try:
+        rows = users_fn() or []
+    except Exception:  # noqa: BLE001
+        return {}
+    names: dict[str, str] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        uid = row.get("id")
+        if uid is None or isinstance(uid, bool):
+            continue
+        name = _clean_line(row.get("name") or "", MAX_NAME_LEN)
+        if name:
+            names[str(uid)] = name
+    return names
 
 
 # ---------------------------------------------------------------- 校验与规范化
@@ -237,6 +310,7 @@ def _public_playlist(pl: dict) -> dict:
         "id": pl["id"],
         "name": pl["name"],
         "desc": pl.get("desc") or "",
+        "shared": bool(pl.get("shared", False)),
         "count": len(items),
         "covers": covers,
         "created_at": int(pl.get("created_at") or 0),
@@ -397,6 +471,7 @@ class Store:
                     "id": pid,
                     "name": _clean_line(pl.get("name") or "", MAX_NAME_LEN) or pid,
                     "desc": _DESC_CTRL_RE.sub("", str(pl.get("desc") or "")).strip()[:MAX_DESC_LEN],
+                    "shared": bool(pl.get("shared", False)),
                     "created_at": int(pl.get("created_at") or 0),
                     "updated_at": int(pl.get("updated_at") or 0),
                     "items": [it for it in items if isinstance(it, dict) and it.get("key")],
@@ -448,6 +523,10 @@ class Playlists:
         self.store = Store(root)
         self.clock = clock
 
+    @property
+    def dir(self) -> Path:
+        return self.store.root
+
     def _find(self, data: dict, pid) -> dict | None:
         if not isinstance(pid, str) or not _PLAYLIST_ID_RE.match(pid):
             return None
@@ -458,6 +537,94 @@ class Playlists:
         ordered = sorted(data["playlists"], key=lambda p: (-(p.get("updated_at") or 0), p["id"]))
         return {"ok": True, "playlists": [_public_playlist(pl) for pl in ordered]}
 
+    def list_shared(
+        self,
+        caller,
+        *,
+        hidden_hashes: set[str] | None = None,
+        owner_names: dict[str, str] | None = None,
+    ) -> dict:
+        hidden_set = {
+            str(h).strip().lower()
+            for h in (hidden_hashes or ())
+            if isinstance(h, str) and h.strip()
+        }
+        norm_names: dict[str, str] = {}
+        if isinstance(owner_names, dict):
+            for k, v in owner_names.items():
+                if v is None:
+                    continue
+                cleaned_name = _clean_line(v, MAX_NAME_LEN)
+                if cleaned_name:
+                    norm_names[str(k)] = cleaned_name
+        caller_uid = str(caller.user)
+        collected: list[dict] = []
+
+        with self.store.lock:
+            root = self.dir
+            if not root.is_dir():
+                return {"ok": True, "playlists": [], "total": 0}
+            try:
+                entries = list(root.glob("*.json"))
+            except OSError:
+                return {"ok": True, "playlists": [], "total": 0}
+            for fpath in entries:
+                if fpath.name.startswith("."):
+                    continue
+                owner_uid = fpath.stem
+                if not _USER_FILE_RE.fullmatch(owner_uid):
+                    continue
+                try:
+                    if not fpath.is_file():
+                        continue
+                    raw = json.loads(fpath.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(raw, dict):
+                    continue
+                if raw.get("user") is not None and str(raw.get("user")) != owner_uid:
+                    continue
+                raw_lists = raw.get("playlists")
+                if not isinstance(raw_lists, list):
+                    continue
+                owner_label = norm_names.get(owner_uid) or _DEFAULT_OWNER_NAME
+                is_mine = owner_uid == caller_uid
+                for pl in raw_lists:
+                    if not isinstance(pl, dict):
+                        continue
+                    if bool(pl.get("shared")) is not True:
+                        continue
+                    pid = str(pl.get("id") or "")
+                    if not _PLAYLIST_ID_RE.match(pid):
+                        continue
+                    raw_items = pl.get("items") if isinstance(pl.get("items"), list) else []
+                    safe_items: list[dict] = []
+                    for it in raw_items:
+                        if not isinstance(it, dict):
+                            continue
+                        key = str(it.get("key") or "").strip()
+                        if not key:
+                            continue
+                        if hidden_set and _sha256_hex(key) in hidden_set:
+                            continue
+                        safe_items.append(it)
+                    cleaned = {
+                        "id": pid,
+                        "name": _clean_line(pl.get("name") or "", MAX_NAME_LEN) or pid,
+                        "desc": _DESC_CTRL_RE.sub("", str(pl.get("desc") or "")).strip()[:MAX_DESC_LEN],
+                        "shared": True,
+                        "created_at": int(pl.get("created_at") or 0),
+                        "updated_at": int(pl.get("updated_at") or 0),
+                        "items": safe_items,
+                    }
+                    pub = _public_playlist(cleaned)
+                    pub["owner"] = owner_label
+                    pub["is_mine"] = is_mine
+                    collected.append(pub)
+
+        collected.sort(key=lambda p: (-(p.get("updated_at") or 0), p["id"]))
+        return {"ok": True, "playlists": collected, "total": len(collected)}
+
     def create(self, caller, body: dict) -> dict:
         name, err = _clean_name(body.get("name"))
         if name is None:
@@ -467,6 +634,11 @@ class Playlists:
             desc, err = _clean_desc(body.get("desc"))
             if desc is None:
                 return {"ok": False, "error": err}
+        shared = False
+        if "shared" in body and body.get("shared") is not None:
+            if not isinstance(body.get("shared"), bool):
+                return {"ok": False, "error": "shared 参数格式不对"}
+            shared = body["shared"]
         now = int(self.clock())
         outcome: dict = {}
 
@@ -479,6 +651,7 @@ class Playlists:
                 "id": _new_playlist_id(existing),
                 "name": name,
                 "desc": desc,
+                "shared": shared,
                 "created_at": now,
                 "updated_at": now,
                 "items": [],
@@ -506,6 +679,10 @@ class Playlists:
             if desc is None:
                 return {"ok": False, "error": err}
             updates["desc"] = desc
+        if "shared" in body:
+            if not isinstance(body.get("shared"), bool):
+                return {"ok": False, "error": "shared 参数格式不对"}
+            updates["shared"] = body["shared"]
         if not updates:
             return {"ok": False, "error": "没有要修改的内容"}
         now = int(self.clock())
@@ -752,6 +929,7 @@ class Playlists:
                 "id": _new_playlist_id(existing),
                 "name": name,
                 "desc": desc,
+                "shared": False,
                 "created_at": now,
                 "updated_at": now,
                 "items": items,
@@ -808,6 +986,15 @@ def caller_of(handler, relay):
 
 
 def get(handler, relay, path: str) -> bool:
+    if path == PREFIX + "/shared":
+        caller = caller_of(handler, relay)
+        if caller is None:
+            handler._not_found()
+            return True
+        hidden = _all_vault_hidden_hashes(relay)
+        owners = _owner_names(relay)
+        handler._json(relay.playlists.list_shared(caller, hidden_hashes=hidden, owner_names=owners))
+        return True
     if path == PREFIX:
         caller = caller_of(handler, relay)
         if caller is None:

@@ -2,7 +2,9 @@
 
 纯本地聚合，绝对不发起任何外网 HTTP 请求。只在自建 / 电脑客户端提供；云端、访客和未登录请求一律 404。
 
-    GET /api/stats/watch[?days=30]    days 允许 0（全部）、7、30、90、365；缺失或非法默认 30。
+    GET /api/stats/watch[?days=30][&month=YYYY-MM]
+        days 允许 0（全部）、7、30、90、365；缺失或非法默认 30。
+        month 为严格 YYYY-MM（2000-01..2099-12）时按自然月统计；非法则回退到 days。
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import date, datetime, timedelta
 import math
+import re
 import time
 import urllib.parse
 
@@ -70,6 +73,16 @@ def bucket_watch_seconds(position: float, duration: float, done: bool = False) -
     if raw <= 0:
         return 0
     return min(MAX_ITEM_SECONDS, int(raw))
+
+
+_MONTH_RE = re.compile(r"^(20\d{2})-(0[1-9]|1[0-2])$")
+
+
+def _parse_month(raw) -> str:
+    if not isinstance(raw, str):
+        return ""
+    text = raw.strip()
+    return text if _MONTH_RE.fullmatch(text) else ""
 
 
 def _parse_days(raw) -> int:
@@ -196,12 +209,32 @@ def _matched_meta(library, item: dict) -> dict:
 
 # ---------------------------------------------------------------- 统计聚合
 
-def stats(relay, caller, days: int = DEFAULT_DAYS) -> dict:
+def stats(relay, caller, days: int = DEFAULT_DAYS, month: str = "") -> dict:
     n_days = days if days in ALLOWED_DAYS else DEFAULT_DAYS
+    month_norm = _parse_month(month)
     clock = getattr(relay, "clock", time.time)
     now_ts = float(clock())
     today = datetime.fromtimestamp(now_ts).date()
     cutoff = max(0.0, now_ts - n_days * 86400.0) if n_days > 0 else 0.0
+
+    month_start_ts: float | None = None
+    next_month_start_ts: float | None = None
+    period_label = ""
+    if month_norm:
+        year = int(month_norm[:4])
+        m = int(month_norm[5:7])
+        month_start = datetime(year, m, 1, 0, 0, 0)
+        next_month_start = datetime(year + 1, 1, 1, 0, 0, 0) if m == 12 else datetime(year, m + 1, 1, 0, 0, 0)
+        month_start_ts = month_start.timestamp()
+        next_month_start_ts = next_month_start.timestamp()
+        period_label = f"{year} 年 {m} 月"
+
+    def _in_window(at: float) -> bool:
+        if month_start_ts is not None and next_month_start_ts is not None:
+            return month_start_ts <= at < next_month_start_ts
+        if n_days > 0:
+            return at >= cutoff
+        return True
 
     total_seconds = 0
     total_items = 0
@@ -248,7 +281,7 @@ def stats(relay, caller, days: int = DEFAULT_DAYS) -> dict:
             if not isinstance(key, str) or not isinstance(rec, dict):
                 continue
             at = _safe_float(rec.get("at"))
-            if n_days > 0 and at < cutoff:
+            if not _in_window(at):
                 continue
 
             site = _classify_site(key, rec)
@@ -324,7 +357,7 @@ def stats(relay, caller, days: int = DEFAULT_DAYS) -> dict:
             if not isinstance(rec, dict):
                 continue
             at = _safe_float(rec.get("at"))
-            if n_days > 0 and at < cutoff:
+            if not _in_window(at):
                 continue
             site = str(rec.get("site") or "").strip().lower()
             if site not in PLATFORM_LABELS or site == "other":
@@ -387,9 +420,10 @@ def stats(relay, caller, days: int = DEFAULT_DAYS) -> dict:
     bookmarks_count = _store_count(relay, "bookmarks", "items", caller.user)
     playlists_count = _store_count(relay, "playlists", "playlists", caller.user)
 
-    return {
+    result = {
         "ok": True,
         "days": n_days,
+        "month": month_norm,
         "summary": {
             "total_seconds": total_seconds,
             "total_items": total_items,
@@ -407,6 +441,9 @@ def stats(relay, caller, days: int = DEFAULT_DAYS) -> dict:
         "top_people": top_people,
         "finished_wall": finished_wall,
     }
+    if month_norm:
+        result["period_label"] = period_label
+    return result
 
 
 # ---------------------------------------------------------------- web.py 转过来的请求
@@ -429,5 +466,6 @@ def get(handler, relay, path: str) -> bool:
         return True
     query = handler._query()
     days = _parse_days(query.get("days"))
-    handler._json(stats(relay, caller, days=days))
+    month = _parse_month(query.get("month"))
+    handler._json(stats(relay, caller, days=days, month=month))
     return True
