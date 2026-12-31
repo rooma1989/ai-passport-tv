@@ -26,6 +26,7 @@ PREFIX = "/api/collections"
 MAX_RULES = 30
 MAX_NAME_LEN = 60
 MAX_FILTER_LEN = 40
+MAX_TAG_FILTER_LEN = 20
 MAX_BODY_BYTES = 32 * 1024
 
 ALLOWED_KINDS = ("all", "movie", "show")
@@ -294,6 +295,23 @@ def _validate_rule_body(body: dict) -> tuple[str | None, dict | None, str]:
             return None, None, "入库天数范围应为 1–3650"
         rule["recent_days"] = rd
 
+    if "tag" in body and body.get("tag") not in (None, ""):
+        if not isinstance(body["tag"], str):
+            return None, None, "标签筛选格式不对"
+        if _CTRL_RE.search(body["tag"]):
+            return None, None, "标签筛选不能包含控制字符"
+        tag = body["tag"].strip()
+        if len(tag) > MAX_TAG_FILTER_LEN:
+            return None, None, f"标签筛选不能超过 {MAX_TAG_FILTER_LEN} 个字"
+        if tag:
+            rule["tag"] = tag
+
+    if "min_user_rating" in body and body.get("min_user_rating") not in (None, ""):
+        mur = body["min_user_rating"]
+        if isinstance(mur, bool) or not isinstance(mur, int) or not (1 <= mur <= 5):
+            return None, None, "个人最低评分范围应为 1–5"
+        rule["min_user_rating"] = mur
+
     return name, rule, ""
 
 
@@ -325,10 +343,32 @@ def describe_rule(rule: dict) -> str:
         parts.append(f"{yt} 年前")
     if rule.get("recent_days") is not None:
         parts.append(f"近 {rule['recent_days']} 天入库")
+    if rule.get("tag"):
+        parts.append(f"标签「{rule['tag']}」")
+    if rule.get("min_user_rating") is not None:
+        parts.append(f"个人评分 ≥ {rule['min_user_rating']} 星")
     return " · ".join(parts) if parts else "全部片库"
 
 
-def match_smart_rule(entry: dict, rule: dict, watched_ids: set[str], now: float) -> bool:
+def _entry_user_meta(entry: dict, user_tags: dict | None) -> dict | None:
+    if not isinstance(user_tags, dict):
+        return None
+    eid = str(entry.get("id") or "")
+    if not eid:
+        return None
+    meta = user_tags.get(eid)
+    if meta is None:
+        meta = user_tags.get("lib:" + eid)
+    return meta if isinstance(meta, dict) else None
+
+
+def match_smart_rule(
+    entry: dict,
+    rule: dict,
+    watched_ids: set[str],
+    now: float,
+    user_tags: dict | None = None,
+) -> bool:
     """判断一条归一化片库条目是否命中智能规则。"""
     if not isinstance(entry, dict) or not isinstance(rule, dict):
         return False
@@ -396,6 +436,21 @@ def match_smart_rule(entry: dict, rule: dict, watched_ids: set[str], now: float)
         cutoff = max(0.0, float(now) - recent_days * 86400.0)
         if added <= 0 or added < cutoff:
             return False
+
+    tag_req = str(rule.get("tag") or "").strip().casefold()
+    if tag_req:
+        umeta = _entry_user_meta(entry, user_tags)
+        tags = umeta.get("tags") if umeta is not None and isinstance(umeta.get("tags"), list) else []
+        if not any(str(t or "").strip().casefold() == tag_req for t in tags):
+            return False
+
+    if rule.get("min_user_rating") is not None:
+        req = rule.get("min_user_rating")
+        if isinstance(req, int) and not isinstance(req, bool) and req > 0:
+            umeta = _entry_user_meta(entry, user_tags)
+            urating = umeta.get("rating") if umeta is not None else 0
+            if isinstance(urating, bool) or not isinstance(urating, int) or urating < req:
+                return False
 
     return True
 
@@ -590,7 +645,7 @@ class Collections:
         self.store = Store(path)
         self.clock = clock
 
-    def list_all(self, caller) -> dict:
+    def list_all(self, caller, user_tags: dict | None = None) -> dict:
         now = float(self.clock())
         movies, shows = _build_entries(getattr(self.relay, "library", None))
         entries = movies + shows
@@ -602,7 +657,7 @@ class Collections:
         smart: list[dict] = []
         for rdef in all_rules:
             rule = rdef.get("rule") or {}
-            matched = [it for it in entries if match_smart_rule(it, rule, watched, now)]
+            matched = [it for it in entries if match_smart_rule(it, rule, watched, now, user_tags=user_tags)]
             matched.sort(key=lambda it: (-(_safe_float(it.get("added")) or 0.0), str(it.get("title") or "")))
             covers: list[str] = []
             for it in matched:

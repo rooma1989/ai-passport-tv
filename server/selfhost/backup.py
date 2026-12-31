@@ -95,7 +95,7 @@ DB = "tv.db"
 # 总带着的单个文件；DB_SIDE 只在恢复时随 tv.db 一起挪走（备份里从不带）。
 BASE_FILES = (DB, "config.toml", "channels.txt", "channels.txt.meta.json", "channels.txt.subs.json",
               "library.json", "library-index.json", "library-meta.json", "library-assign.json",
-              "library-custom-art.json", "smart-collections.json",
+              "library-custom-art.json", "smart-collections.json", "lib-tags.json",
               "pansou.json", "pc-progress.json", "live-plays.json", "dismissed-continue.json",
               "companion.json", "kids.json", "reminders.json",
               "websites/sites.json", "openlist/settings.json")
@@ -126,6 +126,7 @@ GROUPS = (
     ("channels", "直播频道表、备用线路、订阅的直播源"),
     ("groups", "各台小电视的分组调整"),
     ("library", "片库的来源、索引、手动归集、智能合集和网盘搜索设置"),
+    ("libtags", "片库自定义标签与个人评分"),
     ("meta", "片库的豆瓣资料、海报和自定义封面"),
     ("progress", "电脑上的观看进度、常看的直播、已忽略的继续观看"),
     ("feeds", "首页「我的账号」几排的设置"),
@@ -176,6 +177,8 @@ def category(rel: str) -> tuple[str, bool] | None:
         return ("channels", False) if rel in BASE_FILES else None
     if rel in ("library.json", "library-index.json", "library-assign.json", "pansou.json", "smart-collections.json"):
         return "library", False
+    if rel == "lib-tags.json":
+        return "libtags", False
     if rel in ("library-meta.json", "library-custom-art.json"):
         return "meta", False
     if rel in ("pc-progress.json", "live-plays.json", "dismissed-continue.json"):

@@ -46,8 +46,10 @@ from . import health
 from . import pcremote
 from . import platlive
 from .resp_cache import ResponseCache
+from .clipper import ClipManager
 from .companion import CompanionStore
 from .kids import KidsStore
+from .libtags import LibTagsStore
 from .reminders import ReminderStore
 from .vault import VaultError, VaultStore
 from .watchparty import WatchPartyHub
@@ -369,6 +371,8 @@ class Relay:
         self.companion = CompanionStore(_state_dir, clock=clock) if _state_dir is not None else None
         self.kids = KidsStore(_state_dir, clock=clock) if _state_dir is not None else None
         self.reminders = ReminderStore(_state_dir, clock=clock) if _state_dir is not None else None
+        self.libtags = LibTagsStore(_state_dir, clock=clock) if _state_dir is not None else None
+        self.clipper = ClipManager(_state_dir, ffmpeg=ffmpeg, clock=clock) if _state_dir is not None else None
         self.watchparty = WatchPartyHub() if WatchPartyHub is not None else None
         # 电脑版首页大图后面的壁纸（wallpaper.py，GitHub 上的 dharmx/walls，中转下载、存在数据目录的 wallpapers/）：
         # 只在自建 / 电脑客户端有，云端为 None。第一次有人要壁纸时才开始取。
@@ -3239,6 +3243,115 @@ def _pc_user_key(caller: Caller) -> str:
     return str(caller.user) if caller.user is not None else "default"
 
 
+_CLIP_DOWNLOAD_PREFIX = "/api/clip/download/"
+_CLIP_FORBIDDEN_FIELDS = frozenset({"path", "source_path", "file_path", "url", "src"})
+_BATCH_BODY_MAX = 32 * 1024
+_BATCH_WATCHED_MAX_KEYS = 100
+_BATCH_KEY_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _resolve_clip_source(relay: Relay, body: dict) -> tuple[str | None, str]:
+    """Strictly resolve clip export source_path from local_token or local library item."""
+    for bad_key in _CLIP_FORBIDDEN_FIELDS:
+        if bad_key in body:
+            return None, "不支持直接传入文件路径或远程地址"
+    local_token = body.get("local_token")
+    lib_id = body.get("lib_id")
+    has_token = local_token is not None and local_token != ""
+    has_lib = lib_id is not None and lib_id != ""
+    if has_token == has_lib:
+        return None, "请二选一提供 local_token 或 lib_id"
+    if has_token:
+        if not isinstance(local_token, str):
+            return None, "local_token 格式不对"
+        entry = relay.localdrop_store.get(local_token) if getattr(relay, "localdrop_store", None) is not None else None
+        if entry is None:
+            return None, "本地文件令牌无效或已过期"
+        path = entry.get("path")
+        if not isinstance(path, str) or not os.path.isfile(path):
+            return None, "本地源文件不存在或无法访问"
+        return path, ""
+    if not isinstance(lib_id, str):
+        return None, "lib_id 格式不对"
+    lib = getattr(relay, "library", None)
+    if lib is None:
+        return None, "片库未启用"
+    item = lib.item(lib_id.strip())
+    if item is None:
+        return None, "片库条目不存在"
+    ep_raw = body["ep"] if "ep" in body and body.get("ep") is not None else body.get("part")
+    if ep_raw is not None:
+        if isinstance(ep_raw, bool) or not isinstance(ep_raw, int) or ep_raw < 1:
+            return None, "剧集序号格式不对"
+        if item.get("kind") != "episode":
+            return None, "该条目不是剧集"
+        eps = lib.episodes_of(item)
+        matched = next((e for e in eps if e.get("episode") == ep_raw), None)
+        if matched is None and 1 <= ep_raw <= len(eps):
+            matched = eps[ep_raw - 1]
+        if matched is None:
+            return None, "未找到对应剧集"
+        item = matched
+    src = next((s for s in lib._load_sources() if s["id"] == item.get("source")), None)
+    if src is None or src.get("kind") != "local":
+        return None, "仅支持裁剪本机文件夹片库或本机打开的文件"
+    real_path = library_api.LocalFolder(src.get("path") or "")._real(item.get("path") or "")
+    if real_path is None or not os.path.isfile(real_path):
+        return None, "片库源文件不存在或无法访问"
+    return real_path, ""
+
+
+def _batch_watched(relay: Relay, caller: Caller, body: dict) -> tuple[dict, int]:
+    raw_keys = body.get("keys")
+    watched = body.get("watched")
+    if not isinstance(watched, bool):
+        return {"ok": False, "error": "watched 需为布尔值"}, 400
+    if not isinstance(raw_keys, list) or not raw_keys:
+        return {"ok": False, "error": "请至少选择一个条目"}, 400
+    if len(raw_keys) > _BATCH_WATCHED_MAX_KEYS:
+        return {"ok": False, "error": f"单次最多批量操作 {_BATCH_WATCHED_MAX_KEYS} 个条目"}, 400
+    keys: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_keys:
+        if not isinstance(raw, str) or _BATCH_KEY_CTRL_RE.search(raw):
+            return {"ok": False, "error": "条目标识格式不对"}, 400
+        cleaned = raw.strip()
+        if not cleaned or len(cleaned) > 120:
+            return {"ok": False, "error": "条目标识长度需在 1–120 个字符之间"}, 400
+        if cleaned in seen:
+            continue
+        seen.add(cleaned)
+        keys.append(cleaned)
+    store = relay.pc_progress
+    updated = 0
+    for key in keys:
+        if key.startswith("lib:"):
+            pc_key, iid = key, key[4:]
+        else:
+            pc_key, iid = "lib:" + key, key
+        if not iid:
+            return {"ok": False, "error": "条目标识格式不对"}, 400
+        if watched:
+            old = store.get(caller.user, pc_key)
+            if isinstance(old, dict):
+                try:
+                    dur = float(old.get("duration") or 0)
+                    pos = float(old.get("position") or 0)
+                except (TypeError, ValueError):
+                    dur, pos = 0.0, 0.0
+                if dur > 0 and pos < dur:
+                    store.put(caller.user, pc_key, {**old, "position": dur})
+            store.mark_done(caller.user, pc_key, iid)
+            updated += 1
+        else:
+            relay._pc_cursor.pop((caller.user, pc_key), None)
+            if store.get(caller.user, pc_key) is not None:
+                store.forget(caller.user, pc_key)
+                updated += 1
+    relay.forget_home(caller)
+    return {"ok": True, "updated": updated, "watched": watched}, 200
+
+
 def _combo9_unwrap(result) -> tuple[dict, int]:
     if isinstance(result, tuple) and len(result) == 3:
         ok, payload, status = result
@@ -3646,6 +3759,8 @@ def _manage_handler(relay: Relay):
                     return True
                 pc_prog = getattr(relay, "pc_progress", None)
                 lib = getattr(relay, "library", None)
+                libtags = getattr(relay, "libtags", None)
+                uid = _pc_user_key(caller)
                 cache_key = (
                     "collections",
                     caller.user,
@@ -3653,8 +3768,15 @@ def _manage_handler(relay: Relay):
                     self._stat_mtime_ns(getattr(lib, "index_path", None)),
                     self._stat_mtime_ns(getattr(getattr(lib, "meta", None), "path", None)),
                     self._stat_mtime_ns(self._store_path("collections")),
+                    libtags.mtime_ns() if libtags is not None else 0,
                 )
-                self._json_cached(cache_key, lambda: relay.collections.list_all(caller))
+                self._json_cached(
+                    cache_key,
+                    lambda: relay.collections.list_all(
+                        caller,
+                        user_tags=libtags.user_map(uid) if libtags is not None else None,
+                    ),
+                )
                 return True
             return False
 
@@ -3706,12 +3828,12 @@ def _manage_handler(relay: Relay):
             self._send(302, b"", "text/plain",
                        {"Location": f"/tv/?s={token}", "Set-Cookie": self._cookie_header(token)})
 
-        def _body(self):
+        def _body(self, limit: int = MAX_BODY_BYTES):
             try:
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 length = -1
-            if not 0 < length <= MAX_BODY_BYTES:
+            if not 0 < length <= limit:
                 return None
             self._read_body = True
             try:
@@ -3917,6 +4039,12 @@ def _manage_handler(relay: Relay):
                         limit = 40
                     self._json(libbrowse.recent(library, limit=limit, progress=progress))
                 return
+            if path == "/api/library/tags":
+                if relay.libtags is None or caller.guest or caller.user is None:
+                    self._not_found()
+                else:
+                    self._json(relay.libtags.list_all(_pc_user_key(caller)))
+                return
             if websites.library_get(self, relay, caller, path):
                 return
             if library_api.get(self, relay, caller, path):
@@ -4012,6 +4140,17 @@ def _manage_handler(relay: Relay):
                 self._json(relay.kids.status(_pc_user_key(caller)))
             elif path == "/api/epg/reminders" and relay.reminders is not None and not caller.guest:
                 self._json(relay.reminders.list_all(_pc_user_key(caller)))
+            elif path.startswith(_CLIP_DOWNLOAD_PREFIX):
+                clip_id = path[len(_CLIP_DOWNLOAD_PREFIX):]
+                if (
+                    relay.clipper is None
+                    or caller.guest
+                    or caller.user is None
+                    or not clip_id
+                    or "/" in clip_id
+                    or not relay.clipper.serve_download(self, _pc_user_key(caller), clip_id)
+                ):
+                    self._not_found()
             elif path == "/api/health/summary" and not caller.guest:
                 _state_dir = None
                 if relay.accounts is not None and getattr(relay.accounts, "path", None):
@@ -4373,6 +4512,71 @@ def _manage_handler(relay: Relay):
                 self._not_found()
                 return
             if library_api.cache_post(self, relay, caller, path):
+                return
+            if path in ("/api/library/tags/set", "/api/library/tags/batch", "/api/library/batch-watched", "/api/clip/export"):
+                if caller.guest or caller.user is None:
+                    self._not_found()
+                    return
+                if path == "/api/clip/export":
+                    if relay.clipper is None:
+                        self._not_found()
+                        return
+                    body = self._body()
+                    if body is None:
+                        self._json({"ok": False, "error": "请求格式不对"}, 400)
+                        return
+                    source_path, err = _resolve_clip_source(relay, body)
+                    if source_path is None:
+                        self._json({"ok": False, "error": err}, 400)
+                        return
+                    data, status = relay.clipper.create_clip(
+                        _pc_user_key(caller),
+                        source_path=source_path,
+                        start_sec=body.get("start_sec"),
+                        end_sec=body.get("end_sec"),
+                        fmt=body.get("fmt") if "fmt" in body else body.get("format", "mp4"),
+                        title=body.get("title", ""),
+                    )
+                    self._json(data, status)
+                    return
+                if path == "/api/library/batch-watched":
+                    if relay.pc_progress is None:
+                        self._not_found()
+                        return
+                    body = self._body(limit=_BATCH_BODY_MAX)
+                    if body is None:
+                        self._json({"ok": False, "error": "请求格式不对"}, 400)
+                        return
+                    data, status = _batch_watched(relay, caller, body)
+                    self._json(data, status)
+                    return
+                if relay.libtags is None:
+                    self._not_found()
+                    return
+                body = self._body(limit=_BATCH_BODY_MAX)
+                if body is None:
+                    self._json({"ok": False, "error": "请求格式不对"}, 400)
+                    return
+                uid = _pc_user_key(caller)
+                try:
+                    if path == "/api/library/tags/set":
+                        ans = relay.libtags.set_item(
+                            uid,
+                            body.get("key"),
+                            tags=body["tags"] if "tags" in body else None,
+                            rating=body["rating"] if "rating" in body else None,
+                        )
+                    else:
+                        ans = relay.libtags.batch_tag(
+                            uid,
+                            body.get("keys"),
+                            add_tags=body["add_tags"] if "add_tags" in body else None,
+                            remove_tags=body["remove_tags"] if "remove_tags" in body else None,
+                        )
+                except ValueError as error:
+                    self._json({"ok": False, "error": str(error)}, 400)
+                    return
+                self._json(ans)
                 return
             body = self._body()
             if body is None:
