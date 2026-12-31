@@ -2,11 +2,13 @@
 
 数据持久化到 `<state_dir>/companion.json`（原子写入，权限 `0o600`）。
 按用户 id（uid）隔离配置：
-- `mode`: `"off" | "mirror" | "pomodoro" | "photoframe"`
+- `mode`: `"off" | "mirror" | "pomodoro" | "photoframe" | "clock"`
 - `mirror`: `sync_pet`、`sync_audio_only`、`now_playing`
 - `pomodoro`: `work_min` (5..90)、`break_min` (1..30)、`noise`、`auto_mute_tv`、`phase`、`running`、
   `ends_at`、`paused_remaining`、`completed_rounds`
 - `photoframe`: `interval_sec` (5..300)、`shuffle`、`index`
+- `clock`: `style` (`pixel | neon | retro | minimal`)、`hour24`、`show_seconds`、`show_date`、
+  `show_now_playing`、`city` (最长 24 字符)
 """
 
 from __future__ import annotations
@@ -19,7 +21,8 @@ import threading
 import time
 from pathlib import Path
 
-VALID_MODES = ("off", "mirror", "pomodoro", "photoframe")
+VALID_MODES = ("off", "mirror", "pomodoro", "photoframe", "clock")
+VALID_CLOCK_STYLES = ("pixel", "neon", "retro", "minimal")
 VALID_NOISES = ("off", "rain", "fireplace", "ocean", "cafe")
 VALID_PHASES = ("work", "break")
 VALID_POMODORO_ACTIONS = ("start", "pause", "reset", "skip", "config")
@@ -32,6 +35,7 @@ MAX_PHOTOFRAME_ITEMS = 40
 MAX_TITLE_LEN = 160
 MAX_POSTER_LEN = 500
 MAX_ID_LEN = 120
+MAX_CITY_LEN = 24
 
 _UID_RE = re.compile(r"[^A-Za-z0-9_.-]")
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -123,6 +127,14 @@ def _default_entry() -> dict:
             "shuffle": False,
             "index": 0,
         },
+        "clock": {
+            "style": "pixel",
+            "hour24": True,
+            "show_seconds": True,
+            "show_date": True,
+            "show_now_playing": True,
+            "city": "",
+        },
     }
 
 
@@ -172,6 +184,18 @@ def _normalize_entry(raw) -> dict:
             "interval_sec": _clamp_int(frame.get("interval_sec"), *INTERVAL_SEC_RANGE, 20),
             "shuffle": bool(frame.get("shuffle")),
             "index": _clamp_int(frame.get("index"), 0, 1_000_000, 0),
+        }
+
+    clk = raw.get("clock")
+    if isinstance(clk, dict):
+        style = clk.get("style") if clk.get("style") in VALID_CLOCK_STYLES else "pixel"
+        entry["clock"] = {
+            "style": style,
+            "hour24": bool(clk.get("hour24", True)),
+            "show_seconds": bool(clk.get("show_seconds", True)),
+            "show_date": bool(clk.get("show_date", True)),
+            "show_now_playing": bool(clk.get("show_now_playing", True)),
+            "city": _clean_str(clk.get("city"), MAX_CITY_LEN),
         }
     return entry
 
@@ -341,6 +365,8 @@ class CompanionStore:
             "mirror": mirror,
             "pomodoro": self._pomodoro_view(entry["pomodoro"], now),
             "photoframe": photoframe,
+            "clock": dict(entry["clock"]),
+            "server_time": int(now),
         }
         if device_summary is not None:
             view["device"] = device_summary
@@ -380,6 +406,39 @@ class CompanionStore:
                 if "updated_at" not in now_playing:
                     updated["updated_at"] = round(now, 2)
                 entry["mirror"]["now_playing"] = updated
+            self._save()
+            return self._render(entry, now)
+
+    def clock_config(
+        self,
+        uid,
+        *,
+        style=None,
+        hour24=None,
+        show_seconds=None,
+        show_date=None,
+        show_now_playing=None,
+        city=None,
+    ) -> dict:
+        if style is not None and style not in VALID_CLOCK_STYLES:
+            return {"ok": False, "error": "不支持的时钟样式"}
+        with self._lock:
+            _, entry = self._entry_locked(uid)
+            clk = entry["clock"]
+            now = float(self.clock())
+            self._advance_pomodoro_locked(entry["pomodoro"], now)
+            if style is not None:
+                clk["style"] = style
+            if hour24 is not None:
+                clk["hour24"] = bool(hour24)
+            if show_seconds is not None:
+                clk["show_seconds"] = bool(show_seconds)
+            if show_date is not None:
+                clk["show_date"] = bool(show_date)
+            if show_now_playing is not None:
+                clk["show_now_playing"] = bool(show_now_playing)
+            if city is not None:
+                clk["city"] = _clean_str(city, MAX_CITY_LEN)
             self._save()
             return self._render(entry, now)
 
@@ -446,6 +505,39 @@ class CompanionStore:
             self._save()
             return self._render(entry, now)
 
+    def clock_config(
+        self,
+        uid,
+        *,
+        style=None,
+        hour24=None,
+        show_seconds=None,
+        show_date=None,
+        show_now_playing=None,
+        city=None,
+    ) -> dict:
+        if style is not None and style not in VALID_CLOCK_STYLES:
+            return {"ok": False, "error": "不支持的时钟样式"}
+        with self._lock:
+            _, entry = self._entry_locked(uid)
+            clk = entry["clock"]
+            now = float(self.clock())
+            self._advance_pomodoro_locked(entry["pomodoro"], now)
+            if style is not None:
+                clk["style"] = style
+            if hour24 is not None:
+                clk["hour24"] = bool(hour24)
+            if show_seconds is not None:
+                clk["show_seconds"] = bool(show_seconds)
+            if show_date is not None:
+                clk["show_date"] = bool(show_date)
+            if show_now_playing is not None:
+                clk["show_now_playing"] = bool(show_now_playing)
+            if city is not None:
+                clk["city"] = _clean_str(city, MAX_CITY_LEN)
+            self._save()
+            return self._render(entry, now)
+
     def photoframe_action(self, uid, action, *, total=0, interval_sec=None,
                           shuffle=None, index=None) -> dict:
         if action not in VALID_PHOTOFRAME_ACTIONS:
@@ -475,5 +567,38 @@ class CompanionStore:
                 else:
                     frame["index"] = max(0, int(frame["index"]) - 1)
 
+            self._save()
+            return self._render(entry, now)
+
+    def clock_config(
+        self,
+        uid,
+        *,
+        style=None,
+        hour24=None,
+        show_seconds=None,
+        show_date=None,
+        show_now_playing=None,
+        city=None,
+    ) -> dict:
+        if style is not None and style not in VALID_CLOCK_STYLES:
+            return {"ok": False, "error": "不支持的时钟样式"}
+        with self._lock:
+            _, entry = self._entry_locked(uid)
+            clk = entry["clock"]
+            now = float(self.clock())
+            self._advance_pomodoro_locked(entry["pomodoro"], now)
+            if style is not None:
+                clk["style"] = style
+            if hour24 is not None:
+                clk["hour24"] = bool(hour24)
+            if show_seconds is not None:
+                clk["show_seconds"] = bool(show_seconds)
+            if show_date is not None:
+                clk["show_date"] = bool(show_date)
+            if show_now_playing is not None:
+                clk["show_now_playing"] = bool(show_now_playing)
+            if city is not None:
+                clk["city"] = _clean_str(city, MAX_CITY_LEN)
             self._save()
             return self._render(entry, now)

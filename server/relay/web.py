@@ -48,6 +48,7 @@ from . import platlive
 from .resp_cache import ResponseCache
 from .clipper import ClipManager
 from .companion import CompanionStore
+from .dvr import DvrManager
 from .kids import KidsStore
 from .libtags import LibTagsStore
 from .reminders import ReminderStore
@@ -373,6 +374,7 @@ class Relay:
         self.reminders = ReminderStore(_state_dir, clock=clock) if _state_dir is not None else None
         self.libtags = LibTagsStore(_state_dir, clock=clock) if _state_dir is not None else None
         self.clipper = ClipManager(_state_dir, ffmpeg=ffmpeg, clock=clock) if _state_dir is not None else None
+        self.dvr = DvrManager(_state_dir, ffmpeg=ffmpeg, clock=clock) if _state_dir is not None else None
         self.watchparty = WatchPartyHub() if WatchPartyHub is not None else None
         # 电脑版首页大图后面的壁纸（wallpaper.py，GitHub 上的 dharmx/walls，中转下载、存在数据目录的 wallpapers/）：
         # 只在自建 / 电脑客户端有，云端为 None。第一次有人要壁纸时才开始取。
@@ -3245,9 +3247,30 @@ def _pc_user_key(caller: Caller) -> str:
 
 _CLIP_DOWNLOAD_PREFIX = "/api/clip/download/"
 _CLIP_FORBIDDEN_FIELDS = frozenset({"path", "source_path", "file_path", "url", "src"})
+_DVR_FILE_PREFIX = "/api/dvr/file/"
+_DVR_FORBIDDEN_FIELDS = frozenset({"url", "stream_url", "src", "path"})
 _BATCH_BODY_MAX = 32 * 1024
 _BATCH_WATCHED_MAX_KEYS = 100
 _BATCH_KEY_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _resolve_dvr_channel(relay: Relay, channel_id) -> tuple[str | None, str, str]:
+    """Strictly resolve live channel URL & display name from relay.main_channels."""
+    if not isinstance(channel_id, str):
+        return None, "", "缺少频道编号"
+    cid = channel_id.strip()
+    if not cid:
+        return None, "", "缺少频道编号"
+    if relay.main_channels is None:
+        return None, "", "未配置直播频道表"
+    found = watch_pc.live_source(relay.main_channels, cid)
+    if found is None:
+        return None, "", "找不到该直播频道或无有效地址"
+    url, _agent = found
+    if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+        return None, "", "该频道没有有效的 http(s) 直播地址"
+    name = next((n for c, n in channel_groups.read_table(relay.main_channels) if c == cid), cid)
+    return url, name, ""
 
 
 def _resolve_clip_source(relay: Relay, body: dict) -> tuple[str | None, str]:
@@ -3732,7 +3755,7 @@ def _manage_handler(relay: Relay):
                     return True
                 query = self._query()
                 days = watchstats._parse_days(query.get("days"))
-                month = str(query.get("month") or "")
+                month = watchstats._parse_month(query.get("month"))
                 pc_prog = getattr(relay, "pc_progress", None)
                 lib = getattr(relay, "library", None)
                 day_key = time.strftime("%Y-%m-%d", time.localtime(float(relay.clock())))
@@ -3750,7 +3773,7 @@ def _manage_handler(relay: Relay):
                     self._stat_mtime_ns(self._store_path("bookmarks", caller.user)),
                     self._stat_mtime_ns(self._store_path("playlists", caller.user)),
                 )
-                self._json_cached(cache_key, lambda: watchstats.stats(relay, caller, days=days))
+                self._json_cached(cache_key, lambda: watchstats.stats(relay, caller, days=days, month=month))
                 return True
             if path == collections.PREFIX:
                 caller = collections.caller_of(self, relay)
@@ -4140,6 +4163,22 @@ def _manage_handler(relay: Relay):
                 self._json(relay.kids.status(_pc_user_key(caller)))
             elif path == "/api/epg/reminders" and relay.reminders is not None and not caller.guest:
                 self._json(relay.reminders.list_all(_pc_user_key(caller)))
+            elif path == "/api/dvr":
+                if relay.dvr is None or caller.guest or caller.user is None:
+                    self._not_found()
+                else:
+                    self._json(relay.dvr.list_all(_pc_user_key(caller)))
+            elif path.startswith(_DVR_FILE_PREFIX):
+                rec_id = path[len(_DVR_FILE_PREFIX):]
+                if (
+                    relay.dvr is None
+                    or caller.guest
+                    or caller.user is None
+                    or not rec_id
+                    or "/" in rec_id
+                    or not relay.dvr.serve_download(self, _pc_user_key(caller), rec_id)
+                ):
+                    self._not_found()
             elif path.startswith(_CLIP_DOWNLOAD_PREFIX):
                 clip_id = path[len(_CLIP_DOWNLOAD_PREFIX):]
                 if (
@@ -4560,12 +4599,13 @@ def _manage_handler(relay: Relay):
                 uid = _pc_user_key(caller)
                 try:
                     if path == "/api/library/tags/set":
-                        ans = relay.libtags.set_item(
-                            uid,
-                            body.get("key"),
-                            tags=body["tags"] if "tags" in body else None,
-                            rating=body["rating"] if "rating" in body else None,
-                        )
+                        tag_kwargs = {
+                            "tags": body["tags"] if "tags" in body else None,
+                            "rating": body["rating"] if "rating" in body else None,
+                        }
+                        if "review" in body:
+                            tag_kwargs["review"] = body.get("review")
+                        ans = relay.libtags.set_item(uid, body.get("key"), **tag_kwargs)
                     else:
                         ans = relay.libtags.batch_tag(
                             uid,
@@ -4728,8 +4768,50 @@ def _manage_handler(relay: Relay):
                     data, status = _combo9_unwrap(relay.watchparty.send_chat(code, member_id, text, emoji=emoji))
                     self._json(data, status)
                     return
+            if path in ("/api/dvr/start", "/api/dvr/stop", "/api/dvr/delete"):
+                if relay.dvr is None or caller.guest or caller.user is None:
+                    self._not_found()
+                    return
+                uid = _pc_user_key(caller)
+                if path == "/api/dvr/start":
+                    if any(bad_key in body for bad_key in _DVR_FORBIDDEN_FIELDS):
+                        self._json({"ok": False, "error": "不支持直接传入流地址或文件路径"}, 400)
+                        return
+                    stream_url, channel_name, err = _resolve_dvr_channel(relay, body.get("channel_id"))
+                    if stream_url is None:
+                        self._json({"ok": False, "error": err}, 400)
+                        return
+                    data, status = relay.dvr.start(
+                        uid,
+                        channel_id=str(body.get("channel_id") or "").strip(),
+                        channel_name=channel_name,
+                        stream_url=stream_url,
+                        title=body.get("title", ""),
+                        duration_min=body.get("duration_min", 60),
+                    )
+                    self._json(data, status)
+                    return
+                if path == "/api/dvr/stop":
+                    data, status = relay.dvr.stop(uid, body.get("id"))
+                    self._json(data, status)
+                    return
+                data, status = relay.dvr.delete(uid, body.get("id"))
+                self._json(data, status)
+                return
             if path.startswith("/api/companion/") and relay.companion is not None and not caller.guest:
                 uid = _pc_user_key(caller)
+                if path == "/api/companion/clock":
+                    ans = relay.companion.clock_config(
+                        uid,
+                        style=body.get("style"),
+                        hour24=body.get("hour24"),
+                        show_seconds=body.get("show_seconds"),
+                        show_date=body.get("show_date"),
+                        show_now_playing=body.get("show_now_playing"),
+                        city=body.get("city"),
+                    )
+                    self._json(ans, 200 if ans.get("ok") else 400)
+                    return
                 if path == "/api/companion/mode":
                     ans = relay.companion.set_mode(
                         uid,
