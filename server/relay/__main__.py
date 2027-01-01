@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
 import threading
 import time
@@ -261,6 +262,12 @@ def _serve_tenants(args, key: str, youtube) -> int:
     relay.host_stats.start()
     voicecmds.start(relay)
     streams, manage = make_servers(relay, args.stream_port, args.manage_port)
+    def _on_sigterm(_signum, _frame):
+        threading.Thread(target=manage.shutdown, daemon=True).start()
+    try:
+        signal.signal(signal.SIGTERM, _on_sigterm)
+    except (ValueError, OSError):
+        pass
     threading.Thread(target=streams.serve_forever, daemon=True).start()
     print(f"视频中转已启动（多用户）：播放流 127.0.0.1:{args.stream_port}，"
           f"管理网页 127.0.0.1:{args.manage_port}，"
@@ -271,9 +278,21 @@ def _serve_tenants(args, key: str, youtube) -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        # 片库的整集缓存（libraryfull.py）：下载线程停下（说明里只记写好了的，被直接杀掉也不坏）。
-        if getattr(relay, "library", None) is not None:
-            relay.library.close()
+        for attr, method in (
+            ("dvr", "stop_all"),
+            ("watchrules", "stop"),
+            ("ytvod", "close"),
+            ("watch", "close_all"),
+            ("watch", "stop_all"),
+            ("library", "close"),
+        ):
+            obj = getattr(relay, attr, None)
+            fn = getattr(obj, method, None) if obj is not None else None
+            if callable(fn):
+                try:
+                    fn()
+                except Exception:  # noqa: BLE001
+                    pass
     return 0
 
 

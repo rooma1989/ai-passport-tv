@@ -106,7 +106,12 @@ def send(handler, item: Static, headers: dict | None = None) -> None:
         for name in ("ETag", "Vary"):
             if name in extra:
                 handler.send_header(name, extra[name])
-        cache = (headers or {}).get("Cache-Control")
+        src_headers = headers or {}
+        for name in ("Content-Security-Policy", "X-Frame-Options", "Service-Worker-Allowed",
+                     "Referrer-Policy", "X-Content-Type-Options"):
+            if name in src_headers:
+                handler.send_header(name, src_headers[name])
+        cache = src_headers.get("Cache-Control")
         handler.send_header("Cache-Control", cache or "no-store")
         handler.end_headers()
         return

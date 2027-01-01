@@ -273,6 +273,7 @@ class HealthWebIntegrationTests(unittest.TestCase):
             ffmpeg="/opt/ff",
             key=KEY,
             log=lambda _m: None,
+            selfhost=web.setup.SelfHost(),
         )
         self.relay.library = _FakeLibrary()
         self.relay.vault = _FakeVault()

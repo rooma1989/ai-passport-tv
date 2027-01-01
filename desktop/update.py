@@ -91,13 +91,14 @@ i=0
 while [ -f "$DATA/run/control.json" ] && [ $i -lt 60 ]; do sleep 0.5; i=$((i+1)); done
 MNT=$(mktemp -d "${TMPDIR:-/tmp}/rootv-update.XXXXXX") || { fail "mktemp"; open "$APP"; exit 1; }
 if ! hdiutil attach -nobrowse -readonly -noverify -mountpoint "$MNT" "$DMG"; then
+  rmdir "$MNT" 2>/dev/null || true
   fail "挂载不了安装包"; open "$APP"; exit 1
 fi
 NEW=$(ls -d "$MNT"/*.app 2>/dev/null | head -n 1)
 STAGE="${APP%.app}.new.app"; OLD="${APP%.app}.old.app"
 rm -rf "$STAGE" "$OLD"
 if [ -z "$NEW" ] || ! ditto "$NEW" "$STAGE"; then
-  hdiutil detach "$MNT" -quiet; rm -rf "$STAGE"; fail "安装包里没有程序"; open "$APP"; exit 1
+  hdiutil detach "$MNT" -quiet; rmdir "$MNT" 2>/dev/null || true; rm -rf "$STAGE"; fail "安装包里没有程序"; open "$APP"; exit 1
 fi
 hdiutil detach "$MNT" -quiet
 rmdir "$MNT" 2>/dev/null

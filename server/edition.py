@@ -30,6 +30,7 @@ LITE_BLOCKED = (
     "/api/invites", "/api/admin/invites", "/api/admin/audit", "/api/phone-link",
     # 精简版的线路归频道包管，原来的频道表编辑器整个关掉（换成 /api/admin/pack）。
     "/api/admin/channels",
+    "/api/live/export-clean.m3u",
 )
 # 上面拦掉的前缀里精简版照样要用的：收藏夹台（fv01…，P1c）的选集抽屉（电脑版和手机遥控的集数表、点一集）。
 # 剧集（sr）的同样两个接口照旧拦。

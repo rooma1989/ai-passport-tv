@@ -84,8 +84,9 @@ function clearApiEtagCache() { GET_ETAG_CACHE.clear(); }
 async function call(method, path, body) {
   const options = { method, credentials: "same-origin", headers: {} };
   const isGet = method === "GET" && body === undefined;
-  if (isGet && GET_ETAG_CACHE.has(path)) {
-    options.headers["If-None-Match"] = GET_ETAG_CACHE.get(path).etag;
+  const cachedEntry = isGet ? GET_ETAG_CACHE.get(path) : null;
+  if (cachedEntry) {
+    options.headers["If-None-Match"] = cachedEntry.etag;
   }
   if (body !== undefined) {
     options.headers["Content-Type"] = "application/json";
@@ -96,8 +97,14 @@ async function call(method, path, body) {
     clearApiEtagCache();
     throw new SignedOut("登录已失效");
   }
-  if (isGet && response.status === 304 && GET_ETAG_CACHE.has(path)) {
-    return JSON.parse(GET_ETAG_CACHE.get(path).raw);
+  if (isGet && response.status === 304) {
+    if (cachedEntry) return JSON.parse(cachedEntry.raw);
+    const retryResp = await fetch(path, { method: "GET", credentials: "same-origin", cache: "no-store", headers: {} });
+    if (retryResp.status === 404) {
+      clearApiEtagCache();
+      throw new SignedOut("登录已失效");
+    }
+    return retryResp.json();
   }
   if (isGet && response.status === 200) {
     const etag = response.headers && response.headers.get ? response.headers.get("ETag") : "";
@@ -111,6 +118,7 @@ async function call(method, path, body) {
       GET_ETAG_CACHE.set(path, { etag, raw });
       return JSON.parse(raw);
     }
+    GET_ETAG_CACHE.delete(path);
   }
   return response.json();
 }
@@ -640,6 +648,22 @@ window.addEventListener("rootv-navigate", (e) => {
   if (!clean) return;
   const act = parseActionRoute("#/" + clean);
   if (act) { runActionRoute(act); return; }
+  const libOpen = clean.match(/^lib\/local\?open=([^&]+)/);
+  if (libOpen) {
+    let id = "";
+    try { id = decodeURIComponent(libOpen[1]); } catch (_) { id = libOpen[1]; }
+    if (id) {
+      if (id.startsWith("show:")) { lib.show = id.slice(5); lib.item = ""; }
+      else { lib.item = id.startsWith("lib:") ? id.slice(4) : id; lib.show = ""; }
+      lib.season = 0; lib.match = null; lib.more = false;
+      location.hash = "#/lib/local";
+      if (route === "lib" && libTab === "local") {
+        if (lib.data) renderLib();
+        else loadLib(true);
+      }
+      return;
+    }
+  }
   location.hash = "#/" + clean;
 });
 
@@ -880,6 +904,7 @@ function showLogin() {
   clearSpotlightBridge();
   if (watching) stopWatch();
   if (typeof multiviewClose === "function") multiviewClose();
+  if ($("photoFrameOverlay")) $("photoFrameOverlay").hidden = true;
   stopLanAuth();
   closeSheets();
   me = null;
@@ -1092,6 +1117,17 @@ function showApp() {
     const initAct = parseActionRoute(location.hash);
     if (initAct) setTimeout(() => runActionRoute(initAct), 200);
   }
+  notifyMacAppReady();
+}
+let appReadySent = false;
+function notifyMacAppReady() {
+  if (appReadySent) return;
+  try {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rootvWindow) {
+      window.webkit.messageHandlers.rootvWindow.postMessage({ action: "appReady" });
+      appReadySent = true;
+    }
+  } catch (_) {}
 }
 
 let shownPath = "";
@@ -2204,7 +2240,7 @@ $("homeHintOk").onclick = () => {
 // ======================================================================= 抽屉、弹窗
 
 let lastFocus = null;
-const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet", "plSheet", "homeLayoutSheet", "subSearchSheet", "tonightSheet", "cmdkSheet", "personSheet", "kioskHostSheet", "keyMapSheet"];
+const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet", "plSheet", "homeLayoutSheet", "subSearchSheet", "tonightSheet", "cmdkSheet", "personSheet", "kioskHostSheet", "keyMapSheet", "vaultSheet", "partySheet", "kidsSheet"];
 function anyOverlay() { return SHEETS.some((id) => !$(id).hidden) || !$("modal").hidden; }
 function openSheet(node) {
   if (!anyOverlay()) lastFocus = document.activeElement;
@@ -3286,7 +3322,7 @@ class WatchPlayer {
     };
     video.addEventListener("playing", this.onPlaying);
     // 放完了：视频播完，或者直播源断了。跟随小电视时，小电视换到下一个就会自动接上。
-    this.onEnded = () => { if (this.alive) opts.ended(); };
+    this.onEnded = () => { if (this.alive && opts.ended) opts.ended(); };
     video.addEventListener("waiting", this.onWaiting);
     video.addEventListener("ended", this.onEnded);
     // 看门狗（视频）：画面卡住不动、缓冲里却还有数据时往前推一下（unstick）。
@@ -3398,7 +3434,8 @@ class WatchPlayer {
       const mime = 'video/mp4; codecs="' + codecs + '"';
       if (!MediaSource.isTypeSupported(mime)) { this.say("这个浏览器放不了这种格式（" + codecs + "）", true); return; }
       this.ms = new MediaSource();
-      v.src = URL.createObjectURL(this.ms);
+      this.objUrl = URL.createObjectURL(this.ms);
+      v.src = this.objUrl;
       await new Promise((ok) => this.ms.addEventListener("sourceopen", ok, { once: true }));
       if (!this.alive) return;
       this.sb = this.ms.addSourceBuffer(mime);
@@ -3681,6 +3718,10 @@ class WatchPlayer {
     v.pause();
     v.removeAttribute("src");
     v.load();
+    if (this.objUrl) {
+      URL.revokeObjectURL(this.objUrl);
+      this.objUrl = "";
+    }
   }
 }
 
@@ -7530,9 +7571,9 @@ const DEFAULT_KEYMAP = {
 const KEYMAP_BLOCKED_KEYS = new Set([
   "shift", "control", "ctrl", "alt", "option", "meta", "command", "super", "os",
   "capslock", "numlock", "scrolllock", "fn", "fnlock", "dead", "unidentified",
-  "escape", "esc",
+  "escape", "esc", "tab", "enter",
 ]);
-const KEYMAP_NAMED_RE = /^(Arrow(Left|Right|Up|Down)|Home|End|Page(Up|Down)|Backspace|Delete|Tab|Enter|F([1-9]|1[0-2]))$/;
+const KEYMAP_NAMED_RE = /^(Arrow(Left|Right|Up|Down)|Home|End|Page(Up|Down)|Backspace|Delete|F([1-9]|1[0-2]))$/;
 function isValidKeyBinding(v) {
   if (typeof v !== "string" || !v.length || v.length > 16) return false;
   if (KEYMAP_BLOCKED_KEYS.has(v.toLowerCase())) return false;
@@ -7587,7 +7628,7 @@ function resolveKeyAction(key, shiftKey, keyMap) {
       if (map[act] === up) return act;
     }
   }
-  if (key.length === 1 && /^[a-zA-Z]$/.test(key)) {
+  if (!shiftKey && key.length === 1 && /^[a-zA-Z]$/.test(key)) {
     const low = key.toLowerCase();
     for (const act of actions) {
       const b = map[act];
@@ -7900,7 +7941,7 @@ window.addEventListener("rootv-open-local-file", async (e) => {
       mode: ans.mode || "vod",
       url: ans.url,
       channel: "local",
-      kind: "vod",
+      kind: "video",
       name: title,
       title,
       start: 0,
@@ -9327,7 +9368,7 @@ function pcTakeScreenshot() {
   }
 }
 
-const holdSpeed = { active: false, timer: 0, prevRate: 1, source: "", ptrId: null, suppressClick: false, clickClearTimer: 0 };
+const holdSpeed = { active: false, timer: 0, prevRate: 1, source: "", key: "", ptrId: null, suppressClick: false, clickClearTimer: 0 };
 function holdSpeedCanRun() {
   const v = $("watchVideo");
   return !!(watching && v && !v.paused && !v.ended && watching.seekable && pcRateOk(watching.player));
@@ -9354,6 +9395,7 @@ function stopHoldSpeed(source) {
   const wasPtr = holdSpeed.source === "ptr";
   holdSpeed.active = false;
   holdSpeed.source = "";
+  holdSpeed.key = "";
   holdSpeed.ptrId = null;
   if (!wasActive) return;
   const v = $("watchVideo");
@@ -9895,6 +9937,7 @@ addEventListener("keydown", (event) => {
     if (!event.repeat) {
       clearTimeout(holdSpeed.timer);
       holdSpeed.source = "key";
+      holdSpeed.key = event.key;
       holdSpeed.timer = setTimeout(() => startHoldSpeed("key"), 350);
     }
     return;
@@ -9911,7 +9954,7 @@ addEventListener("keyup", (event) => {
   event.preventDefault(); event.stopPropagation();
 }, true);
 addEventListener("keyup", (event) => {
-  if (event.key !== "ArrowRight" || holdSpeed.source !== "key") return;
+  if ((event.key !== holdSpeed.key && event.key !== "ArrowRight") || holdSpeed.source !== "key") return;
   event.preventDefault(); event.stopPropagation();
   const wasActive = holdSpeed.active;
   const hadTimer = !!holdSpeed.timer;
@@ -10271,10 +10314,18 @@ function pcStateSnapshot() {
       active: !!(x && playCtx.current === x),
     }));
   }
+  const snapKey = (w.again && w.again.library)
+    ? "lib:" + w.again.library
+    : (w.item && w.item.id && String(w.item.id).startsWith("lib:"))
+      ? String(w.item.id)
+      : (w.item && w.item.kind === "library" && w.item.id)
+        ? "lib:" + w.item.id
+        : (w.key || w.channel || "");
   return {
     playing: true,
     paused: pcPaused(),
     mode: w.kind === "live" ? "live" : "video",
+    key: snapKey,
     channel: w.channel || "",
     n: pcChannelNo(w.channel),
     name: w.name || w.title || "",
@@ -11324,7 +11375,7 @@ function playDvrRecording(item) {
     mode: "vod",
     url: item.url,
     channel: "dvr",
-    kind: "vod",
+    kind: "video",
     name: title,
     title,
     start: 0,
@@ -16076,27 +16127,42 @@ for (const barId of ["fpBiliBar", "fpYtBar"]) {
 function openBlockedAuthorsModal(siteKey) {
   const site = siteKey === "bili" ? "bilibili" : "youtube";
   const rows = (fp.blocked || []).filter((x) => x.site === site);
-  const body = rows.length
-    ? `<div class="fp-blocklist">${rows.map((x) =>
-        `<div class="fp-blockrow"><b>${esc(x.name || x.key)}<small>${site === "youtube" ? "YouTube" : "B 站"}</small></b><button type="button" class="ghost sm" data-unblock-site="${esc(x.site)}" data-unblock-key="${esc(x.key)}">解除屏蔽</button></div>`
-      ).join("")}</div>`
-    : `<p class="hint">还没有屏蔽的作者。</p>`;
-  openModal(`<h2>已屏蔽的${site === "youtube" ? " YouTube 频道" : " B 站 UP 主"}</h2><p class="hint">解除后，推荐流会重新展示他们的内容。</p>${body}<div class="macts"><button type="button" class="btn sm" data-mclose="1">关闭</button></div>`);
-  $("modal").onclick = async (ev) => {
-    if (ev.target.closest("[data-mclose]")) { closeModal(); return; }
-    const ub = ev.target.closest("[data-unblock-key]");
-    if (!ub) return;
-    ub.disabled = true;
-    try {
-      const res = await call("POST", "api/feeds/dismiss", { site: ub.dataset.unblockSite, scope: "author", author_id: ub.dataset.unblockKey, undo: true });
-      if (res && res.ok) {
-        fp.blocked = res.blocked_authors || [];
-        toast("已解除屏蔽");
-        fpRenderBars(siteKey);
-        openBlockedAuthorsModal(siteKey);
-      }
-    } catch (_) { toast("操作失败", true); }
-  };
+  const title = `已屏蔽的${site === "youtube" ? " YouTube 频道" : " B 站 UP 主"}`;
+  const hint = el("p", "hint", "解除后，推荐流会重新展示他们的内容。");
+  let body;
+  if (rows.length) {
+    body = el("div", "fp-blocklist");
+    for (const x of rows) {
+      const row = el("div", "fp-blockrow");
+      const info = el("b", "", x.name || x.key);
+      info.appendChild(el("small", "", site === "youtube" ? "YouTube" : "B 站"));
+      const ub = button("解除屏蔽", "ghost sm", async () => {
+        ub.disabled = true;
+        try {
+          const res = await call("POST", "api/feeds/dismiss", { site: x.site, scope: "author", author_id: x.key, undo: true });
+          if (res && res.ok) {
+            fp.blocked = res.blocked_authors || [];
+            toast("已解除屏蔽");
+            fpRenderBars(siteKey);
+            openBlockedAuthorsModal(siteKey);
+          } else {
+            ub.disabled = false;
+            toast((res && res.error) || "操作失败", true);
+          }
+        } catch (_) {
+          ub.disabled = false;
+          toast("操作失败", true);
+        }
+      });
+      row.append(info, ub);
+      body.appendChild(row);
+    }
+  } else {
+    body = el("p", "hint", "还没有屏蔽的作者。");
+  }
+  const acts = el("div", "macts");
+  acts.appendChild(button("关闭", "btn sm", () => closeOverlays()));
+  modal(title, hint, body, acts);
 }
 
 // 首页上自己账号的几排（在「直播 · 正在播」后面）。没登录：每个网站一张小卡片，点了去设置。
@@ -18147,8 +18213,14 @@ function openPlaylists() {
   renderPlaylists();
   loadPlaylists(false);
 }
+function safeSameOriginArt(u) {
+  const s = String(u || "").trim();
+  if (!s) return "";
+  if (/^(api\/|\/tv\/|data:image\/(png|jpe?g|webp|gif|avif|bmp|ico);)/i.test(s)) return s;
+  return "";
+}
 function plCoverHTML(covers) {
-  const cs = (covers || []).filter(Boolean).slice(0, 4);
+  const cs = (covers || []).map(safeSameOriginArt).filter(Boolean).slice(0, 4);
   if (!cs.length) return `<div class="pl-cover"><span class="pl-ph">${ic("list", 30)}</span></div>`;
   const cls = cs.length === 1 ? " n1" : cs.length === 2 ? " n2" : "";
   return `<div class="pl-cover${cls}">${cs.map((u) => `<img src="${esc(u)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`).join("")}</div>`;
@@ -18192,7 +18264,8 @@ function renderPlaylists() {
   if (activeShared) {
     const sItems = vaultFilterList(Array.isArray(activeShared.items) ? activeShared.items : [], (it) => it && it.key);
     const sRows = sItems.length ? sItems.map((it, idx) => {
-      const thumb = it.art ? `<img src="${esc(it.art)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : "";
+      const safeArt = safeSameOriginArt(it.art);
+      const thumb = safeArt ? `<img src="${esc(safeArt)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : "";
       const sub = [it.subtitle, it.duration > 0 ? clock(it.duration) : ""].filter(Boolean).join(" · ");
       return `<div class="pl-row">
         <button type="button" class="pl-row-play" data-pl-splay="${idx}">
@@ -18223,7 +18296,8 @@ function renderPlaylists() {
       <div class="inline"><button type="submit" class="btn pri sm">保存</button><button type="button" class="ghost sm" data-pl-edit="0">取消</button></div>
     </form>` : "";
     const rows = items.length ? items.map((it, idx) => {
-      const thumb = it.art ? `<img src="${esc(it.art)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : "";
+      const safeArt = safeSameOriginArt(it.art);
+      const thumb = safeArt ? `<img src="${esc(safeArt)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : "";
       const sub = [it.subtitle, it.duration > 0 ? clock(it.duration) : ""].filter(Boolean).join(" · ");
       return `<div class="pl-row">
         <button type="button" class="pl-row-play" data-pl-play="${idx}">
@@ -18609,7 +18683,8 @@ function renderBookmarks() {
   } else {
     body = `<div class="bm-list">` + bmState.items.map((bm) => {
       bmItemMap.set(bm.id, bm);
-      const cover = bm.art ? `<img src="${esc(bm.art)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : art(bm.title || "书签", "w");
+      const safeCover = safeSameOriginArt(bm.art);
+      const cover = safeCover ? `<img src="${esc(safeCover)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : art(bm.title || "书签", "w");
       const meta = [bm.site || "", bm.duration ? "总长 " + clock(bm.duration) : ""].filter(Boolean).join(" · ");
       return `<div class="bm-row">
         <button type="button" class="bm-main" data-bm-play="${esc(bm.id)}">
@@ -23212,7 +23287,7 @@ async function runActionRoute(act) {
   }
   if (act.name === "tv-mode") {
     const next = !isTvMode();
-    setTvMode(next);
+    applyTvMode(next);
     toast(next ? "已开启客厅 TV 模式" : "已退出客厅 TV 模式");
     return;
   }
@@ -23290,6 +23365,7 @@ async function runActionRoute(act) {
 const vault = {
   status: { configured: false, unlocked: false, count: 0, auto_lock_min: 15, biometric_enabled: false, lock_in_sec: 0 },
   hiddenSet: new Set(),
+  allHashesSet: new Set(),
   items: [],
   loaded: false,
 };
@@ -23317,6 +23393,32 @@ async function loadVaultStatus(quiet) {
     } else {
       vault.items = [];
     }
+    let allHashes = null;
+    try {
+      const ahResp = await fetch("api/vault/all-hashes", { method: "GET", credentials: "same-origin" });
+      if (ahResp && ahResp.ok) {
+        const ahData = await ahResp.json();
+        if (Array.isArray(ahData && ahData.hashes)) allHashes = ahData.hashes;
+      }
+    } catch (_) {}
+    const nextAll = new Set(vault.hiddenSet);
+    if (allHashes) {
+      for (const h of allHashes) if (h) nextAll.add(h);
+    } else {
+      for (const it of vault.items) {
+        if (!it || typeof it !== "object") continue;
+        const addKey = (val) => {
+          const s = String(val || "").trim();
+          if (!s) return;
+          nextAll.add(s);
+          if (typeof vaultSha256Hex === "function") nextAll.add(vaultSha256Hex(s));
+        };
+        addKey(it.key);
+        addKey(it.id);
+        addKey(it.title);
+      }
+    }
+    vault.allHashesSet = nextAll;
     if (route === "home" && homeData) renderHome();
     if (route === "lib" && libTab === "local") renderLib();
     if (route === "lib" && libTab === "favs") renderFavs();
@@ -23589,6 +23691,15 @@ function renderPartySheet() {
     <div class="party-emojis">${PARTY_EMOJIS.map((em) => `<button type="button" data-party-em="${esc(em)}" aria-label="发送 ${esc(em)}">${esc(em)}</button>`).join("")}</div>
     <div class="party-chat-row"><input id="partyChatInp" maxlength="120" placeholder="发送弹幕消息…" aria-label="弹幕消息"><button type="button" class="btn sm pri" data-party-send="1">发送</button></div>
   </div>`;
+}
+function copyQuickText(text, label) {
+  const s = String(text || "");
+  const msg = label ? `已复制${label}` : "已复制";
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(s).then(() => toast(msg)).catch(() => toast(s));
+  } else {
+    toast(s);
+  }
 }
 function openPartySheet() {
   renderPartySheet();
@@ -25467,7 +25578,11 @@ function clearSpotlightBridge() {
 }
 function syncSpotlightFromLib() {
   if (!hasMacWinBridge()) return false;
-  if (isGuest() || kids.enabled || !vault.loaded || !lib.data) return false;
+  if (isGuest() || kids.enabled) {
+    clearSpotlightBridge();
+    return false;
+  }
+  if (!vault.loaded || !lib.data) return false;
   const raw = [];
   for (const m of lib.data.movies || []) {
     if (!m || m.pending) continue;
@@ -25493,8 +25608,12 @@ function syncSpotlightFromLib() {
       hidden: !!s.hidden,
     });
   }
-  const afterVault = vaultFilterList(raw, (x) => x.key || x.id);
-  const items = filterSpotlightPayload(afterVault, vault.hiddenSet);
+  const blockedHashes = new Set(vault.hiddenSet || []);
+  if (vault.allHashesSet && vault.allHashesSet.size) {
+    for (const h of vault.allHashesSet) blockedHashes.add(h);
+  }
+  const afterVault = vaultFilterItems(raw, blockedHashes, (x) => x.key || x.id);
+  const items = filterSpotlightPayload(afterVault, blockedHashes);
   return postRootvWindow({ action: "syncSpotlight", items });
 }
 
@@ -25649,13 +25768,19 @@ async function mvStartSlot(slotIdx, channelId) {
       say: (msg) => { if (mySeq === slot.seq) mvSay(slotIdx, msg); },
       playing: () => { if (mySeq === slot.seq) mvSay(slotIdx, ""); },
       gone: (why) => { if (mySeq === slot.seq) mvSay(slotIdx, why || "直播信号已断开"); },
+      ended: () => { if (mySeq === slot.seq) mvSay(slotIdx, "直播已结束"); },
     });
+    slot.player.start();
   }
   mvApplyAudio();
 }
 function multiviewOpen() {
   const overlay = $("multiviewOverlay");
   if (!overlay) return;
+  const mainVideo = $("watchVideo");
+  if (mainVideo && !mainVideo.paused) {
+    try { mainVideo.pause(); } catch (_) {}
+  }
   mvState.open = true;
   mvState.activeAudio = -1;
   mvState.expandedSlot = -1;
@@ -25837,15 +25962,16 @@ async function whTest() {
     whSetStatus("请先填写并保存 HTTPS Webhook 地址", "bad");
     return;
   }
-  if (!payload.url) delete payload.url;
+  const testBody = payload.url ? { provider: payload.provider, url: payload.url } : { provider: payload.provider };
   const btn = $("whTestBtn");
   if (btn) btn.disabled = true;
   whSetStatus("正在发送测试通知…", "");
   try {
-    const ans = await call("POST", "api/admin/webhooks/test", payload);
+    const ans = await call("POST", "api/admin/webhooks/test", testBody);
     if (ans && ans.ok !== false) {
-      whSetStatus("测试通知已发送", "ok");
-      toast("Webhook 测试通知已发送");
+      const okMsg = (ans && ans.message) || "测试通知已发送";
+      whSetStatus(okMsg, "ok");
+      toast(okMsg);
     } else {
       const msg = (ans && ans.error) || "测试发送失败";
       whSetStatus(msg, "bad");
@@ -26131,6 +26257,7 @@ addEventListener("keydown", (event) => {
   if (!keyMapCaptureAct) return;
   const sheet = $("keyMapSheet");
   if (!sheet || sheet.hidden) { keyMapCaptureAct = ""; return; }
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
   event.preventDefault();
   event.stopPropagation();
   if (event.key === "Escape") {
@@ -26179,7 +26306,7 @@ function setLocale(lang, persist = true) {
   if (next === "en") {
     loadI18nBundle()
       .then((mod) => {
-        if (mod && typeof mod.applyLocale === "function") mod.applyLocale("en");
+        if (currentLocale() === "en" && mod && typeof mod.applyLocale === "function") mod.applyLocale("en");
       })
       .catch(() => {
         if (persist) toast("英文语言包加载失败", true);

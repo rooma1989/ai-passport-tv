@@ -522,6 +522,23 @@ class CollectionsRouteTests(unittest.TestCase):
         self.assertEqual(h_over.status, 400)
         self.assertFalse(h_over.payload["ok"])
 
+    def test_collections_and_watchstats_hidden_and_kids_filters(self):
+        from server.relay import vault as vault_mod
+
+        hidden = vault_mod.expand_item_hashes("lib:m1", "指环王：护戒使者")
+        colls = collections.Collections(self.relay, self.root / "smart-collections.json", clock=lambda: self.now)
+        res = colls.list_all(_admin(), hidden_hashes=hidden)
+        all_smart_ids = {it["id"] for s in res["smart"] for it in s["items"]}
+        self.assertNotIn("m1", all_smart_ids)
+
+        kids_res = colls.list_all(_admin(), kids_tags={"动画"})
+        kids_ids = {it["id"] for s in kids_res["smart"] for it in s["items"]}
+        self.assertNotIn("m1", kids_ids)
+
+        st = watchstats.stats(self.relay, _admin(), days=0, hidden_hashes=hidden)
+        wall_ids = {it["id"] for it in st["finished_wall"]}
+        self.assertNotIn("lib:m1", wall_ids)
+
 
 if __name__ == "__main__":
     unittest.main()

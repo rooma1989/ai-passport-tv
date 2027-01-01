@@ -2,6 +2,7 @@ import Cocoa
 import WebKit
 import LocalAuthentication
 import Security
+import CryptoKit
 
 private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     weak var delegate: WKScriptMessageHandler?
@@ -30,6 +31,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     private let webView: WKWebView
     private var hasLoadedConsole = false
     private var hasFinishedConsoleLoad = false
+    private var isAppReady = false
+    private var consoleNavigation: WKNavigation?
+    private var appReadyFallbackWorkItem: DispatchWorkItem?
     private var pendingRoute: String?
     private var pendingCommandPalette = false
     private var pendingOpenUrl: String?
@@ -38,6 +42,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     private var sniffWindowController: WebSniffWindowController?
     private var cnWindowController: CNPlatformWindowController?
     private var isPipActive = false
+    private var isTransitioningFullScreen = false
     private var pendingPipAspect: Double?
     private var savedPrePipFrame: NSRect?
     private var savedPrePipMinSize = NSSize(width: 820, height: 560)
@@ -217,6 +222,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
 
     deinit {
         miniSnapWorkItem?.cancel()
+        appReadyFallbackWorkItem?.cancel()
         setPlaybackPreventSleep(false)
     }
 
@@ -251,6 +257,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         if isPipActive {
             setNativePip(false, aspect: 16.0 / 9.0, animate: false)
         }
+        setPlaybackPreventSleep(false)
+        pauseMainPlayerIfActive()
         // Keep rootv-core running in the background when the user closes the window.
         sender.orderOut(nil)
         return false
@@ -261,10 +269,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     }
 
     func windowWillEnterFullScreen(_ notification: Notification) {
+        isTransitioningFullScreen = true
         updateFullScreenClass(true)
     }
 
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        isTransitioningFullScreen = false
+        updateFullScreenClass(true)
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        isTransitioningFullScreen = true
+    }
+
     func windowDidExitFullScreen(_ notification: Notification) {
+        isTransitioningFullScreen = false
         updateFullScreenClass(false)
         if let aspect = pendingPipAspect {
             pendingPipAspect = nil
@@ -274,6 +293,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             pendingMiniMode = false
             setMiniFloatingMode(true)
         }
+    }
+
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        isTransitioningFullScreen = false
+        updateFullScreenClass(window.styleMask.contains(.fullScreen))
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        isTransitioningFullScreen = false
+        pendingPipAspect = nil
+        pendingMiniMode = false
+        updateFullScreenClass(window.styleMask.contains(.fullScreen))
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -316,8 +347,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         setMiniFloatingMode(!isMiniModeActive)
     }
 
+    private func clampedFrameOnVisibleScreen(_ frame: NSRect) -> NSRect {
+        if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) {
+            return frame
+        }
+        guard let visible = NSScreen.main?.visibleFrame else {
+            return frame
+        }
+        let w = min(frame.width, visible.width)
+        let h = min(frame.height, visible.height)
+        let x = visible.midX - w / 2.0
+        let y = visible.midY - h / 2.0
+        return NSRect(x: x.rounded(), y: y.rounded(), width: w, height: h)
+    }
+
     private func setMiniFloatingMode(_ enabled: Bool, animate: Bool = true) {
         guard let win = window else { return }
+        if animate && isTransitioningFullScreen { return }
         if enabled {
             if isMiniModeActive { return }
             if isPipActive {
@@ -325,6 +371,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             }
             if win.styleMask.contains(.fullScreen) {
                 pendingMiniMode = true
+                isTransitioningFullScreen = true
                 win.toggleFullScreen(nil)
                 return
             }
@@ -379,7 +426,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
                         : NSSize(width: 1, height: 1)
                 }
                 win.minSize = saved.minSize
-                win.setFrame(saved.frame, display: true, animate: animate)
+                win.setFrame(clampedFrameOnVisibleScreen(saved.frame), display: true, animate: animate)
             } else {
                 win.level = .normal
                 win.collectionBehavior.remove(.canJoinAllSpaces)
@@ -406,7 +453,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     }
 
     private func snapMiniWindowToNearestCorner() {
-        guard isMiniModeActive, !isSnappingMiniWindow, let win = window else { return }
+        guard isMiniModeActive, !isSnappingMiniWindow, let win = window,
+              !win.styleMask.contains(.fullScreen) else { return }
         guard let screenFrame = (win.screen ?? NSScreen.main)?.visibleFrame else { return }
         let margin: CGFloat = 16.0
         let threshold: CGFloat = 36.0
@@ -440,6 +488,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
 
     private func setNativePip(_ on: Bool, aspect: Double, animate: Bool = true) {
         guard let win = window else { return }
+        if animate && isTransitioningFullScreen { return }
         let safeAspect = max(0.4, min(3.0, aspect))
         if on {
             if isPipActive { return }
@@ -448,6 +497,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             }
             if win.styleMask.contains(.fullScreen) {
                 pendingPipAspect = safeAspect
+                isTransitioningFullScreen = true
                 win.toggleFullScreen(nil)
                 return
             }
@@ -456,11 +506,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
 
             let screenFrame = (win.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
             let targetFrame: NSRect
-            if let prevPip = savedPipFrame, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(prevPip) }) {
-                let w = max(280.0, min(screenFrame.width - 48.0, prevPip.width))
+            if let prevPip = savedPipFrame {
+                let clampedPrev = clampedFrameOnVisibleScreen(prevPip)
+                let w = max(280.0, min(screenFrame.width - 48.0, clampedPrev.width))
                 let h = max(158.0, min(screenFrame.height - 48.0, (w / safeAspect).rounded()))
-                let x = max(screenFrame.minX, min(prevPip.minX, screenFrame.maxX - w))
-                let y = max(screenFrame.minY, min(prevPip.minY, screenFrame.maxY - h))
+                let x = max(screenFrame.minX, min(clampedPrev.minX, screenFrame.maxX - w))
+                let y = max(screenFrame.minY, min(clampedPrev.minY, screenFrame.maxY - h))
                 targetFrame = NSRect(x: x, y: y, width: w, height: h)
             } else {
                 let w: CGFloat
@@ -501,7 +552,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             isPipActive = false
             updatePipClass(false)
             if let prev = savedPrePipFrame {
-                win.setFrame(prev, display: true, animate: animate)
+                win.setFrame(clampedFrameOnVisibleScreen(prev), display: true, animate: animate)
             }
         }
     }
@@ -512,9 +563,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         hasLoadedConsole
     }
 
+    var hasPendingWork: Bool {
+        pendingRoute != nil || pendingCommandPalette || pendingOpenUrl != nil || !pendingLocalFiles.isEmpty
+    }
+
     func showSplash(message: String, detail: String = "") {
         hasLoadedConsole = false
         hasFinishedConsoleLoad = false
+        isAppReady = false
+        consoleNavigation = nil
+        appReadyFallbackWorkItem?.cancel()
+        appReadyFallbackWorkItem = nil
+        setPlaybackPreventSleep(false)
         let escapedMsg = escapeHTML(message)
         let escapedDetail = escapeHTML(detail)
         let html = """
@@ -581,13 +641,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     func loadConsoleURL(_ url: URL) {
         hasLoadedConsole = true
         hasFinishedConsoleLoad = false
+        isAppReady = false
+        appReadyFallbackWorkItem?.cancel()
+        appReadyFallbackWorkItem = nil
         currentConsoleURL = url
-        webView.load(URLRequest(url: url))
+        setPlaybackPreventSleep(false)
+        consoleNavigation = webView.load(URLRequest(url: url))
     }
 
     func reloadContent() {
+        setPlaybackPreventSleep(false)
         if hasLoadedConsole, webView.url != nil {
-            webView.reload()
+            hasFinishedConsoleLoad = false
+            isAppReady = false
+            appReadyFallbackWorkItem?.cancel()
+            appReadyFallbackWorkItem = nil
+            consoleNavigation = webView.reload()
         } else {
             onRequestReloadOrReconnect?()
         }
@@ -625,12 +694,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             window?.performZoom(nil)
         case "show":
             showAndFocus()
+        case "appReady":
+            appReadyFallbackWorkItem?.cancel()
+            appReadyFallbackWorkItem = nil
+            isAppReady = true
+            drainPendingActions()
         case "fullscreen":
             showAndFocus()
-            guard let win = window else { return }
+            guard let win = window, !isTransitioningFullScreen else { return }
             let isFull = win.styleMask.contains(.fullScreen)
             let want = (body["on"] as? Bool) ?? !isFull
             if want != isFull {
+                isTransitioningFullScreen = true
                 win.toggleFullScreen(nil)
             }
         case "pip":
@@ -841,12 +916,40 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         }
     }
 
+    func pauseMainPlayerIfActive() {
+        webView.evaluateJavaScript(
+            "(function(){var ms=document.querySelectorAll('video,audio');for(var i=0;i<ms.length;i++){try{ms[i].pause();}catch(_){}}})();",
+            completionHandler: nil
+        )
+    }
+
+    func pauseSniffWindowIfActive() {
+        guard let sniff = sniffWindowController,
+              let contentView = sniff.window?.contentView else {
+            return
+        }
+        let pauseJS = "(function(){var ms=document.querySelectorAll('video,audio');for(var i=0;i<ms.length;i++){try{ms[i].pause();}catch(_){}}})();"
+        func pauseIn(_ view: NSView) {
+            if let wv = view as? WKWebView {
+                wv.evaluateJavaScript(pauseJS, completionHandler: nil)
+                return
+            }
+            for sub in view.subviews {
+                pauseIn(sub)
+            }
+        }
+        pauseIn(contentView)
+    }
+
     func notifyBossKeyHide() {
         setPlaybackPreventSleep(false)
+        pauseMainPlayerIfActive()
         webView.evaluateJavaScript(
             "window.dispatchEvent(new CustomEvent('rootv-boss-hide'));",
             completionHandler: nil
         )
+        pauseCNPlayerIfActive()
+        pauseSniffWindowIfActive()
     }
 
     func notifySystemLock() {
@@ -858,17 +961,38 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             )
         }
         pauseCNPlayerIfActive()
+        pauseSniffWindowIfActive()
     }
 
     func pauseCNPlayerIfActive() {
-        if let cn = cnWindowController, cn.isWindowOpen {
-            cn.execRemoteControl(action: "pause", payload: [:])
+        cnWindowController?.pauseForSystemOrBossHide()
+    }
+
+    private func drainPendingActions() {
+        if let route = pendingRoute, !route.isEmpty {
+            pendingRoute = nil
+            dispatchNavigateRoute(route)
+        }
+        if pendingCommandPalette {
+            pendingCommandPalette = false
+            dispatchOpenCommandPalette()
+        }
+        if let openUrl = pendingOpenUrl, !openUrl.isEmpty {
+            pendingOpenUrl = nil
+            dispatchOpenExternalMediaURL(openUrl)
+        }
+        if !pendingLocalFiles.isEmpty {
+            let lastFile = pendingLocalFiles.last
+            pendingLocalFiles.removeAll()
+            if let filePath = lastFile, !filePath.isEmpty {
+                dispatchOpenLocalFile(filePath)
+            }
         }
     }
 
     func openCommandPalette() {
         showAndFocus()
-        if !isConsoleLoaded || !hasFinishedConsoleLoad || webView.isLoading {
+        if !isConsoleLoaded || !hasFinishedConsoleLoad || !isAppReady || webView.isLoading {
             pendingCommandPalette = true
             return
         }
@@ -884,7 +1008,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
 
     func openExternalMediaURL(_ urlString: String) {
         showAndFocus()
-        if !isConsoleLoaded || !hasFinishedConsoleLoad || webView.isLoading {
+        if !isConsoleLoaded || !hasFinishedConsoleLoad || !isAppReady || webView.isLoading {
             pendingOpenUrl = urlString
             return
         }
@@ -905,7 +1029,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         guard url.isFileURL else { return }
         let path = url.path
         guard !path.isEmpty else { return }
-        if !isConsoleLoaded || !hasFinishedConsoleLoad || webView.isLoading {
+        if !isConsoleLoaded || !hasFinishedConsoleLoad || !isAppReady || webView.isLoading {
             pendingLocalFiles.append(path)
             return
         }
@@ -924,7 +1048,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     func navigateToRoute(_ route: String) {
         let trimmed = route.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if !isConsoleLoaded || !hasFinishedConsoleLoad || webView.isLoading {
+        if !isConsoleLoaded || !hasFinishedConsoleLoad || !isAppReady || webView.isLoading {
             pendingRoute = trimmed
             return
         }
@@ -950,9 +1074,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
 
     private static func sanitizeVaultAccount(_ raw: Any?) -> String {
         guard let text = raw as? String else { return "default" }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "default" }
         let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@+-")
-        let filtered = String(text.unicodeScalars.filter { allowed.contains($0) }.prefix(64))
-        return filtered.isEmpty ? "default" : filtered
+        if trimmed.count <= 64 && trimmed.unicodeScalars.allSatisfy({ allowed.contains($0) }) {
+            return trimmed
+        }
+        let digest = SHA256.hash(data: Data(trimmed.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return "acct_" + hex.prefix(24)
     }
 
     private static func saveVaultToken(_ token: String, account: String) -> Bool {
@@ -1009,6 +1139,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
                 self?.webView.evaluateJavaScript(js, completionHandler: nil)
             }
         }
+    }
+
+    func restoreNormalFrameBeforeQuit() {
+        if isMiniModeActive {
+            setMiniFloatingMode(false, animate: false)
+        }
+        if isPipActive {
+            setNativePip(false, aspect: 16.0 / 9.0, animate: false)
+        }
+        restoreCNWindowFrameIfPip()
     }
 
     func restoreCNWindowFrameIfPip() {
@@ -1283,6 +1423,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
+        if #available(macOS 11.3, *), navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
+        }
+
         guard let url = navigationAction.request.url else {
             decisionHandler(.allow)
             return
@@ -1316,53 +1461,131 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         decisionHandler(.allow)
     }
 
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        if #available(macOS 11.3, *) {
+            var isAttachment = false
+            if let http = navigationResponse.response as? HTTPURLResponse {
+                for (key, value) in http.allHeaderFields {
+                    if String(describing: key).lowercased() == "content-disposition",
+                       String(describing: value).lowercased().contains("attachment") {
+                        isAttachment = true
+                        break
+                    }
+                }
+            }
+            if !navigationResponse.canShowMIMEType || isAttachment {
+                decisionHandler(.download)
+                return
+            }
+        }
+        decisionHandler(.allow)
+    }
+
+    @available(macOS 11.3, *)
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    @available(macOS 11.3, *)
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let win = window {
             updateFullScreenClass(win.styleMask.contains(.fullScreen))
         }
         updateMiniModeClass(isMiniModeActive)
         syncLaunchMode(currentLaunchMode)
-        if hasLoadedConsole {
-            hasFinishedConsoleLoad = true
-            if let route = pendingRoute, !route.isEmpty {
-                pendingRoute = nil
-                dispatchNavigateRoute(route)
-            }
-            if pendingCommandPalette {
-                pendingCommandPalette = false
-                dispatchOpenCommandPalette()
-            }
-            if let openUrl = pendingOpenUrl, !openUrl.isEmpty {
-                pendingOpenUrl = nil
-                dispatchOpenExternalMediaURL(openUrl)
-            }
-            if !pendingLocalFiles.isEmpty {
-                let files = pendingLocalFiles
-                pendingLocalFiles.removeAll()
-                for filePath in files {
-                    dispatchOpenLocalFile(filePath)
-                }
-            }
+        guard hasLoadedConsole, let url = webView.url, isSameOriginTVURL(url) else {
+            return
         }
+        hasFinishedConsoleLoad = true
+        if isAppReady {
+            drainPendingActions()
+            return
+        }
+        // Fallback in case the loaded web UI does not post `appReady`.
+        appReadyFallbackWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self,
+                  self.hasLoadedConsole,
+                  self.hasFinishedConsoleLoad,
+                  !self.isAppReady else {
+                return
+            }
+            self.appReadyFallbackWorkItem = nil
+            self.isAppReady = true
+            self.drainPendingActions()
+        }
+        appReadyFallbackWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: work)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        handleLoadFailure(error)
+        handleLoadFailure(error, navigation: navigation)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        handleLoadFailure(error)
+        handleLoadFailure(error, navigation: navigation)
     }
 
-    private func handleLoadFailure(_ error: Error) {
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        setPlaybackPreventSleep(false)
+        hasFinishedConsoleLoad = false
+        isAppReady = false
+        appReadyFallbackWorkItem?.cancel()
+        appReadyFallbackWorkItem = nil
+        if let url = currentConsoleURL {
+            loadConsoleURL(url)
+        } else {
+            onRequestReloadOrReconnect?()
+        }
+    }
+
+    private func handleLoadFailure(_ error: Error, navigation: WKNavigation?) {
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            return
+        }
+        if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 {
+            return
+        }
+        guard navigation == nil || navigation === consoleNavigation else {
             return
         }
         showSplash(message: "正在重新连接小鼠电视…", detail: error.localizedDescription)
     }
 
     // MARK: - WKUIDelegate
+
+    func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping ([URL]?) -> Void
+    ) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        let handler: (NSApplication.ModalResponse) -> Void = { response in
+            if response == .OK {
+                completionHandler(panel.urls)
+            } else {
+                completionHandler(nil)
+            }
+        }
+        if let win = window, win.isVisible {
+            panel.beginSheetModal(for: win, completionHandler: handler)
+        } else {
+            panel.begin(completionHandler: handler)
+        }
+    }
 
     func webView(
         _ webView: WKWebView,
@@ -1445,5 +1668,31 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+}
+
+@available(macOS 11.3, *)
+extension MainWindowController: WKDownloadDelegate {
+    func download(
+        _ download: WKDownload,
+        decideDestinationUsing response: URLResponse,
+        suggestedFilename: String,
+        completionHandler: @escaping (URL?) -> Void
+    ) {
+        let panel = NSSavePanel()
+        let cleanName = suggestedFilename.trimmingCharacters(in: .whitespacesAndNewlines)
+        panel.nameFieldStringValue = cleanName.isEmpty ? "download" : cleanName
+        let handler: (NSApplication.ModalResponse) -> Void = { modal in
+            if modal == .OK, let dest = panel.url {
+                completionHandler(dest)
+            } else {
+                completionHandler(nil)
+            }
+        }
+        if let win = window, win.isVisible {
+            panel.beginSheetModal(for: win, completionHandler: handler)
+        } else {
+            panel.begin(completionHandler: handler)
+        }
     }
 }

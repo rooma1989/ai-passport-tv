@@ -306,6 +306,33 @@ class KidsStore:
                 return err, code
             return {"ok": True}, 200
 
+    def restriction(self, uid) -> dict:
+        """快速只读查询儿童模式限制状态（不写盘）。"""
+        key = _clean_uid(uid)
+        now = float(self.clock())
+        with self._lock:
+            entry = self._users.get(key)
+            if entry is None or not entry.get("enabled"):
+                return {"enabled": False, "limit_reached": False, "allowed_tags": set()}
+            today = self._today(now)
+            watched_sec = int(entry.get("watched_sec") or 0) if entry.get("watched_date") == today else 0
+            limit_min = int(entry.get("daily_limit_min") or 0)
+            limit_reached = bool(limit_min > 0 and watched_sec >= limit_min * 60)
+            return {
+                "enabled": True,
+                "limit_reached": limit_reached,
+                "allowed_tags": set(entry.get("allowed_tags") or ()),
+            }
+
+    def forget(self, uid) -> None:
+        """删除指定用户的儿童模式配置与限流记录。"""
+        key = _clean_uid(uid)
+        with self._lock:
+            removed = self._users.pop(key, None)
+            self._failures.pop(key, None)
+            if removed is not None:
+                self._save_locked()
+
     def status(self, uid) -> dict:
         """返回儿童模式当前状态（绝不包含盐、哈希或明文 PIN）。"""
         now = float(self.clock())
@@ -431,3 +458,72 @@ class KidsStore:
             entry["watched_date"] = self._today(now)
             self._save_locked()
             return self._status_dict(entry), 200
+
+
+def kids_allows_item(library, item: dict, allowed_tags: set[str] | None, user_tags: dict | None = None) -> bool:
+    """儿童模式启用的标签白名单过滤：allowed_tags 为 None 时不限制。"""
+    if allowed_tags is None:
+        return True
+    norm_allowed = {str(t or "").strip().casefold() for t in allowed_tags if str(t or "").strip()}
+    if not norm_allowed:
+        return False
+    if not isinstance(item, dict):
+        return False
+    candidates: list[str] = []
+
+    def _collect(val) -> None:
+        if isinstance(val, str):
+            text = val.strip()
+            if text:
+                candidates.append(text.casefold())
+        elif isinstance(val, (list, tuple, set)):
+            for x in val:
+                if isinstance(x, str) and x.strip():
+                    candidates.append(x.strip().casefold())
+
+    for field in ("genres", "tags", "category"):
+        _collect(item.get(field))
+    meta_obj = item.get("meta")
+    if isinstance(meta_obj, dict) and meta_obj.get("state") == "matched":
+        _collect(meta_obj.get("genres"))
+
+    iid = str(item.get("id") or "").strip()
+    show_id = str(item.get("show_id") or "").strip()
+    show_name = str(item.get("show") or "").strip()
+    if library is not None:
+        if not show_id and show_name and callable(getattr(library, "show_key", None)):
+            try:
+                show_id = str(library.show_key(show_name))
+            except Exception:  # noqa: BLE001
+                pass
+        meta_store = getattr(library, "meta", None)
+        if meta_store is not None:
+            meta_keys = []
+            if item.get("kind") == "episode" or (show_id and item.get("kind") == "show"):
+                if show_id:
+                    meta_keys.append(f"s{show_id}")
+            elif item.get("kind") == "show" and iid:
+                meta_keys.append(f"s{iid}")
+            elif iid:
+                meta_keys.append(f"m{iid}")
+            for mkey in meta_keys:
+                try:
+                    entry = meta_store.get(mkey)
+                except Exception:  # noqa: BLE001
+                    entry = None
+                if isinstance(entry, dict) and entry.get("state") == "matched":
+                    _collect(entry.get("genres"))
+
+    if isinstance(user_tags, dict):
+        table = user_tags.get("items") if isinstance(user_tags.get("items"), dict) else user_tags
+        for ukey in (iid, f"lib:{iid}" if iid else "", f"m{iid}" if iid else "", f"s{iid}" if iid else "",
+                     show_id, f"lib:{show_id}" if show_id else "", f"s{show_id}" if show_id else ""):
+            if not ukey:
+                continue
+            uent = table.get(ukey)
+            if isinstance(uent, dict):
+                _collect(uent.get("tags"))
+
+    if not candidates:
+        return False
+    return any(cand == tag or tag in cand for cand in candidates for tag in norm_allowed)

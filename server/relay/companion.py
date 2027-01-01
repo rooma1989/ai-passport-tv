@@ -505,39 +505,6 @@ class CompanionStore:
             self._save()
             return self._render(entry, now)
 
-    def clock_config(
-        self,
-        uid,
-        *,
-        style=None,
-        hour24=None,
-        show_seconds=None,
-        show_date=None,
-        show_now_playing=None,
-        city=None,
-    ) -> dict:
-        if style is not None and style not in VALID_CLOCK_STYLES:
-            return {"ok": False, "error": "不支持的时钟样式"}
-        with self._lock:
-            _, entry = self._entry_locked(uid)
-            clk = entry["clock"]
-            now = float(self.clock())
-            self._advance_pomodoro_locked(entry["pomodoro"], now)
-            if style is not None:
-                clk["style"] = style
-            if hour24 is not None:
-                clk["hour24"] = bool(hour24)
-            if show_seconds is not None:
-                clk["show_seconds"] = bool(show_seconds)
-            if show_date is not None:
-                clk["show_date"] = bool(show_date)
-            if show_now_playing is not None:
-                clk["show_now_playing"] = bool(show_now_playing)
-            if city is not None:
-                clk["city"] = _clean_str(city, MAX_CITY_LEN)
-            self._save()
-            return self._render(entry, now)
-
     def photoframe_action(self, uid, action, *, total=0, interval_sec=None,
                           shuffle=None, index=None) -> dict:
         if action not in VALID_PHOTOFRAME_ACTIONS:
@@ -570,35 +537,9 @@ class CompanionStore:
             self._save()
             return self._render(entry, now)
 
-    def clock_config(
-        self,
-        uid,
-        *,
-        style=None,
-        hour24=None,
-        show_seconds=None,
-        show_date=None,
-        show_now_playing=None,
-        city=None,
-    ) -> dict:
-        if style is not None and style not in VALID_CLOCK_STYLES:
-            return {"ok": False, "error": "不支持的时钟样式"}
+    def forget(self, uid) -> None:
+        """Remove a deleted user's companion entry from memory and companion.json."""
+        key = _clean_uid(uid)
         with self._lock:
-            _, entry = self._entry_locked(uid)
-            clk = entry["clock"]
-            now = float(self.clock())
-            self._advance_pomodoro_locked(entry["pomodoro"], now)
-            if style is not None:
-                clk["style"] = style
-            if hour24 is not None:
-                clk["hour24"] = bool(hour24)
-            if show_seconds is not None:
-                clk["show_seconds"] = bool(show_seconds)
-            if show_date is not None:
-                clk["show_date"] = bool(show_date)
-            if show_now_playing is not None:
-                clk["show_now_playing"] = bool(show_now_playing)
-            if city is not None:
-                clk["city"] = _clean_str(city, MAX_CITY_LEN)
-            self._save()
-            return self._render(entry, now)
+            if self._users.pop(key, None) is not None:
+                self._save()

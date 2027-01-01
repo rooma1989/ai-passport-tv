@@ -628,6 +628,30 @@ class Milestone8HttpTests(unittest.TestCase):
             self.assertEqual(hdrs_low.get("cache-control"), "no-store")
             self.assertIn("default-src 'self'", hdrs_low.get("content-security-policy", ""))
 
+            # Public tunnel header blocks /kiosk and /api/kiosk/*
+            st, _, _ = self._req("GET", "/kiosk", headers={"X-Front-Public": "1"})
+            self.assertEqual(st, 404)
+
+    def test_safe_kiosk_library_art_and_admin_export_m3u(self) -> None:
+        movies, shows = libinsights.safe_kiosk_library(self.relay, hidden_hashes=set())
+        for row in movies + shows:
+            self.assertNotIn("?t=", row.get("art") or "")
+            if row.get("art"):
+                self.assertTrue(row["art"].startswith("/tv/api/kiosk/art?kind="))
+                self.assertEqual(row.get("poster"), row["art"])
+
+        # Non-admin member cannot export clean M3U
+        member_id = self.accounts.create_user("成员", "user")
+        member_cookie = "tvs=" + self.accounts.new_session(member_id, "phone")
+        st, _, _ = self._req("GET", "/api/live/export-clean.m3u", headers={"Cookie": member_cookie})
+        self.assertEqual(st, 404)
+
+        # Kiosk forget removes host sessions
+        res = self.relay.kiosk.create("host-x", label="Party")
+        self.assertTrue(res["ok"])
+        self.relay.kiosk.forget("host-x")
+        self.assertEqual(self.relay.kiosk.list_sessions("host-x")["sessions"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 
-from . import home
+from . import home, kids as kids_mod, vault as vault_mod
 
 _NAT_RE = re.compile(r"(\d+)")
 
@@ -118,7 +118,8 @@ def _file_row(library, item: dict, name: str, entries: dict, progress: dict | No
 
 
 def browse(library, source_id: str = "", rel_dir: str = "", sort: str = "recent",
-           progress: dict | None = None) -> dict:
+           progress: dict | None = None, hidden_hashes: set[str] | None = None,
+           kids_tags: set[str] | None = None, user_tags: dict | None = None) -> dict:
     """按文件夹浏览片库索引（纯内存，不访问 WebDAV 或磁盘）。
     错误返回 {"ok": False, "error": "..."}（非法路径或未知来源），供 web.py 映射为 400/404。"""
     if source_id is None:
@@ -132,6 +133,12 @@ def browse(library, source_id: str = "", rel_dir: str = "", sort: str = "recent"
     sources = library.sources()
     entries = library.meta.all()
     all_items = library.items()
+    if hidden_hashes or kids_tags is not None:
+        all_items = [
+            it for it in all_items
+            if not vault_mod.is_library_item_hidden(library, hidden_hashes, it)
+            and kids_mod.kids_allows_item(library, it, kids_tags, user_tags=user_tags)
+        ]
     sort_mode = "name" if sort == "name" else "recent"
 
     if source_id == "":
@@ -232,12 +239,21 @@ def browse(library, source_id: str = "", rel_dir: str = "", sort: str = "recent"
     }
 
 
-def recent(library, limit: int = 40, progress: dict | None = None) -> dict:
+def recent(library, limit: int = 40, progress: dict | None = None,
+           hidden_hashes: set[str] | None = None, kids_tags: set[str] | None = None,
+           user_tags: dict | None = None) -> dict:
     """按 added 倒序返回最近加入片库的视频文件（纯内存索引）。"""
     cap = max(0, int(limit)) if isinstance(limit, int) and not isinstance(limit, bool) else 40
     source_names = {s["id"]: s.get("name") or "" for s in library.sources()}
     entries = library.meta.all()
-    ordered = sorted(library.items(), key=lambda i: (-(i.get("added") or 0), i["path"]))[:cap]
+    raw_items = library.items()
+    if hidden_hashes or kids_tags is not None:
+        raw_items = [
+            it for it in raw_items
+            if not vault_mod.is_library_item_hidden(library, hidden_hashes, it)
+            and kids_mod.kids_allows_item(library, it, kids_tags, user_tags=user_tags)
+        ]
+    ordered = sorted(raw_items, key=lambda i: (-(i.get("added") or 0), i["path"]))[:cap]
     rows = []
     for item in ordered:
         episode = item.get("kind") == "episode"

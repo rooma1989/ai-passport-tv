@@ -90,6 +90,7 @@ from .libraryfull import FullCache
 from .librarypre import PreRead
 from .librarythumb import Thumbs
 from . import libdouban, libmeta, libversions
+from .vault import is_library_item_hidden
 from .table import CAST_ID
 
 SOURCES_MAX = 12
@@ -2170,8 +2171,9 @@ class Library:
     """来源、索引、扫描、放文件和海报。data_dir 是数据目录（数据库旁边）。"""
 
     def __init__(self, data_dir: Path, log: Callable[[str], None] = print, clock=time.time, background: bool = True,
-                 opener=None):
+                 opener=None, on_new_items=None):
         self.dir = Path(data_dir)
+        self.on_new_items = on_new_items
         self.sources_path = self.dir / "library.json"
         self.index_path = self.dir / "library-index.json"
         # 管理员手动归集的（assign）：条目 id → {show, season, episode, at}；扫描时盖在自动识别的结果上，从不被盖掉。
@@ -2317,13 +2319,15 @@ class Library:
         self.log(f"片库的整集缓存{'改成了 ' + str(gb) + ' GB' if gb else '关了，已经缓存的删掉了'}")
         return {"ok": True, "full_gb": gb, "full_used": self.full.total()}
 
-    def cache_view(self) -> dict:
+    def cache_view(self, *, hidden_hashes: set[str] | None = None) -> dict:
         """离线缓存中心视图：容量、磁盘剩余和每个已缓存 / 队列中条目的详情。"""
         sources = {s["id"]: s for s in self._load_sources()}
         enriched = []
         for row in self.full.entries():
             entry = dict(row)
             item = self.item(entry["id"])
+            if hidden_hashes and is_library_item_hidden(self, hidden_hashes, item if item is not None else entry["id"]):
+                continue
             if item is not None:
                 shown = self.shown(item)
                 src = sources.get(item.get("source") or "")
@@ -2880,13 +2884,17 @@ class Library:
             return "tv"
         return "other"
 
-    def view(self, recent: dict[str, int] | None = None, recent_ver: dict[str, str] | None = None) -> dict:
+    def view(self, recent: dict[str, int] | None = None, recent_ver: dict[str, str] | None = None,
+             *, hidden_hashes: set[str] | None = None) -> dict:
         """GET /api/library：来源（没有地址）、扫描状态，电影、剧（带各集）、其他视频。有好几季的剧带 season_rows（每季
         的键、集数、资料、海报）；recent（剧的键 → 看这个页面的人最近看的是第几季）给 now_season，卡片用那一季的海报。"""
         sources = self._load_sources()
         names = {s["id"]: s.get("name") or "" for s in sources}
         counts = self._counts()
-        items = sorted(self.items(), key=lambda i: (-(i.get("added") or 0), i["path"]))
+        all_items = self.items()
+        if hidden_hashes:
+            all_items = [i for i in all_items if not is_library_item_hidden(self, hidden_hashes, i)]
+        items = sorted(all_items, key=lambda i: (-(i.get("added") or 0), i["path"]))
         more = len(items) > VIEW_MAX
         items = items[:VIEW_MAX]
         movies, videos, shows = [], [], {}
@@ -4236,6 +4244,11 @@ class Library:
                     self._warm_wanted.update(changed)
                 self._warm_wake.set()
         self.log(f"片库「{name}」扫完了：{len(items)} 个视频（新的 {fresh} 个）" + (f"，{note}" if note else ""))
+        if fresh > 0 and callable(self.on_new_items):
+            try:
+                self.on_new_items(name, fresh, len(items))
+            except Exception:  # noqa: BLE001
+                pass
         return {"ok": True, "count": len(items), "new": fresh, "added": fresh,
                 "added_titles": len(new_title_keys), "prioritized": len(prio_keys), "note": note}
 
@@ -4505,27 +4518,39 @@ class Library:
         return total
 
     def serve_file(self, handler, iid: str, raw: bool = False, warm: bool = False, pre: bool = False,
-                   thumb: bool = False) -> None:
-        """GET /api/library/file/<id>：按 Range 给文件的字节（只认 id）。raw：给中转自己的 ffmpeg 的（/api/library/raw），
+                   thumb: bool = False, head_only: bool = False) -> None:
+        """GET/HEAD /api/library/file/<id>：按 Range 给文件的字节（只认 id）。raw：给中转自己的 ffmpeg 的（/api/library/raw），
         记下给了多少字节（起播时的进度）。warm：预热自己的探测（不算「有人在放」，字节记进这一轮预热）。
         pre：预读开头的 ffmpeg（librarypre.py；不算「有人在放」，读到的存进整集缓存）。thumb：截分集封面的 ffmpeg
-        （librarythumb.py；不算「有人在放」，不存进整集缓存）。"""
+        （librarythumb.py；不算「有人在放」，不存进整集缓存）。head_only：只发响应头（含 DLNA 头），绝不读取或泵送文件体。"""
         if thumb:
             warm = pre = False
         elif pre:
             warm = False
-        elif not warm:
+        elif not warm and not head_only:
             self.pre.yield_to_playback(iid)      # 有人真放了：预读、截封面别和它抢网盘
             self.thumbs.yield_to_playback()
         item = self.item(iid)
         src = next((s for s in self._load_sources() if item and s["id"] == item["source"]), None)
         if item is None or src is None:
-            handler._not_found()
+            if head_only:
+                handler.send_response(404)
+                handler.send_header("Content-Length", "0")
+                handler.send_header("Cache-Control", "no-store")
+                handler.end_headers()
+            else:
+                handler._not_found()
             return
         if not self._files.acquire(blocking=False):
-            handler._send(503, "同时在放的太多了，过一会儿再试".encode(), "text/plain; charset=utf-8")
+            if head_only:
+                handler.send_response(503)
+                handler.send_header("Content-Length", "0")
+                handler.send_header("Cache-Control", "no-store")
+                handler.end_headers()
+            else:
+                handler._send(503, "同时在放的太多了，过一会儿再试".encode(), "text/plain; charset=utf-8")
             return
-        quiet = warm or pre or thumb
+        quiet = warm or pre or thumb or head_only
         with _LOCK:
             if not quiet:
                 self._serving += 1
@@ -4534,10 +4559,11 @@ class Library:
             tally = self._warm_tally if warm else self.pre.tally if pre else self.thumbs.tally if thumb \
                 else self._tally(iid) if raw else None
             if src["kind"] == "local":
-                self._serve_local(handler, LocalFolder(src.get("path") or ""), item, kind, None if thumb else tally)
+                self._serve_local(handler, LocalFolder(src.get("path") or ""), item, kind, None if thumb else tally,
+                                  head_only=head_only)
             else:
                 self._serve_dav(handler, self._source(src), item, kind, src.get("name") or "", tally, cached=raw,
-                                playback=raw and not quiet, pre=pre, thumb=thumb)
+                                playback=raw and not quiet, pre=pre, thumb=thumb, head_only=head_only)
         except (OSError, ValueError):
             handler.close_connection = True        # 浏览器断开（跳转、关窗口）
         finally:
@@ -4547,25 +4573,47 @@ class Library:
                     self._serving -= 1
                     self._served_at = self.clock()
 
-    def _serve_local(self, handler, folder: LocalFolder, item: dict, kind: str, tally=None) -> None:
+    def _serve_local(self, handler, folder: LocalFolder, item: dict, kind: str, tally=None,
+                     head_only: bool = False) -> None:
         path = folder.path_of(item["path"])
         if path is None:
-            handler._send(404, "文件不见了（重新扫描一下片库）".encode(), "text/plain; charset=utf-8")
+            if head_only:
+                handler.send_response(404)
+                handler.send_header("Content-Length", "0")
+                handler.send_header("Cache-Control", "no-store")
+                handler.end_headers()
+            else:
+                handler._send(404, "文件不见了（重新扫描一下片库）".encode(), "text/plain; charset=utf-8")
             return
+        dlna_hdrs = {
+            "contentFeatures.dlna.org": "DLNA.ORG_OP=01;DLNA.ORG_CI=0",
+            "transferMode.dlna.org": "Streaming",
+        }
         with open(path, "rb") as handle:
             size = os.fstat(handle.fileno()).st_size
             wanted = parse_range(handler.headers.get("Range"), size)
             if wanted == "bad":
-                handler._send(416, b"", "text/plain; charset=utf-8", {"Content-Range": f"bytes */{size}"})
+                if head_only:
+                    handler.send_response(416)
+                    handler.send_header("Content-Range", f"bytes */{size}")
+                    handler.send_header("Content-Length", "0")
+                    handler.end_headers()
+                else:
+                    handler._send(416, b"", "text/plain; charset=utf-8", {"Content-Range": f"bytes */{size}"})
                 return
             if wanted is None:
-                self._send_head(handler, 200, kind, size)
-                self._pump(handler, handle.read, size, tally)
+                self._send_head(handler, 200, kind, size, dlna_hdrs if head_only else None)
+                if not head_only:
+                    self._pump(handler, handle.read, size, tally)
                 return
             start, end = wanted
-            handle.seek(start)
-            self._send_head(handler, 206, kind, end - start + 1, {"Content-Range": f"bytes {start}-{end}/{size}"})
-            self._pump(handler, handle.read, end - start + 1, tally)
+            extra = {"Content-Range": f"bytes {start}-{end}/{size}"}
+            if head_only:
+                extra.update(dlna_hdrs)
+            self._send_head(handler, 206, kind, end - start + 1, extra)
+            if not head_only:
+                handle.seek(start)
+                self._pump(handler, handle.read, end - start + 1, tally)
 
     def _note_failed(self, item: dict, name: str, reason: str) -> None:
         self.log(f"片库「{name}」放不了一个文件：{reason}")
@@ -4600,7 +4648,7 @@ class Library:
             handler._send(502, reason.encode(), "text/plain; charset=utf-8")
             return None
 
-    def _relay(self, handler, upstream, kind: str, tally=None, tee=None) -> None:
+    def _relay(self, handler, upstream, kind: str, tally=None, tee=None, head_only: bool = False) -> None:
         """把网盘的回答原样转给请求的人：状态（206 / 200）、Content-Range、Content-Length，边读边发。"""
         try:
             status = getattr(upstream, "status", None) or upstream.getcode()
@@ -4611,22 +4659,45 @@ class Library:
             extra = {}
             if status == 206 and upstream.headers.get("Content-Range"):
                 extra["Content-Range"] = upstream.headers["Content-Range"]
+            if head_only:
+                extra["contentFeatures.dlna.org"] = "DLNA.ORG_OP=01;DLNA.ORG_CI=0"
+                extra["transferMode.dlna.org"] = "Streaming"
             expected = int(length) if length and length.isdigit() else None
             self._send_head(handler, 206 if status == 206 else 200, kind, expected, extra)
-            read = getattr(upstream, "read1", None) or upstream.read
-            self._pump(handler, read, expected, tally, tee)
+            if not head_only:
+                read = getattr(upstream, "read1", None) or upstream.read
+                self._pump(handler, read, expected, tally, tee)
         finally:
             upstream.close()
 
     def _serve_dav(self, handler, dav: WebDav, item: dict, kind: str, name: str, tally=None,
-                   cached: bool = False, playback: bool = False, pre: bool = False, thumb: bool = False) -> None:
-        """网盘的文件：Range 带给上游，上游的状态、Content-Range、Content-Length 原样回。cached：给 ffmpeg 的
-        （raw），先看索引缓存（_serve_cached）。playback：放片子的 ffmpeg 读的（不是预热的探测），整集缓存开着时
-        走 _serve_full。pre：预读开头的 ffmpeg，走 _serve_pre。thumb：截分集封面的 ffmpeg，也走 _serve_pre（整集缓存
-        关着时也是），只是一小段一小段读、不存进整集缓存。"""
+                   cached: bool = False, playback: bool = False, pre: bool = False, thumb: bool = False,
+                   head_only: bool = False) -> None:
+        """网盘的文件：Range 带给上游，上游的状态、Content-Range、Content-Length 原样回。head_only 时仅凭索引大小
+        返回响应头（含 DLNA 头），绝不访问上游或读取响应体。"""
         wanted = (handler.headers.get("Range") or "").strip()
         wanted = wanted if _RANGE.match(wanted) and wanted != "bytes=-" else None
         size = int(item.get("size") or 0)
+        if head_only:
+            extra = {
+                "contentFeatures.dlna.org": "DLNA.ORG_OP=01;DLNA.ORG_CI=0",
+                "transferMode.dlna.org": "Streaming",
+            }
+            if size > 0 and wanted:
+                span = parse_range(wanted, size)
+                if span == "bad":
+                    handler.send_response(416)
+                    handler.send_header("Content-Range", f"bytes */{size}")
+                    handler.send_header("Content-Length", "0")
+                    handler.end_headers()
+                    return
+                if isinstance(span, tuple):
+                    start, end = span
+                    extra["Content-Range"] = f"bytes {start}-{end}/{size}"
+                    self._send_head(handler, 206, kind, end - start + 1, extra)
+                    return
+            self._send_head(handler, 200, kind, size if size > 0 else None, extra)
+            return
         span = parse_range(wanted, size) if cached and wanted and size > 0 else None
         if thumb and isinstance(span, tuple):
             self._serve_pre(handler, dav, item, kind, name, tally, *span, job=self.thumbs, piece=THUMB_PIECE,
@@ -5755,12 +5826,14 @@ class Library:
             "subtitles": subtitle_tracks(item, media),
         }
 
-    def duplicates(self, is_admin: bool = False) -> dict:
+    def duplicates(self, is_admin: bool = False, *, hidden_hashes: set[str] | None = None) -> dict:
         """GET /api/library/duplicates：按片名/豆瓣TMDB/剧集季集/大小+标题检测重复文件并推荐保留质量最高的一份。"""
         sources = {s["id"]: s for s in self._load_sources()}
         meta_entries = self.meta.all()
         buckets: dict[tuple, list[dict]] = {}
         for item in self.items():
+            if hidden_hashes and is_library_item_hidden(self, hidden_hashes, item):
+                continue
             kind = item.get("kind")
             key: tuple | None = None
             if kind == "movie":
@@ -6513,6 +6586,25 @@ def _recent_seasons(relay, library: Library, user: int) -> tuple[dict[str, int],
     return found, versions
 
 
+def _hidden_hashes_for(handler, relay, caller) -> set[str]:
+    vault = getattr(relay, "vault", None)
+    if vault is None or caller is None:
+        return set()
+    all_fn = getattr(vault, "all_hidden_hashes", None)
+    if not callable(all_fn):
+        return set()
+    uid = ""
+    if getattr(relay, "tenant", False) and caller.user is not None:
+        uid = str(caller.user)
+    elif not getattr(relay, "tenant", False):
+        uid = "local"
+    sid = handler._session_id() if hasattr(handler, "_session_id") else ""
+    try:
+        return all_fn(exclude_unlocked_for=(uid, sid) if uid else None)
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def get(handler, relay, caller, path: str) -> bool:
     """GET /api/library、/api/library/history、/api/library/file/<id>、/api/library/art/<id>、/api/library/thumb/<id>（分集
     封面）：只给登录的家里人（访客、没登录、云端 404）。"""
@@ -6522,9 +6614,10 @@ def get(handler, relay, caller, path: str) -> bool:
     if library is None or caller is None or caller.guest or caller.user is None:
         handler._not_found()
         return True
+    hidden = _hidden_hashes_for(handler, relay, caller)
     if path == "/api/library":
         fresh = handler._query().get("open") == "1" and library.freshen()
-        answer = library.view(*_recent_seasons(relay, library, caller.user))
+        answer = library.view(*_recent_seasons(relay, library, caller.user), hidden_hashes=hidden)
         if fresh:
             # 后台线程可能刚把它从队里取走、还没标「正在扫」：照样告诉页面「排上了」，页面才会接着刷新。
             answer["scan"]["queued"] = max(1, answer["scan"].get("queued") or 0)
@@ -6535,16 +6628,19 @@ def get(handler, relay, caller, path: str) -> bool:
         handler._json(answer)
         return True
     if path == "/api/library/history":
-        handler._json(history(relay, caller))
+        handler._json(history(relay, caller, hidden_hashes=hidden))
         return True
     if path == "/api/library/cache":
-        handler._json(library.cache_view())
+        handler._json(library.cache_view(hidden_hashes=hidden))
         return True
     if path == "/api/library/duplicates":
-        handler._json(library.duplicates(is_admin=(caller.role == "admin")))
+        handler._json(library.duplicates(is_admin=(caller.role == "admin"), hidden_hashes=hidden))
         return True
     match = _DETAILS.match(path)
     if match:
+        if hidden and is_library_item_hidden(library, hidden, match.group(1)):
+            handler._json({"ok": False, "error": "没有这个视频"}, 404)
+            return True
         detail = wired(relay).details_view(match.group(1))
         if detail is None:
             handler._json({"ok": False, "error": "没有这个视频"}, 404)
@@ -6554,10 +6650,16 @@ def get(handler, relay, caller, path: str) -> bool:
     match = _CHAPTERS.match(path)
     if match:
         iid = match.group(1)
+        if hidden and is_library_item_hidden(library, hidden, iid):
+            handler._not_found()
+            return True
         handler._json({"ok": True, "id": iid, "chapters": wired(relay).chapters(iid)})
         return True
     match = _PREVIEW.match(path)
     if match:
+        if hidden and is_library_item_hidden(library, hidden, match.group(1)):
+            handler._not_found()
+            return True
         wired(relay).serve_preview(handler, match.group(1), handler._query().get("t"))
         return True
     match = _CUSTOM_ART.match(path)
@@ -6566,18 +6668,36 @@ def get(handler, relay, caller, path: str) -> bool:
         return True
     match = _FILE.match(path)
     if match:
+        if hidden and is_library_item_hidden(library, hidden, match.group(1)):
+            handler._not_found()
+            return True
+        if relay.kids is not None:
+            uid = str(caller.user) if getattr(relay, "tenant", False) else "local"
+            kr = relay.kids.restriction(uid)
+            if kr["enabled"] and kr["limit_reached"]:
+                handler._json({"ok": False, "error": "今日观影时长已达上限"}, 403)
+                return True
         library.serve_file(handler, match.group(1))
         return True
     match = _ART.match(path)
     if match:
+        if hidden and is_library_item_hidden(library, hidden, match.group(1)):
+            handler._not_found()
+            return True
         library.serve_art(handler, match.group(1))
         return True
     match = _EP_THUMB.match(path)
     if match:
+        if hidden and is_library_item_hidden(library, hidden, match.group(1)):
+            handler._not_found()
+            return True
         library.thumbs.serve(handler, match.group(1))
         return True
     match = _META_ART.match(path)
     if match:
+        if hidden and is_library_item_hidden(library, hidden, match.group(1)):
+            handler._not_found()
+            return True
         library.serve_meta_art(handler, match.group(1))
         return True
     if path.startswith("/api/library/douban") and libdouban.get(handler, library, caller, path):
@@ -6585,6 +6705,9 @@ def get(handler, relay, caller, path: str) -> bool:
         return True
     match = _SUBS.match(path)
     if match:
+        if hidden and is_library_item_hidden(library, hidden, match.group(1)):
+            handler._not_found()
+            return True
         after = handler._query().get("after")
         try:
             after = float(after) if after is not None else None
@@ -6675,7 +6798,7 @@ def home_rows(relay, caller) -> list[dict]:
 
 # ---------------------------------------------------------------- 片库的播放历史
 
-def history(relay, caller) -> dict:
+def history(relay, caller, *, hidden_hashes: set[str] | None = None) -> dict:
     """GET /api/library/history：这个人在片库里看过的（pc-progress.json 的 lib:<id>：电脑上、小电视上看的都记在那里），
     最近的在前，一集一行（「继续观看」一部剧只留最近的那一集，这里不合并）。条目不在片库里了的不显示，记录留着（重新
     扫描回来了照旧）。每行：id、kind（movie / episode / video）、name（剧名或片名，对上豆瓣的用豆瓣的，shown）；
@@ -6692,6 +6815,8 @@ def history(relay, caller) -> dict:
     for key, rec in store.rows(caller.user):
         item = library.item(key[4:]) if key.startswith("lib:") else None
         if item is None:
+            continue
+        if hidden_hashes and is_library_item_hidden(library, hidden_hashes, item):
             continue
         position, duration = float(rec.get("position") or 0), float(rec.get("duration") or 0)
         done = item["id"] in (rec.get("done") or [])
@@ -6756,7 +6881,11 @@ def attach(relay, start: bool = True) -> Library | None:
     """自建 / 电脑客户端：挂在 relay.library 上，开定时扫描。云端不建。"""
     if relay.selfhost is None or relay.accounts is None:
         return None
-    library = Library(Path(relay.accounts.path).parent, log=lambda message: relay.log(message))
+    library = Library(
+        Path(relay.accounts.path).parent,
+        log=lambda message: relay.log(message),
+        on_new_items=getattr(relay, "_on_library_new_items", None),
+    )
     library.tmdb.proxy = lambda: _proxy(relay)
     relay.library = library
     wired(relay)

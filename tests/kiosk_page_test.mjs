@@ -80,10 +80,13 @@ assert.equal(
 assert.equal(esc(null), "");
 assert.equal(esc(undefined), "");
 
-// safeImageUrl() rejects dangerous schemes
-assert.equal(safeImageUrl("https://example.com/poster.jpg"), "https://example.com/poster.jpg");
-assert.equal(safeImageUrl("http://192.168.1.2:8080/p.png"), "http://192.168.1.2:8080/p.png");
+// safeImageUrl() rejects external origins (CSP) and dangerous schemes, allows same-origin /tv/ & kiosk art with token
+assert.equal(safeImageUrl("https://example.com/poster.jpg"), "");
+assert.equal(safeImageUrl("http://192.168.1.2:8080/p.png"), "");
 assert.equal(safeImageUrl("/tv/icon-180.png"), "/tv/icon-180.png");
+assert.equal(safeImageUrl("api/kiosk/art?id=42", "tok 1"), "api/kiosk/art?id=42&t=tok%201");
+assert.equal(safeImageUrl("/tv/api/kiosk/art?id=42", "tok1"), "/tv/api/kiosk/art?id=42&t=tok1");
+assert.equal(safeImageUrl("api/kiosk/art?id=42&t=keep", "tok1"), "api/kiosk/art?id=42&t=keep");
 assert.equal(safeImageUrl("//evil.example/a.png"), "");
 assert.equal(safeImageUrl("javascript:alert(1)"), "");
 assert.equal(safeImageUrl("data:image/svg+xml,<svg onload=alert(1)>"), "");
@@ -106,18 +109,23 @@ assert.equal(computeRemainingSeconds({ expires_in: 120 }, 1000), 120);
 assert.equal(computeRemainingSeconds({ session: { expires_at: 1100 } }, 1000 * 1000), 100);
 assert.equal(computeRemainingSeconds({ expires_at: "2026-01-01T00:01:00Z" }, Date.parse("2026-01-01T00:00:00Z")), 60);
 
-// normalizeCatalog() handles grouped + flat payloads and sanitizes image URLs
+// normalizeCatalog() handles grouped + flat payloads, reads raw.art, and sanitizes image URLs
 const catalog = normalizeCatalog({
   label: "周五观影夜",
-  movies: [{ title: "流浪地球2", key: "m1", year: 2023, poster: "javascript:alert(1)" }],
-  shows: [{ name: "三体", id: "s1", episodes: 30 }],
+  movies: [
+    { title: "流浪地球2", key: "m1", year: 2023, poster: "javascript:alert(1)" },
+    { title: "星际穿越", key: "m2", year: 2014, art: "api/kiosk/art?id=m2" },
+  ],
+  shows: [{ name: "三体", id: "s1", episodes: 30, art: "/tv/api/kiosk/art?id=s1" }],
   channels: [{ name: "CCTV-5", channel_id: "c5", group: "体育" }],
   requests: [{ title: "三体", kind: "show", key: "s1", guest_name: "阿明", ts: 1700000000 }],
-});
+}, "tok123");
 assert.equal(catalog.label, "周五观影夜");
-assert.equal(catalog.movies.length, 1);
+assert.equal(catalog.movies.length, 2);
 assert.equal(catalog.movies[0].img, "");
+assert.equal(catalog.movies[1].img, "api/kiosk/art?id=m2&t=tok123");
 assert.equal(catalog.shows.length, 1);
+assert.equal(catalog.shows[0].img, "/tv/api/kiosk/art?id=s1&t=tok123");
 assert.equal(catalog.live.length, 1);
 assert.equal(catalog.requests.length, 1);
 assert.equal(catalog.requests[0].guest_name, "阿明");

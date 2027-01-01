@@ -16,7 +16,7 @@ import re
 import time
 import urllib.parse
 
-from . import home, libmeta
+from . import home, libmeta, vault as vault_mod
 
 PATH = "/api/stats/watch"
 ALLOWED_DAYS = (0, 7, 30, 90, 365)
@@ -209,7 +209,14 @@ def _matched_meta(library, item: dict) -> dict:
 
 # ---------------------------------------------------------------- 统计聚合
 
-def stats(relay, caller, days: int = DEFAULT_DAYS, month: str = "") -> dict:
+def stats(
+    relay,
+    caller,
+    days: int = DEFAULT_DAYS,
+    month: str = "",
+    *,
+    hidden_hashes: set[str] | None = None,
+) -> dict:
     n_days = days if days in ALLOWED_DAYS else DEFAULT_DAYS
     month_norm = _parse_month(month)
     clock = getattr(relay, "clock", time.time)
@@ -298,6 +305,8 @@ def stats(relay, caller, days: int = DEFAULT_DAYS, month: str = "") -> dict:
                     found = library.item(iid)
                 except Exception:  # noqa: BLE001
                     found = None
+                if hidden_hashes and vault_mod.is_library_item_hidden(library, hidden_hashes, found if isinstance(found, dict) else key):
+                    continue
                 if isinstance(found, dict):
                     if dur <= 0:
                         media = found.get("media") if isinstance(found.get("media"), dict) else {}
@@ -321,6 +330,8 @@ def stats(relay, caller, days: int = DEFAULT_DAYS, month: str = "") -> dict:
                     for a_name in meta.get("actors") or []:
                         if isinstance(a_name, str) and a_name.strip():
                             people_counter[(a_name.strip(), "演员")] += 1
+            elif hidden_hashes and vault_mod.is_library_item_hidden(library, hidden_hashes, {"key": key, "title": title}):
+                continue
 
             is_done = home.finished(pos, dur, item_done)
             sec = bucket_watch_seconds(pos, dur, done=is_done)
@@ -363,6 +374,9 @@ def stats(relay, caller, days: int = DEFAULT_DAYS, month: str = "") -> dict:
             if site not in PLATFORM_LABELS or site == "other":
                 site = "other"
             title = str(rec.get("title") or "").strip()
+            rec_id = str(rec.get("id") or "")
+            if hidden_hashes and vault_mod.is_library_item_hidden(None, hidden_hashes, {"key": rec_id, "title": title}):
+                continue
             norm_u = _norm_url(str(rec.get("url") or ""))
             norm_t = _norm_title(title)
             if (norm_u and norm_u in seen_urls) or (norm_t and (site, norm_t) in seen_site_titles):

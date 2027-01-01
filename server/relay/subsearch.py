@@ -133,17 +133,30 @@ def _read_body(handler, limit: int = BODY_LIMIT) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _is_public_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+def _is_blocked_ip(addr: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(addr, str):
+        if "%" in addr:
+            return True
+        try:
+            addr = ipaddress.ip_address(addr)
+        except ValueError:
+            return True
     if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-        addr = addr.ipv4_mapped
-    return not (
+        return _is_blocked_ip(addr.ipv4_mapped)
+    if (
         addr.is_loopback
         or addr.is_private
         or addr.is_link_local
         or addr.is_multicast
         or addr.is_reserved
         or addr.is_unspecified
-    )
+    ):
+        return True
+    return not bool(addr.is_global)
+
+
+def _is_public_ip(addr: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return not _is_blocked_ip(addr)
 
 
 def _is_safe_download_url(url: str) -> bool:
@@ -159,7 +172,7 @@ def _is_safe_download_url(url: str) -> bool:
     if parsed.username is not None or parsed.password is not None:
         return False
     host = (parsed.hostname or "").strip().rstrip(".").lower()
-    if not host:
+    if not host or "%" in host:
         return False
     if host in _LOCAL_HOSTNAMES or host.endswith(".localhost") or host.endswith(".local") or host.endswith(".internal"):
         return False
@@ -173,14 +186,14 @@ def _is_safe_download_url(url: str) -> bool:
         addr = ipaddress.ip_address(host)
     except ValueError:
         return True
-    return _is_public_ip(addr)
+    return not _is_blocked_ip(addr)
 
 
 def _host_resolves_public(url: str) -> bool:
     """在线下载前检查 DNS 解析结果均不是内网/回环/保留地址。"""
     parsed = urllib.parse.urlsplit(url)
     host = (parsed.hostname or "").strip()
-    if not host:
+    if not host or "%" in host:
         return False
     try:
         ipaddress.ip_address(host)
@@ -197,11 +210,8 @@ def _host_resolves_public(url: str) -> bool:
         sockaddr = info[4]
         if not sockaddr:
             continue
-        try:
-            addr = ipaddress.ip_address(sockaddr[0])
-        except ValueError:
-            return False
-        if not _is_public_ip(addr):
+        ip_str = str(sockaddr[0])
+        if _is_blocked_ip(ip_str):
             return False
     return True
 
@@ -234,6 +244,10 @@ def _default_fetch_json(relay, method: str, url: str, headers: dict, body: bytes
     cur_method = method
     cur_body = body
     for _ in range(MAX_REDIRECTS + 1):
+        if not _is_safe_download_url(cur_url):
+            raise ValueError("不安全的请求地址")
+        if not _host_resolves_public(cur_url):
+            raise ValueError("请求地址解析到受限网络")
         req = urllib.request.Request(cur_url, data=cur_body, headers=headers, method=cur_method)
         try:
             with opener.open(req, timeout=TIMEOUT_S) as resp:
@@ -246,6 +260,8 @@ def _default_fetch_json(relay, method: str, url: str, headers: dict, body: bytes
                 nxt = urllib.parse.urljoin(cur_url, loc)
                 if not _is_safe_download_url(nxt):
                     raise ValueError("不安全的跳转地址") from None
+                if not _host_resolves_public(nxt):
+                    raise ValueError("跳转地址解析到受限网络") from None
                 if err.code in (301, 302, 303) and cur_method != "GET":
                     cur_method = "GET"
                     cur_body = None
@@ -262,7 +278,7 @@ def _default_download_bytes(relay, url: str) -> bytes:
     for _ in range(MAX_REDIRECTS + 1):
         if not _is_safe_download_url(cur_url):
             raise ValueError("不安全的下载地址")
-        if not proxy and not _host_resolves_public(cur_url):
+        if not _host_resolves_public(cur_url):
             raise ValueError("下载地址解析到受限网络")
         req = urllib.request.Request(cur_url, headers={"User-Agent": UA}, method="GET")
         try:

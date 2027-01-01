@@ -29,6 +29,11 @@ MAX_DURATION_MIN = 240
 MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
 MAX_RECORDINGS = 48
 CHUNK_SIZE = 65536
+MIN_RUNTIME_FREE_BYTES = 512 * 1024 * 1024  # 512 MB safety stop
+MAX_FILE_BYTES_FLOOR = 1024 * 1024 * 1024   # 1 GB
+MAX_FILE_BYTES_CEIL = 16 * 1024 * 1024 * 1024  # 16 GB
+WATCH_POLL_S = 5.0
+WATCH_GRACE_S = 60.0
 
 _REC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -165,6 +170,7 @@ class DvrManager:
         clock=time.time,
         disk_free_fn=None,
         spawner=None,
+        on_done=None,
     ):
         self.state_dir = Path(state_dir)
         self.dvr_dir = self.state_dir / "dvr"
@@ -173,6 +179,7 @@ class DvrManager:
         self.clock = clock
         self.disk_free_fn = disk_free_fn
         self.spawner = spawner
+        self.on_done = on_done
         self._lock = threading.RLock()
         self._items: dict[str, dict] = {}
         self._procs: dict[str, object] = {}
@@ -281,13 +288,17 @@ class DvrManager:
         _atomic_write_json(self.index_path, {"version": 1, "items": list(self._items.values())})
 
     def _prune_locked(self) -> None:
-        finished = [item for item in self._items.values() if item["status"] != _ACTIVE_STATUS]
-        if len(finished) <= MAX_RECORDINGS:
-            return
-        finished.sort(key=lambda e: (float(e.get("ended_at") or e.get("started_at") or 0.0), e["id"]))
-        for entry in finished[: len(finished) - MAX_RECORDINGS]:
-            self._items.pop(entry["id"], None)
-            self._unlink_file(entry["file"])
+        by_owner: dict[str, list[dict]] = {}
+        for item in self._items.values():
+            if item["status"] != _ACTIVE_STATUS:
+                by_owner.setdefault(item["uid"], []).append(item)
+        for finished in by_owner.values():
+            if len(finished) <= MAX_RECORDINGS:
+                continue
+            finished.sort(key=lambda e: (float(e.get("ended_at") or e.get("started_at") or 0.0), e["id"]))
+            for entry in finished[: len(finished) - MAX_RECORDINGS]:
+                self._items.pop(entry["id"], None)
+                self._unlink_file(entry["file"])
 
     def _active_count_locked(self) -> int:
         return sum(1 for item in self._items.values() if item["status"] == _ACTIVE_STATUS)
@@ -312,29 +323,65 @@ class DvrManager:
             view["error"] = item["error"]
         return view
 
-    def _finalize_locked(self, rec_id: str, rc: int | None, *, forced_stop: bool = False) -> None:
+    def _finalize_locked(self, rec_id: str, rc: int | None, *, forced_stop: bool = False,
+                         error: str | None = None) -> dict | None:
         self._procs.pop(rec_id, None)
         stop_req = rec_id in self._stop_requested or forced_stop
         self._stop_requested.discard(rec_id)
         item = self._items.get(rec_id)
         if item is None:
-            return
+            return None
         if item["status"] != _ACTIVE_STATUS:
-            return
+            return None
         item["size"] = self._file_size_and_chmod(item["file"], fix_mode=True)
         item["ended_at"] = float(self.clock())
         if stop_req:
             item["status"] = "stopped"
+            if error:
+                item["error"] = _clean_text(error, 120)
         elif rc == 0:
             item["status"] = "done"
         else:
             item["status"] = "error"
-            item["error"] = "录制进程异常退出"
+            item["error"] = _clean_text(error or "录制进程异常退出", 120)
+        done_copy = dict(item) if item["status"] == "done" else None
         self._prune_locked()
         self._save_locked()
+        return done_copy
 
-    def _watch_proc(self, rec_id: str, proc, out_path: Path) -> None:
-        rc = _wait_proc(proc)
+    def _watch_proc(self, rec_id: str, proc, out_path: Path, duration_min: int = 60) -> None:
+        deadline = time.monotonic() + duration_min * 60 + WATCH_GRACE_S
+        rc: int | None = None
+        stop_reason: str | None = None
+        while True:
+            try:
+                rc = proc.poll()
+            except Exception:  # noqa: BLE001
+                rc = None
+            if rc is not None:
+                break
+            if time.monotonic() >= deadline:
+                stop_reason = "录制超时，已自动停止"
+                rc = _terminate_proc(proc)
+                break
+            if self._disk_free() < MIN_RUNTIME_FREE_BYTES:
+                stop_reason = "磁盘剩余空间不足，已自动停止"
+                rc = _terminate_proc(proc)
+                break
+            remaining = max(0.05, min(WATCH_POLL_S, deadline - time.monotonic()))
+            try:
+                rc = proc.wait(timeout=remaining)
+                break
+            except TypeError:
+                rc = _wait_proc(proc)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+            except Exception:  # noqa: BLE001
+                rc = None
+                break
+
+        done_item: dict | None = None
         with self._lock:
             if rec_id not in self._items:
                 self._procs.pop(rec_id, None)
@@ -344,7 +391,17 @@ class DvrManager:
                 except OSError:
                     pass
                 return
-            self._finalize_locked(rec_id, rc)
+            done_item = self._finalize_locked(
+                rec_id,
+                rc,
+                forced_stop=stop_reason is not None,
+                error=stop_reason,
+            )
+        if done_item is not None and self.on_done is not None:
+            try:
+                self.on_done(done_item)
+            except Exception:  # noqa: BLE001
+                pass
 
     def start(
         self,
@@ -355,6 +412,7 @@ class DvrManager:
         stream_url,
         title: str = "",
         duration_min=60,
+        user_agent: str = "",
     ) -> tuple[dict, int]:
         """启动一路直播录制，返回 (json_dict, http_status)。"""
         cid = _clean_text(channel_id, 80)
@@ -368,7 +426,8 @@ class DvrManager:
             return {"ok": False, "error": f"录制时长须在 {MIN_DURATION_MIN} 到 {MAX_DURATION_MIN} 分钟之间"}, 400
 
         self._ensure_dir()
-        if self._disk_free() < MIN_FREE_BYTES:
+        free_bytes = self._disk_free()
+        if free_bytes < MIN_FREE_BYTES:
             return {"ok": False, "error": "磁盘可用空间不足 2 GB，无法开始录制"}, 507
 
         if self.spawner is None:
@@ -384,14 +443,23 @@ class DvrManager:
         rec_id = secrets.token_urlsafe(12)
         filename = f"{rec_id}.mp4"
         out_path = self.dvr_dir / filename
+        max_file_bytes = max(MAX_FILE_BYTES_FLOOR, min(MAX_FILE_BYTES_CEIL, free_bytes - MAX_FILE_BYTES_FLOOR))
         cmd = [
             exe, "-y", "-hide_banner", "-loglevel", "error",
+            "-protocol_whitelist", "http,https,tls,tcp,crypto,httpproxy",
+            "-rw_timeout", "15000000",
+        ]
+        ua = _CTRL_RE.sub("", user_agent).strip() if isinstance(user_agent, str) else ""
+        if ua:
+            cmd.extend(["-user_agent", ua])
+        cmd.extend([
             "-i", clean_url,
             "-t", str(dur * 60),
+            "-fs", str(max_file_bytes),
             "-c", "copy",
             "-movflags", "+faststart",
             str(out_path),
-        ]
+        ])
 
         now = float(self.clock())
         item = {
@@ -439,7 +507,7 @@ class DvrManager:
 
         watcher = threading.Thread(
             target=self._watch_proc,
-            args=(rec_id, proc, out_path),
+            args=(rec_id, proc, out_path, dur),
             name=f"dvr-{rec_id[:8]}",
             daemon=True,
         )
@@ -585,6 +653,36 @@ class DvrManager:
             except (BrokenPipeError, ConnectionResetError):
                 handler.close_connection = True
         return True
+
+    def forget(self, uid) -> None:
+        """删除用户：停止该用户的活跃录制并清除全部录制记录与文件。"""
+        owner = _clean_uid(uid)
+        with self._lock:
+            mine = [(rec_id, item) for rec_id, item in self._items.items() if item["uid"] == owner]
+            if not mine:
+                return
+            procs = []
+            for rec_id, item in mine:
+                if item["status"] == _ACTIVE_STATUS or rec_id in self._procs:
+                    self._stop_requested.add(rec_id)
+                    proc = self._procs.get(rec_id)
+                    if proc is not None:
+                        procs.append(proc)
+
+        for proc in procs:
+            _terminate_proc(proc)
+
+        with self._lock:
+            removed = False
+            for rec_id, _item in mine:
+                entry = self._items.pop(rec_id, None)
+                self._procs.pop(rec_id, None)
+                self._stop_requested.discard(rec_id)
+                if entry is not None:
+                    self._unlink_file(entry["file"])
+                    removed = True
+            if removed:
+                self._save_locked()
 
     def stop_all(self) -> None:
         """优雅终止全部活跃录制进程（用于服务关闭或测试清理）。"""

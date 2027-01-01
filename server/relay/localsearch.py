@@ -23,7 +23,7 @@ import os
 import re
 import unicodedata
 
-from . import epg, home, pinyin
+from . import epg, home, kids as kids_mod, pinyin, vault as vault_mod
 from .state import is_fav
 from .tenants import Caller, NotFound
 
@@ -182,7 +182,14 @@ def _programmes(relay, query: Query, rows, now: float) -> list[tuple[int, int, d
 
 # ---- 片库 ----
 
-def _library(relay, query: Query) -> list[tuple[int, int, dict]]:
+def _library(
+    relay,
+    query: Query,
+    *,
+    hidden_hashes: set[str] | None = None,
+    kids_tags: set[str] | None = None,
+    user_tags: dict | None = None,
+) -> list[tuple[int, int, dict]]:
     library = getattr(relay, "library", None)
     if library is None:
         return []
@@ -191,6 +198,10 @@ def _library(relay, query: Query) -> list[tuple[int, int, dict]]:
     entries = library.meta.all()
     groups: dict[str, dict] = {}
     for item in library.items():
+        if hidden_hashes and vault_mod.is_library_item_hidden(library, hidden_hashes, item):
+            continue
+        if kids_tags is not None and not kids_mod.kids_allows_item(library, item, kids_tags, user_tags=user_tags):
+            continue
         key = library.meta_key(item)
         group = groups.get(key)
         if group is None:
@@ -270,7 +281,15 @@ def _subscriptions(relay, caller: Caller, query: Query) -> tuple[list, list]:
 
 # ---- 接口 ----
 
-def search(relay, caller: Caller, q) -> dict:
+def search(
+    relay,
+    caller: Caller,
+    q,
+    *,
+    hidden_hashes: set[str] | None = None,
+    kids_tags: set[str] | None = None,
+    user_tags: dict | None = None,
+) -> dict:
     """GET /api/search/local?q=：{ok, q, sections: [{id, title, items}]}；没有结果的段不给，段按最像的那条排。"""
     text = clean_query(q)
     query = Query(text)
@@ -283,7 +302,13 @@ def search(relay, caller: Caller, q) -> dict:
     found = {"live": _live(relay, query, rows, guide_on, now), "epg": _programmes(relay, query, rows, now)}
     if _is_family(relay, caller):
         if getattr(relay, "library", None) is not None:
-            found["library"] = _library(relay, query)
+            found["library"] = _library(
+                relay,
+                query,
+                hidden_hashes=hidden_hashes,
+                kids_tags=kids_tags,
+                user_tags=user_tags,
+            )
         found["series"], found["up"] = _subscriptions(relay, caller, query)
     sections = []
     for rank, (sid, title) in enumerate(SECTIONS):

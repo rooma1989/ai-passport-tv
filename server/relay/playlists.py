@@ -28,6 +28,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from . import vault as vault_mod
+
 PREFIX = "/api/playlists"
 MAX_PLAYLISTS = 50
 MAX_ITEMS = 200
@@ -62,13 +64,22 @@ def _sha256_hex(text: str) -> str:
 
 
 def _all_vault_hidden_hashes(relay) -> set[str]:
-    """读取全部隐私保险箱文件中的隐藏条目 SHA-256 哈希（含未解锁保险箱）。
+    """读取全部隐私保险箱文件中的隐藏条目展开 SHA-256 哈希（含未解锁保险箱）。
 
     不解锁任何保险箱，也不暴露明文 key、标题或所属成员。
     """
     vault = getattr(relay, "vault", None)
     if vault is None:
         return set()
+    all_fn = getattr(vault, "all_hidden_hashes", None)
+    if callable(all_fn):
+        try:
+            got = all_fn()
+            if isinstance(got, set):
+                return got
+            return {str(h) for h in (got or ()) if isinstance(h, str)}
+        except Exception:  # noqa: BLE001
+            pass
     vault_dir = getattr(vault, "root", None)
     if vault_dir is None:
         return set()
@@ -97,9 +108,7 @@ def _all_vault_hidden_hashes(relay) -> set[str]:
         for it in raw_items:
             if not isinstance(it, dict):
                 continue
-            key = str(it.get("key") or "").strip()
-            if key:
-                out.add(_sha256_hex(key))
+            out.update(vault_mod.expand_item_hashes(it.get("key") or "", it.get("title") or ""))
     return out
 
 
@@ -599,14 +608,23 @@ class Playlists:
                         continue
                     raw_items = pl.get("items") if isinstance(pl.get("items"), list) else []
                     safe_items: list[dict] = []
+                    library = getattr(self.relay, "library", None)
                     for it in raw_items:
                         if not isinstance(it, dict):
                             continue
                         key = str(it.get("key") or "").strip()
                         if not key:
                             continue
-                        if hidden_set and _sha256_hex(key) in hidden_set:
-                            continue
+                        if hidden_set:
+                            if vault_mod.is_library_item_hidden(library, hidden_set, key):
+                                continue
+                            it_title = str(it.get("title") or "").strip()
+                            if it_title and vault_mod.is_library_item_hidden(None, hidden_set, {"title": it_title}):
+                                continue
+                            play_obj = it.get("play") if isinstance(it.get("play"), dict) else {}
+                            play_id = str(play_obj.get("id") or "").strip()
+                            if play_id and vault_mod.is_library_item_hidden(library, hidden_set, play_id):
+                                continue
                         safe_items.append(it)
                     cleaned = {
                         "id": pid,

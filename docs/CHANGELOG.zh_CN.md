@@ -6,6 +6,15 @@
 
 ## 未发布
 
+## v0.5.9
+
+- **前置代理体积上限、超时与公网隧道隔离**（`server/front.py`、`server/edition.py`、`server/relay/web.py`）。补齐 `front.py` 按路由请求体上限（自定义封面 9 MiB、字幕转换 2 MiB + 16 KiB、网站 Cookies 512 KiB、优酷/腾讯 Cookies 256 KiB + 8 KiB、播放列表 128 KiB），长耗时路由上游超时提至 95s；公网端口拦截 `/kiosk*`、`/api/dlna/*`、`/api/local/*` 与 `/api/live/export-clean.m3u` 并注入 `X-Front-Public: 1`；纯净 M3U 导出收紧为管理员专属并在精简版拦截。
+- **隐私保险箱、儿童模式与 SSRF 加固**（`vault.py`、`kids.py`、`playlists.py`、`libinsights.py`、`collections.py`、`watchstats.py`、`watchcal.py`、`localsearch.py`、`libbrowse.py`、`library.py`、`dlna.py`、`pcremote.py`、`subsearch.py`、`webhooks.py`）。统一收敛 `lib:` / `library:` / `show:` 哈希展开并在共享片库/搜索/合集/统计/日历/相框/DLNA/接力全链路落实跨用户保险箱隔离与服务端儿童模式拦截；新增 `GET /api/vault/all-hashes` 防止解锁时隐私影片流入 macOS Spotlight；`clear_biometric` 增加解锁/PIN 校验；修复 `subsearch.py` 代理态跳过公网 IP 校验问题；`webhooks.py` 实现 IP 固定连接防 DNS 重绑定、禁用环境代理，并接通 `library_new`、`dvr_done`、`backup_done`、`health_warn` 四类真实业务异步事件。
+- **子进程安全、备份权限、`HEAD` 流与缓存修复**（`dvr.py`、`clipper.py`、`__main__.py`、`backup.py`、`settingsbackup.py`、`static.py`、`accountfeeds.py`、`admin.py`、`companion.py`、`desktop/update.py`）。为 DVR/裁剪补充 `ffmpeg` 协议白名单、超时、大小上限、UA 透传、按用户淘汰、孤儿清理与 `SIGTERM` 优雅停机；修复备份导出 `0o600` 权限、`diff_against_current` 快照/脱敏哈希对齐、补齐 `library-versions.json` / `library-web.json` / `library-douban/wish.json`、敏感恢复目录 `0o700` 及异地备份互斥锁/审计/防递归；接通 DLNA/DVR/裁剪/片库 `HEAD` 响应；放宽四分屏 `_VIEWER` 与 `/api/pc/state` 32 KiB 限制；`304` 保留安全头与 `Service-Worker-Allowed`；删号清理全部新模块并移除重复 `clock_config`。
+- **控制台界面、四分屏、快捷键、英文 i18n 与访客点播台修复**（`console.js`、`console-i18n.js`、`console-companion.js`、`kiosk.html`、`remote.html`）。补齐 `SHEETS`（`vaultSheet`/`partySheet`/`kidsSheet`）；修复 2×2 四分屏 `start()`、`ended` 回调、Blob 回收与背景静音；修复 3 处 `ReferenceError`；修复改绑快进键长按倍速锁死与修饰键/`Tab`/`Enter` 拦截；英文模式新增微任务批处理 `MutationObserver`；修复 `GET_ETAG_CACHE`/`REMOTE_ETAG_CACHE` 并发 `304` 竞态与外部缩略图 CSP 拦截；本地/DVR 回放统一 `kind: "video"`；新增带令牌与保险箱校验的 `/api/kiosk/art` 并对齐 `raw.art`。
+- **macOS 原生客户端全面加固**（`macos/RooTVApp/*.swift`、`build.sh`）。实现 `WKUIDelegate` 文件选择面板与 `WKDownloadDelegate` 保存面板（忽略 `WebKitErrorDomain` 102）；全局快捷键改为默认关闭 + 菜单栏开关 + 无冲突 `⌃⌥⌘K/P/H`；新增冷启动 `appReady` 握手、Unicode 安全的 SHA-256 Keychain 账号名、防息屏释放、多显示器窗口裁剪、老板键/锁屏全窗口静音、CN 域定向清缓存、`rootv:lib:` Spotlight 直达、分享文本 URL/BV 提取、`LSItemContentTypes` 与 `build.sh` 末尾 `codesign`。
+- **测试基建与 E2E 扩充**（`tools/run_tests.py`、`tools/smoke_e2e.py`、`tests/*`）。将 `test_front`、`test_macos_shell`、`test_relay_console`、`test_relay_admin`、`test_tenancy` 及各 Combo/M 模块并入 `--fast`；E2E 冒烟新增经 `server.front` 转发的大字幕转换（>64 KiB）与公网拦截校验，并在退出时完整清理后台线程。
+
 ## v0.5.8
 
 - **视频技术信息面板（`Shift+D`）**（`server/relay/assets/console.*`、`tests/console_combo23_test.mjs`）。在播放器内新增紧凑等宽浮层 `#pcStatsHud`，每秒实时刷新分辨率、缓存秒数、丢帧/总帧、倍速、音量与模式/清晰度；支持 `#pcFx` 与 `⌘K` 面板切换，节能模式自动禁用背景模糊。

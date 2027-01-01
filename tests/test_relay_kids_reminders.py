@@ -521,6 +521,31 @@ class KidsAndRemindersHttpTests(unittest.TestCase):
         self.assertEqual(cmd["action"], "search")
         self.assertEqual(cmd["payload"], {"query": "流浪地球", "auto_play": True})
 
+    def test_kids_restriction_forget_and_allow_filter(self):
+        with tempfile.TemporaryDirectory() as td:
+            kstore = kids.KidsStore(Path(td), clock=lambda: 1_700_000_000.0)
+            # No write when reading unconfigured user
+            r0 = kstore.restriction("ghost")
+            self.assertEqual(r0, {"enabled": False, "limit_reached": False, "allowed_tags": set()})
+            self.assertFalse(kstore.path.exists())
+
+            kstore.configure("u1", enabled=True, daily_limit_min=15, allowed_tags=["动画"])
+            r1 = kstore.restriction("u1")
+            self.assertTrue(r1["enabled"])
+            self.assertFalse(r1["limit_reached"])
+            self.assertEqual(r1["allowed_tags"], {"动画"})
+
+            self.assertTrue(kids.kids_allows_item(None, {"genres": ["动画片"]}, r1["allowed_tags"]))
+            self.assertFalse(kids.kids_allows_item(None, {"genres": ["恐怖"]}, r1["allowed_tags"]))
+
+            kstore.forget("u1")
+            self.assertFalse(kstore.restriction("u1")["enabled"])
+
+            rstore = reminders.ReminderStore(Path(td), clock=lambda: 1_700_000_000.0)
+            rstore.add("u1", channel_id="c1", title="T", start=1_700_000_600, end=1_700_001_200)
+            rstore.forget("u1")
+            self.assertEqual(rstore.list_all("u1")["items"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

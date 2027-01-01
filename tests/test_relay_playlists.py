@@ -659,6 +659,34 @@ class PlaylistsCloudTests(RelayHarness):
         self.assertEqual(s3, 404)
         self.assertEqual(s4, 404)
 
+    def test_shared_filters_parent_show_and_expanded_hashes(self):
+        import tempfile
+        from server.relay import vault as vault_mod
+
+        class _Caller:
+            user = 1
+
+        class _Lib:
+            @staticmethod
+            def show_key(name):
+                return "deadbeef0001" if name == "Secret Show" else "other0000001"
+
+            @staticmethod
+            def item(iid):
+                if iid == "ep11112222333344":
+                    return {"id": iid, "kind": "episode", "show": "Secret Show", "title": "E1"}
+                return None
+
+        with tempfile.TemporaryDirectory() as td:
+            pl_svc = playlists.Playlists(type("_R", (), {"library": _Lib()})(), Path(td))
+            pl_svc.create(_Caller(), {"name": "Shared", "shared": True})
+            pid = pl_svc.list_all(_Caller())["playlists"][0]["id"]
+            pl_svc.add(_Caller(), {"id": pid, "item": {"key": "library:ep11112222333344", "site": "library", "title": "Episode 1"}})
+            pl_svc.add(_Caller(), {"id": pid, "item": {"key": "web:public1", "site": "web", "title": "Public"}})
+            hidden = vault_mod.expand_item_hashes("show:deadbeef0001", "Secret Show")
+            out = pl_svc.list_shared(_Caller(), hidden_hashes=hidden)
+            self.assertEqual([it["title"] for it in out["playlists"][0]["items"]], ["Public"])
+
 
 if __name__ == "__main__":
     unittest.main()

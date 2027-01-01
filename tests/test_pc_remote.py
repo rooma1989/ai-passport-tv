@@ -181,6 +181,15 @@ class PcRemoteBridgeTests(unittest.TestCase):
         self.assertEqual(snap_cap["state"]["queue"][0]["title"], "Item 0")
         self.assertEqual(snap_cap["state"]["queue"][-1]["title"], "Item 14")
 
+        # key and library fields are preserved in sanitized state
+        snap_keys = bridge.heartbeat("1", state={
+            "playing": True,
+            "key": "lib:0123456789abcdef",
+            "library": "0123456789abcdef",
+        })
+        self.assertEqual(snap_keys["state"]["key"], "lib:0123456789abcdef")
+        self.assertEqual(snap_keys["state"]["library"], "0123456789abcdef")
+
 
 class PcRemoteHttpTests(RelayHarness):
     def setUp(self):

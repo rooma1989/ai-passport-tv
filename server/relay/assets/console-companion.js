@@ -390,6 +390,17 @@
       });
     }
     if ($("pfCloseBtn")) $("pfCloseBtn").onclick = closePhotoFrame;
+    if (typeof document !== "undefined" && document.addEventListener) {
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape") return;
+        const overlay = $("photoFrameOverlay");
+        if (overlay && !overlay.hidden) {
+          e.preventDefault();
+          e.stopPropagation();
+          closePhotoFrame();
+        }
+      }, true);
+    }
   }
 
   bindCompanionEvents();

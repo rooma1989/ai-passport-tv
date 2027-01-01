@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -63,7 +64,11 @@ class RouteTests(unittest.TestCase):
                             ("/tv/%61dmin", ""), ("/tv/ADMIN", ""), ("/tv/setup", ""), ("/tv/api/setup", ""),
                             ("/tv/api/setup/info", ""), ("/tv/api/setup/wifi-qr.svg", ""),
                             ("/tv/API/SETUP/wifi-qr.svg", ""), ("/tv/", "k=secret"), ("/tv/", "x=1&k="),
-                            ("/tv/api/bind/register", ""), ("/tv/x/../admin", "")):
+                            ("/tv/api/bind/register", ""), ("/tv/x/../admin", ""),
+                            ("/tv/kiosk", ""), ("/tv/kiosk/1", ""), ("/tv/api/kiosk", ""),
+                            ("/tv/api/kiosk/state", ""), ("/tv/api/dlna", ""), ("/tv/api/dlna/devices", ""),
+                            ("/tv/api/local", ""), ("/tv/api/local/ping", ""),
+                            ("/tv/api/live/export-clean.m3u", "")):
             self.assertEqual(front.route(path, query, True, OPTIONS).kind, "refuse", (path, query))
         for path in ("/tv/", "/tv/api/state", "/TV/R/ABC", "/tv/console", "/TV/W", "/tv/listen/xingzhi/x"):
             self.assertEqual(front.route(path, "", True, OPTIONS).kind, "proxy", path)
@@ -72,10 +77,19 @@ class RouteTests(unittest.TestCase):
         opened = OPTIONS._replace(admin_over_tunnel=True, signup="anywhere")
         self.assertEqual(front.route("/tv/admin", "", True, opened).kind, "proxy")
         self.assertEqual(front.route("/tv/", "k=x", True, opened).kind, "proxy")
+        self.assertEqual(front.route("/tv/api/live/export-clean.m3u", "", True, opened).kind, "proxy")
         self.assertEqual(front.route("/tv/api/bind/register", "", True, opened).kind, "proxy")
         self.assertEqual(front.route("/tv/setup", "", True, opened).kind, "refuse", "setup is LAN only, always")
+        for always_lan in ("/tv/kiosk", "/tv/api/kiosk", "/tv/api/dlna", "/tv/api/local/x"):
+            self.assertEqual(front.route(always_lan, "", True, opened).kind, "refuse", always_lan)
         off = OPTIONS._replace(signup="off")
         self.assertEqual(front.route("/tv/api/bind/register", "", False, off).kind, "refuse")
+
+    def test_lite_edition_blocks_export_clean_m3u(self):
+        from server import edition
+        with unittest.mock.patch.object(edition, "BAKED", False), \
+             unittest.mock.patch.dict("os.environ", {edition.ENV: "lite"}):
+            self.assertTrue(edition.blocked("/api/live/export-clean.m3u"))
 
     def test_caller_address(self):
         headers = {"CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": "198.51.100.7, 10.0.0.1"}
@@ -208,6 +222,7 @@ class FrontServerTests(unittest.TestCase):
     def test_lan_headers_are_the_fronts_own(self):
         response, raw = self.call(self.lan, "POST", "/tv/api/x?y=1",
                                   {"X-Real-IP": "6.6.6.6", "X-Forwarded-Proto": "https", "X-Key": "k",
+                                   "X-Front-Public": "1",
                                    "Host": "192.168.1.20:8080", "Content-Type": "application/json"}, b'{"a":1}')
         seen = json.loads(raw)
         self.assertEqual((seen["method"], seen["path"], seen["body"]), ("POST", "/api/x?y=1", '{"a":1}'))
@@ -215,6 +230,7 @@ class FrontServerTests(unittest.TestCase):
         self.assertEqual(seen["headers"]["X-Forwarded-Proto"], "http")
         self.assertEqual(seen["headers"]["Host"], "192.168.1.20:8080", "the host is kept for the origin check")
         self.assertEqual(seen["headers"]["X-Key"], "k")
+        self.assertNotIn("X-Front-Public", seen["headers"], "LAN port must never forward client X-Front-Public")
         self.assertEqual(response.getheader("Set-Cookie"), "tvs=abc; HttpOnly; SameSite=Lax; Path=/tv/")
 
     def test_public_port_uses_the_tunnels_address_and_drops_the_key(self):
@@ -223,6 +239,7 @@ class FrontServerTests(unittest.TestCase):
         seen = json.loads(raw)
         self.assertEqual(seen["headers"]["X-Real-IP"], "203.0.113.9")
         self.assertEqual(seen["headers"]["X-Forwarded-Proto"], "https")
+        self.assertEqual(seen["headers"]["X-Front-Public"], "1")
         self.assertNotIn("X-Key", seen["headers"])
         self.assertNotIn("CF-Connecting-IP", seen["headers"])
 
@@ -249,6 +266,78 @@ class FrontServerTests(unittest.TestCase):
         response, _ = self.call(self.lan, "POST", "/tv/api/admin/channels",
                                 {"Content-Length": str(front.CHANNELS_BODY_MAX + 1)}, b"")
         self.assertEqual(response.status, 413)
+        for path, cap in (
+            ("/tv/api/admin/library/artwork", front.ARTWORK_BODY_MAX),
+            ("/tv/api/subs/transform", front.SUBS_TRANSFORM_BODY_MAX),
+            ("/tv/api/websites/cookies", front.WEBSITES_COOKIES_BODY_MAX),
+            ("/tv/api/cnplat/session", front.CNPLAT_SESSION_BODY_MAX),
+            ("/tv/api/playlists", front.PLAYLISTS_BODY_MAX),
+            ("/tv/api/playlists/add", front.PLAYLISTS_BODY_MAX),
+        ):
+            payload = b"a" * (front.BODY_MAX + 1)
+            ok_resp, _ = self.call(self.lan, "POST", path, {"Content-Length": str(len(payload))}, payload)
+            self.assertEqual(ok_resp.status, 200, path)
+            over_resp, _ = self.call(self.lan, "POST", path, {"Content-Length": str(cap + 1)}, b"")
+            self.assertEqual(over_resp.status, 413, path)
+        self.assertEqual(front.LONG_UPSTREAM_TIMEOUT_S, 95)
+        self.assertEqual(front.LONG_TIMEOUT_PATHS, frozenset({
+            "/api/clip/export", "/api/watchrules/run", "/api/admin/library/export-nfo", "/api/admin/backup/offsite",
+        }))
+
+    def test_static_304_preserves_security_headers(self):
+        from server.relay import static as relay_static
+        item = relay_static.pack("text/javascript; charset=utf-8", b"console.log('hi');")
+
+        class _FakeHandler:
+            headers = {"If-None-Match": item.etag}
+            status = None
+            sent = {}
+
+            def send_response(self, code):
+                self.status = code
+
+            def send_header(self, k, v):
+                self.sent[k] = v
+
+            def end_headers(self):
+                pass
+
+        h = _FakeHandler()
+        sec_headers = {
+            "Content-Security-Policy": "default-src 'self'",
+            "X-Frame-Options": "DENY",
+            "Service-Worker-Allowed": "/tv/",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-cache",
+        }
+        relay_static.send(h, item, sec_headers)
+        self.assertEqual(h.status, 304)
+        for key, val in sec_headers.items():
+            self.assertEqual(h.sent.get(key), val, key)
+
+    def test_accountfeeds_drop_clears_pages_locks_and_bili_rec_idx(self):
+        from server.relay import accountfeeds
+        feeds = accountfeeds.Feeds(type("R", (), {"clock": time.time, "selfhost": None, "accounts": None,
+                                                   "bili_accounts": None, "clients": {}, "log": lambda *_: None})(),
+                                   Path(self.tmp.name) / "feeds", background=False)
+        feeds._pages[1] = {"pages": {}}
+        feeds._pages[(1, "popular")] = {"pages": {}}
+        feeds._pages[2] = {"pages": {}}
+        feeds._page_locks[1] = threading.Lock()
+        feeds._page_locks[(1, "popular")] = threading.Lock()
+        feeds._page_locks[2] = threading.Lock()
+        feeds._bili_rec_idx[1] = 3
+        feeds._bili_rec_idx[2] = 4
+        feeds._drop(1, "bili")
+        self.assertNotIn(1, feeds._pages)
+        self.assertNotIn((1, "popular"), feeds._pages)
+        self.assertIn(2, feeds._pages)
+        self.assertNotIn(1, feeds._page_locks)
+        self.assertNotIn((1, "popular"), feeds._page_locks)
+        self.assertIn(2, feeds._page_locks)
+        self.assertNotIn(1, feeds._bili_rec_idx)
+        self.assertIn(2, feeds._bili_rec_idx)
 
     def test_restore_upload_is_streamed_with_its_own_limit(self):
         # A settings backup (server/selfhost/backup.py) is far bigger than any JSON body: passed

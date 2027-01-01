@@ -155,22 +155,32 @@ class DvrManagerUnitTests(unittest.TestCase):
             self.assertNotIn("file", r1["item"])
 
             cmd1, out1, proc1 = self.spawned[0]
+            expected_fs = str(max(dvr.MAX_FILE_BYTES_FLOOR, min(dvr.MAX_FILE_BYTES_CEIL, self.free_bytes - dvr.MAX_FILE_BYTES_FLOOR)))
             self.assertEqual(
                 cmd1,
                 [
                     "/opt/ff", "-y", "-hide_banner", "-loglevel", "error",
+                    "-protocol_whitelist", "http,https,tls,tcp,crypto,httpproxy",
+                    "-rw_timeout", "15000000",
                     "-i", "http://127.0.0.1/1.m3u8",
                     "-t", "1800",
+                    "-fs", expected_fs,
                     "-c", "copy",
                     "-movflags", "+faststart",
                     str(out1),
                 ],
             )
 
-            # Second recording by u2 succeeds
-            r2, s2 = mgr.start("u2", channel_id="c2", channel_name="CCTV2", stream_url="https://example.com/2.m3u8", duration_min=10)
+            # Second recording by u2 succeeds (with sanitized User-Agent)
+            r2, s2 = mgr.start("u2", channel_id="c2", channel_name="CCTV2",
+                               stream_url="https://example.com/2.m3u8", duration_min=10,
+                               user_agent="RooTV/1.0\r\nX-Inject: 1\x00")
             self.assertEqual(s2, 200)
             id2 = r2["item"]["id"]
+            cmd2 = self.spawned[1][0]
+            ua_idx = cmd2.index("-user_agent")
+            self.assertLess(ua_idx, cmd2.index("-i"))
+            self.assertEqual(cmd2[ua_idx + 1], "RooTV/1.0X-Inject: 1")
 
             # Third concurrent recording returns 429
             r3, s3 = mgr.start("u1", channel_id="c3", channel_name="CCTV3", stream_url="http://example.com/3.m3u8")
@@ -215,8 +225,17 @@ class DvrManagerUnitTests(unittest.TestCase):
             mgr.stop_all()
 
     def test_pruning_max_recordings_and_stop_all(self):
+        done_events = []
         mgr = self._make_manager()
+        mgr.on_done = lambda item: done_events.append(item)
         try:
+            # Record one item for u2; u1 exceeding MAX_RECORDINGS must NOT evict u2's recording.
+            u2_res, u2_st = mgr.start("u2", channel_id="cu2", channel_name="U2", stream_url="http://a/u2.m3u8")
+            self.assertEqual(u2_st, 200)
+            u2_id = u2_res["item"]["id"]
+            self.spawned[-1][2].finish(0)
+            self._wait_status(mgr, "u2", u2_id, "done")
+
             total = dvr.MAX_RECORDINGS + 3
             ids = []
             for i in range(total):
@@ -230,23 +249,28 @@ class DvrManagerUnitTests(unittest.TestCase):
 
             all_items = mgr.list_all("u1")["items"]
             self.assertEqual(len(all_items), dvr.MAX_RECORDINGS)
+            self.assertEqual([r["id"] for r in mgr.list_all("u2")["items"]], [u2_id], "per-user pruning preserves u2")
+            self.assertGreaterEqual(len(done_events), total + 1)
             kept_ids = {row["id"] for row in all_items}
             for old_id in ids[:3]:
                 self.assertNotIn(old_id, kept_ids)
                 self.assertFalse((mgr.dvr_dir / f"{old_id}.mp4").exists())
             self.assertIn(ids[-1], kept_ids)
 
-            # Start two active recordings and call stop_all()
+            # Start two active recordings and call forget("u1")
             self.now += 1
             a1, _ = mgr.start("u1", channel_id="ca", channel_name="A", stream_url="http://a/a.m3u8")
             self.now += 1
             a2, _ = mgr.start("u2", channel_id="cb", channel_name="B", stream_url="http://a/b.m3u8")
-            mgr.stop_all()
-            self.assertEqual(mgr.list_all("u1")["active"], [])
-            self.assertEqual(mgr.list_all("u2")["active"], [])
+            mgr.forget("u1")
+            self.assertEqual(mgr.list_all("u1")["items"], [])
             self.assertTrue(self.spawned[-2][2].terminated)
+            self.assertFalse((mgr.dvr_dir / f"{a1['item']['id']}.mp4").exists())
+            self.assertEqual(len(mgr.list_all("u2")["active"]), 1)
+
+            mgr.stop_all()
+            self.assertEqual(mgr.list_all("u2")["active"], [])
             self.assertTrue(self.spawned[-1][2].terminated)
-            self.assertEqual(a1["item"]["id"], mgr.list_all("u1")["items"][0]["id"])
             self.assertEqual(a2["item"]["id"], mgr.list_all("u2")["items"][0]["id"])
         finally:
             mgr.stop_all()
@@ -338,6 +362,15 @@ class CompanionClockUnitTests(unittest.TestCase):
         st2 = reloaded.state("u1")
         self.assertEqual(st2["mode"], "clock")
         self.assertEqual(st2["clock"], cfg["clock"])
+
+        # forget removes user entry from memory and disk
+        reloaded.forget("u1")
+        reloaded2 = companion.CompanionStore(self.root, clock=lambda: self.now)
+        self.assertEqual(reloaded2.state("u1")["mode"], "off")
+
+        # No duplicate clock_config definitions in source
+        src = Path(companion.__file__).read_text(encoding="utf-8")
+        self.assertEqual(src.count("def clock_config("), 1)
 
 
 class RelayDvrClockHttpTests(unittest.TestCase):
@@ -465,6 +498,7 @@ class RelayDvrClockHttpTests(unittest.TestCase):
         self.assertEqual(started["item"]["channel_name"], "CCTV-1")
         self.assertEqual(self.spawned[0][0][cmd_idx := self.spawned[0][0].index("-i") + 1], "http://127.0.0.1:9999/cctv1.m3u8")
         self.assertEqual(self.spawned[0][0][cmd_idx + 2], "300")
+        self.assertIn("-protocol_whitelist", self.spawned[0][0])
 
         # GET /api/dvr owner-scoped
         status, lst, _ = self.request_json("GET", "/api/dvr", cookie=self.admin_cookie)

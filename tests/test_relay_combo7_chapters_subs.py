@@ -419,9 +419,22 @@ class SubtitleHelpersTests(unittest.TestCase):
             "https://localhost/sub.srt",
             "https://foo.local/sub.srt",
             "https://metadata.google.internal/sub.srt",
+            "https://[fe80::1%25eth0]/sub.srt",
             "",
         ):
             self.assertFalse(subsearch._is_safe_download_url(bad), f"Should reject: {bad}")
+        self.assertTrue(subsearch._is_blocked_ip("fe80::1%eth0"))
+        self.assertTrue(subsearch._is_blocked_ip("100.64.0.1"))  # CGNAT: not is_global
+        self.assertFalse(subsearch._is_blocked_ip("93.184.216.34"))
+
+        # Both _default_fetch_json and _default_download_bytes must check DNS even with proxy configured.
+        with mock.patch.object(subsearch.library, "_proxy", return_value="http://127.0.0.1:7890"), \
+             mock.patch.object(subsearch, "_host_resolves_public", return_value=False) as mock_check:
+            with self.assertRaises(ValueError):
+                subsearch._default_download_bytes(object(), "https://dl.opensubtitles.com/file.srt")
+            with self.assertRaises(ValueError):
+                subsearch._default_fetch_json(object(), "GET", "https://api.opensubtitles.com/api/v1/subtitles", {})
+            self.assertGreaterEqual(mock_check.call_count, 2)
 
 
 class SubSearchRoutesTests(unittest.TestCase):

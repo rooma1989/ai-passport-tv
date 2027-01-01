@@ -375,3 +375,10 @@ class LibTagsStore:
                 "updated": updated,
                 "all_tags": _all_tags(current_mine),
             }
+
+    def forget(self, uid) -> None:
+        """删除指定用户的全部自定义标签与评分。"""
+        ukey = _clean_uid(uid)
+        with self._lock:
+            if self._users.pop(ukey, None) is not None:
+                self._save_locked()

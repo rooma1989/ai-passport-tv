@@ -272,13 +272,82 @@ class VaultStoreTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(st["unlocked"])
 
-        # Clear biometric
-        st = self.store.clear_biometric("alice")
-        self.assertFalse(st["biometric_enabled"])
+        # Clear biometric requires unlocked session or valid PIN
         self.store.lock("alice", "s1")
-        ok, _, code = self.store.unlock_with_biometric("alice", "s1", tokens[-1])
+        with self.assertRaises(vault_mod.VaultError) as ctx_locked:
+            self.store.clear_biometric("alice", session_id="s1")
+        self.assertEqual(ctx_locked.exception.status, 403)
+
+        # Wrong PIN fails with 403 and counts toward rate limit
+        with self.assertRaises(vault_mod.VaultError) as ctx_bad_pin:
+            self.store.clear_biometric("alice", session_id="s1", pin="9999")
+        self.assertEqual(ctx_bad_pin.exception.status, 403)
+
+        # Valid PIN clears biometric even when session is locked, returning real sid state (unlocked=False)
+        st_pin = self.store.clear_biometric("alice", session_id="s1", pin="1234")
+        self.assertFalse(st_pin["biometric_enabled"])
+        self.assertFalse(st_pin["unlocked"])
+
+        # Re-enroll via unlocked session and verify clearing via unlocked session returns unlocked=True
+        ok, st, code = self.store.unlock("alice", "s1", "1234")
+        self.assertTrue(ok)
+        self.assertEqual(code, 200)
+        ok, res2, _ = self.store.enroll_biometric("alice", "s1")
+        self.assertTrue(ok)
+        tok2 = res2["token"]
+        st_unlocked = self.store.clear_biometric("alice", session_id="s1")
+        self.assertFalse(st_unlocked["biometric_enabled"])
+        self.assertTrue(st_unlocked["unlocked"])
+        self.store.lock("alice", "s1")
+        ok, _, code = self.store.unlock_with_biometric("alice", "s1", tok2)
         self.assertFalse(ok)
         self.assertEqual(code, 403)
+
+    def test_expand_all_hidden_all_user_forget_and_parent_show(self) -> None:
+        expanded = vault_mod.expand_item_hashes("lib:m0123abcd", "  Secret  Film ")
+        for cand in ("lib:m0123abcd", "0123abcd", "lib:0123abcd", "library:0123abcd", "show:0123abcd", "m0123abcd", "s0123abcd", "Secret  Film", "secret film"):
+            self.assertIn(vault_mod._sha256_hex(cand), expanded)
+        # Normal word starting with 'm' or 's' is NOT stripped
+        movie_word = vault_mod.expand_item_hashes("matrix")
+        self.assertIn(vault_mod._sha256_hex("matrix"), movie_word)
+        self.assertNotIn(vault_mod._sha256_hex("atrix"), movie_word)
+
+        self.store.setup("alice", "sa", pin="1111")
+        self.store.add_item("alice", "sa", key="show:sh1234567890", kind="show", title="Hidden Show")
+        self.store.setup("bob", "sb", pin="2222")
+        self.store.add_item("bob", "sb", key="lib:0000111122223333", kind="movie", title="Bob Private")
+
+        # all_user_hashes returns expanded hashes even when unlocked
+        alice_all = set(self.store.all_user_hashes("alice"))
+        self.assertIn(vault_mod._sha256_hex("show:sh1234567890"), alice_all)
+        self.assertIn(vault_mod._sha256_hex("Hidden Show"), alice_all)
+
+        # all_hidden_hashes excludes ONLY the unlocked user's own items (bob stays hidden!)
+        hidden_for_alice = self.store.all_hidden_hashes(exclude_unlocked_for=("alice", "sa"))
+        self.assertNotIn(vault_mod._sha256_hex("show:sh1234567890"), hidden_for_alice)
+        self.assertIn(vault_mod._sha256_hex("lib:0000111122223333"), hidden_for_alice)
+
+        # is_library_item_hidden resolves parent show for episode
+        self.store.lock("alice", "sa")
+        hidden_all = self.store.all_hidden_hashes()
+
+        class _FakeLib:
+            @staticmethod
+            def show_key(name):
+                return "sh1234567890" if name == "Hidden Show" else "other0000000"
+
+            @staticmethod
+            def item(iid):
+                if iid == "ep00000000000001":
+                    return {"id": iid, "kind": "episode", "show": "Hidden Show", "title": "第 1 集"}
+                return None
+
+        self.assertTrue(vault_mod.is_library_item_hidden(_FakeLib(), hidden_all, "ep00000000000001"))
+
+        # forget deletes file and clears sessions
+        self.store.forget("alice")
+        self.assertFalse((self.state_dir / "vault" / "alice.json").exists())
+        self.assertFalse(self.store.is_unlocked("alice", "sa"))
 
 
 class WatchPartyHubTests(unittest.TestCase):

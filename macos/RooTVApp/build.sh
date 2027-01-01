@@ -151,6 +151,15 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
                 <string>webm</string>
                 <string>m3u8</string>
             </array>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.mpeg-4</string>
+                <string>com.apple.quicktime-movie</string>
+                <string>org.matroska.mkv</string>
+                <string>org.webmproject.webm</string>
+                <string>public.m3u-playlist</string>
+                <string>public.movie</string>
+            </array>
         </dict>
     </array>
     <key>CFBundleShortVersionString</key>
@@ -182,5 +191,10 @@ ${ICON_PLIST_ENTRY}
 </dict>
 </plist>
 EOF
+
+if command -v codesign >/dev/null 2>&1; then
+    echo "Ad-hoc signing $APP_DIR..."
+    codesign --force --sign - --timestamp=none "$APP_DIR"
+fi
 
 echo "Built $APP_DIR"

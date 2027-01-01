@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     private static let launchModeDefaultsKey = "rootv.launchMode"
+    private static let globalHotKeysEnabledDefaultsKey = "globalHotKeysEnabled"
     private static let hotKeySignature: OSType = 0x5254_564B // 'RTVK'
     private static let hotKeyPlayPauseID: UInt32 = 1
     private static let hotKeyBossKeyID: UInt32 = 2
@@ -35,6 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private let menuModeBrowserItem = NSMenuItem(title: "浏览器软件模式（独立窗口）", action: #selector(selectBrowserLaunchMode(_:)), keyEquivalent: "")
     private let trayModeNativeItem = NSMenuItem(title: "原生软件窗口", action: #selector(selectNativeLaunchMode(_:)), keyEquivalent: "")
     private let trayModeBrowserItem = NSMenuItem(title: "浏览器软件模式（独立窗口）", action: #selector(selectBrowserLaunchMode(_:)), keyEquivalent: "")
+    private let menuGlobalHotKeysItem = NSMenuItem(title: "启用全局快捷键 (⌃⌥⌘K/P/H)", action: #selector(toggleGlobalHotKeys(_:)), keyEquivalent: "")
+    private let trayGlobalHotKeysItem = NSMenuItem(title: "启用全局快捷键 (⌃⌥⌘K/P/H)", action: #selector(toggleGlobalHotKeys(_:)), keyEquivalent: "")
+    private var globalHotKeysEnabled: Bool = false
     private var statusMenu: NSMenu?
     private var statusToolTip: String = "小鼠电视 · 正在启动…"
     private var nowPlayingToolTip: String?
@@ -71,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         let rawSaved = UserDefaults.standard.string(forKey: Self.launchModeDefaultsKey) ?? ""
         self.savedLaunchMode = LaunchMode(rawValue: rawSaved) ?? .native
+        self.globalHotKeysEnabled = UserDefaults.standard.bool(forKey: Self.globalHotKeysEnabledDefaultsKey)
         if args.contains("--browser") || args.contains("--browser-app") {
             self.sessionLaunchModeOverride = .browserApp
         } else if args.contains("--native") {
@@ -133,8 +138,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         buildMainMenu()
         buildStatusItem()
         syncLaunchModeMenus()
+        syncGlobalHotKeysMenu()
         setupRemoteCommands()
-        registerGlobalHotKeys()
+        if globalHotKeysEnabled {
+            registerGlobalHotKeys()
+        }
         setupWakeObserver()
         setupPowerAndLockObservers()
         if effectiveLaunchMode == .native {
@@ -250,7 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         isQuitting = true
         pollTimer?.invalidate()
         pollTimer = nil
-        mainWindowController.restoreCNWindowFrameIfPip()
+        mainWindowController.restoreNormalFrameBeforeQuit()
 
         // Safety deadline so Cmd+Q can never hang.
         DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
@@ -309,7 +317,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     if self.effectiveLaunchMode == .browserApp && !self.didAutoOpenBrowserOnLaunch {
                         self.didAutoOpenBrowserOnLaunch = true
                         self.openInBrowser(asAppWindow: true, userInitiated: false)
-                    } else if self.effectiveLaunchMode == .native && !self.mainWindowController.isConsoleLoaded {
+                    } else if !self.mainWindowController.isConsoleLoaded &&
+                              (self.effectiveLaunchMode == .native ||
+                               self.mainWindowController.window?.isVisible == true ||
+                               self.mainWindowController.hasPendingWork) {
                         self.attemptLoadConsoleLink()
                     }
                 }
@@ -432,6 +443,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let miniModeItem = NSMenuItem(title: "悬浮迷你置顶窗", action: #selector(toggleMiniFloatingWindow(_:)), keyEquivalent: "m")
         miniModeItem.keyEquivalentModifierMask = [.command, .shift]
         remoteMenu.addItem(miniModeItem)
+        remoteMenu.addItem(menuGlobalHotKeysItem)
         remoteMenu.addItem(.separator())
         let qrItem = NSMenuItem(title: "手机遥控二维码…", action: #selector(openPhoneQR(_:)), keyEquivalent: "R")
         qrItem.keyEquivalentModifierMask = [.command, .shift]
@@ -517,6 +529,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         menu.addItem(idleToggleHintItem)
         bossKeyItem.keyEquivalentModifierMask = [.command, .shift]
         menu.addItem(bossKeyItem)
+        menu.addItem(trayGlobalHotKeysItem)
         menu.addItem(withTitle: "在浏览器软件模式打开", action: #selector(openBrowserApp(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "在默认浏览器标签页打开", action: #selector(openBrowserTab(_:)), keyEquivalent: "")
         let trayModeItem = NSMenuItem(title: "默认启动方式", action: nil, keyEquivalent: "")
@@ -840,6 +853,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     private func registerGlobalHotKeys() {
+        unregisterGlobalHotKeys()
         var eventSpec = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
@@ -880,7 +894,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         )
         guard installStatus == noErr else { return }
 
-        let modifiers = UInt32(cmdKey | shiftKey)
+        let modifiers = UInt32(controlKey | optionKey | cmdKey)
         let ppID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.hotKeyPlayPauseID)
         RegisterEventHotKey(35, modifiers, ppID, GetApplicationEventTarget(), 0, &playPauseHotKeyRef)
 
@@ -889,6 +903,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         let cmdKID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.hotKeyCmdKID)
         RegisterEventHotKey(40, modifiers, cmdKID, GetApplicationEventTarget(), 0, &cmdKHotKeyRef)
+    }
+
+    private func syncGlobalHotKeysMenu() {
+        let state: NSControl.StateValue = globalHotKeysEnabled ? .on : .off
+        menuGlobalHotKeysItem.state = state
+        trayGlobalHotKeysItem.state = state
+    }
+
+    @objc private func toggleGlobalHotKeys(_ sender: Any?) {
+        globalHotKeysEnabled.toggle()
+        UserDefaults.standard.set(globalHotKeysEnabled, forKey: Self.globalHotKeysEnabledDefaultsKey)
+        if globalHotKeysEnabled {
+            registerGlobalHotKeys()
+        } else {
+            unregisterGlobalHotKeys()
+        }
+        syncGlobalHotKeysMenu()
     }
 
     private func unregisterGlobalHotKeys() {
@@ -984,11 +1015,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     @objc private func toggleBossKey(_ sender: Any?) {
         let hasVisibleAppWindow = !NSApp.isHidden && NSApp.windows.contains { win in
-            win.isVisible && !win.isMiniaturized && win.styleMask.contains(.titled)
+            (win.isVisible || win.isMiniaturized) && win.styleMask.contains(.titled)
         }
         if NSApp.isActive || hasVisibleAppWindow {
             mainWindowController.notifyBossKeyHide()
-            mainWindowController.pauseCNPlayerIfActive()
             NSApp.hide(nil)
         } else {
             mainWindowController.showAndFocus()
@@ -1139,17 +1169,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         mainWindowController.navigateToRoute("#/action/continue")
     }
 
+    private static func extractMediaURL(from raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 4000 else { return nil }
+        if let regex = try? NSRegularExpression(pattern: #"https?://[^\s<>"]+"#, options: [.caseInsensitive]),
+           let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+           let range = Range(match.range, in: trimmed) {
+            var urlStr = String(trimmed[range])
+            while let last = urlStr.last, ".,;!?)'\"]】），。；！？".contains(last) {
+                urlStr.removeLast()
+            }
+            if !urlStr.isEmpty,
+               urlStr.count <= 2000,
+               !urlStr.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
+                return urlStr
+            }
+        }
+        if let bvRegex = try? NSRegularExpression(pattern: #"(?<![0-9A-Za-z])(BV[0-9A-Za-z]{10})(?![0-9A-Za-z])"#),
+           let match = bvRegex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+           let range = Range(match.range(at: 1), in: trimmed) {
+            let bv = String(trimmed[range])
+            return "https://www.bilibili.com/video/\(bv)"
+        }
+        return nil
+    }
+
     @MainActor
     @objc private func playClipboardURL(_ sender: Any?) {
-        let cleaned = NSPasteboard.general.string(forType: .string)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let lower = cleaned.lowercased()
-        let hasControlChar = cleaned.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
-        let hasValidScheme = lower.hasPrefix("http://") || lower.hasPrefix("https://")
-        guard !cleaned.isEmpty, cleaned.count <= 2000, !hasControlChar, hasValidScheme else {
+        let raw = NSPasteboard.general.string(forType: .string) ?? ""
+        guard let extracted = Self.extractMediaURL(from: raw) else {
             showAlert(
                 title: "播放剪贴板链接",
-                message: "剪贴板中没有有效的视频链接（需以 http:// 或 https:// 开头）。",
+                message: "剪贴板中没有有效的视频链接（支持 http://、https:// 链接或 B 站 BV 号）。",
                 style: .informational
             )
             return
@@ -1157,7 +1208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if !mainWindowController.isConsoleLoaded {
             attemptLoadConsoleLink()
         }
-        mainWindowController.openExternalMediaURL(cleaned)
+        mainWindowController.openExternalMediaURL(extracted)
     }
 
     @objc private func quickToggleTvMode(_ sender: Any?) {

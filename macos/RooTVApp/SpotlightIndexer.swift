@@ -35,6 +35,19 @@ final class SpotlightIndexer {
 
     static func routeForIdentifier(_ rawIdentifier: String) -> String {
         let trimmed = rawIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+#"))
+        if trimmed.hasPrefix(itemIDPrefix) {
+            let rawID = String(trimmed.dropFirst(itemIDPrefix.count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let decoded = rawID.removingPercentEncoding ?? rawID
+            let itemID = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasControl = itemID.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+            guard !itemID.isEmpty, itemID.count <= maxIDLength, !hasControl,
+                  let encoded = itemID.addingPercentEncoding(withAllowedCharacters: allowed) else {
+                return "#/lib/local"
+            }
+            return "#/lib/local?open=\(encoded)"
+        }
         guard trimmed.hasPrefix(searchIDPrefix) else {
             return "#/lib/local"
         }
@@ -43,7 +56,6 @@ final class SpotlightIndexer {
         let decoded = rawQuery.removingPercentEncoding ?? rawQuery
         let query = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasControl = query.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
-        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+#"))
         guard !query.isEmpty, query.count <= maxSearchQueryLength, !hasControl,
               let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) else {
             return "#/lib/local"

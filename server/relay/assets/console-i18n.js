@@ -259,6 +259,103 @@
   const origAttrMap = new WeakMap();
 
   let currentLocale = "zh";
+  let observer = null;
+  let observedRoot = null;
+  const pendingNodes = new Set();
+  let flushScheduled = false;
+
+  const scheduleMicrotask = typeof queueMicrotask === "function"
+    ? queueMicrotask
+    : (fn) => Promise.resolve().then(fn);
+
+  function disconnectObserver() {
+    if (observer) {
+      try { observer.disconnect(); } catch (_) {}
+      observer = null;
+    }
+    observedRoot = null;
+    pendingNodes.clear();
+    flushScheduled = false;
+  }
+
+  function applyLocaleToSubtree(start, target) {
+    let textNodes = 0;
+    let attrs = 0;
+    const stack = [start];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!node) continue;
+      if (node.nodeType === 3) {
+        textNodes += applyLocaleToTextNode(node, target);
+        continue;
+      }
+      if (node.nodeType === 1) {
+        const tag = String(node.tagName || node.nodeName || "").toUpperCase();
+        if (SKIP_TAGS.has(tag)) continue;
+        attrs += applyLocaleToElementAttrs(node, target);
+      }
+      const children = node.childNodes;
+      if (children && children.length) {
+        for (let i = children.length - 1; i >= 0; i--) {
+          stack.push(children[i]);
+        }
+      }
+    }
+    return { textNodes, attrs };
+  }
+
+  function flushMutations() {
+    flushScheduled = false;
+    if (currentLocale !== "en") {
+      pendingNodes.clear();
+      return;
+    }
+    if (!pendingNodes.size) return;
+    const nodes = Array.from(pendingNodes);
+    pendingNodes.clear();
+    const obs = observer;
+    const root = observedRoot;
+    if (obs) {
+      try { obs.disconnect(); } catch (_) {}
+    }
+    try {
+      for (let i = 0; i < nodes.length; i++) {
+        applyLocaleToSubtree(nodes[i], "en");
+      }
+    } finally {
+      if (obs && root && currentLocale === "en") {
+        try { obs.observe(root, { childList: true, subtree: true }); } catch (_) {}
+      }
+    }
+  }
+
+  function ensureObserver(doc) {
+    const root = doc && doc.body;
+    if (!root || typeof MutationObserver !== "function") return;
+    if (observer && observedRoot === root) return;
+    disconnectObserver();
+    try {
+      observer = new MutationObserver((mutations) => {
+        if (currentLocale !== "en" || !mutations) return;
+        for (let i = 0; i < mutations.length; i++) {
+          const added = mutations[i] && mutations[i].addedNodes;
+          if (!added || !added.length) continue;
+          for (let j = 0; j < added.length; j++) {
+            const n = added[j];
+            if (n && (n.nodeType === 1 || n.nodeType === 3)) pendingNodes.add(n);
+          }
+        }
+        if (pendingNodes.size && !flushScheduled) {
+          flushScheduled = true;
+          scheduleMicrotask(flushMutations);
+        }
+      });
+      observer.observe(root, { childList: true, subtree: true });
+      observedRoot = root;
+    } catch (_) {
+      disconnectObserver();
+    }
+  }
 
   function normalizeLocale(locale) {
     return locale === "en" ? "en" : "zh";
@@ -363,6 +460,7 @@
   function applyLocale(locale, rootDoc) {
     const target = normalizeLocale(locale);
     currentLocale = target;
+    if (target !== "en") disconnectObserver();
     const doc = rootDoc || (typeof document !== "undefined" ? document : null);
     if (!doc) {
       return { locale: target, textNodes: 0, attrs: 0 };
@@ -375,29 +473,9 @@
       return { locale: target, textNodes: 0, attrs: 0 };
     }
 
-    let textNodes = 0;
-    let attrs = 0;
-    const stack = [start];
-    while (stack.length > 0) {
-      const node = stack.pop();
-      if (!node) continue;
-      if (node.nodeType === 3) {
-        textNodes += applyLocaleToTextNode(node, target);
-        continue;
-      }
-      if (node.nodeType === 1) {
-        const tag = String(node.tagName || node.nodeName || "").toUpperCase();
-        if (SKIP_TAGS.has(tag)) continue;
-        attrs += applyLocaleToElementAttrs(node, target);
-      }
-      const children = node.childNodes;
-      if (children && children.length) {
-        for (let i = children.length - 1; i >= 0; i--) {
-          stack.push(children[i]);
-        }
-      }
-    }
-    return { locale: target, textNodes, attrs };
+    const res = applyLocaleToSubtree(start, target);
+    if (target === "en") ensureObserver(doc);
+    return { locale: target, textNodes: res.textNodes, attrs: res.attrs };
   }
 
   window.__rootvI18n = {

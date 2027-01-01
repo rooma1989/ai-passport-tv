@@ -95,7 +95,8 @@ DB = "tv.db"
 # 总带着的单个文件；DB_SIDE 只在恢复时随 tv.db 一起挪走（备份里从不带）。
 BASE_FILES = (DB, "config.toml", "channels.txt", "channels.txt.meta.json", "channels.txt.subs.json",
               "library.json", "library-index.json", "library-meta.json", "library-assign.json",
-              "library-custom-art.json", "smart-collections.json", "lib-tags.json",
+              "library-custom-art.json", "library-versions.json", "library-web.json",
+              "library-douban/wish.json", "smart-collections.json", "lib-tags.json",
               "pansou.json", "pc-progress.json", "live-plays.json", "dismissed-continue.json",
               "companion.json", "kids.json", "reminders.json",
               "websites/sites.json", "openlist/settings.json")
@@ -175,11 +176,12 @@ def category(rel: str) -> tuple[str, bool] | None:
         return "config", False
     if rel.startswith("channels.txt"):
         return ("channels", False) if rel in BASE_FILES else None
-    if rel in ("library.json", "library-index.json", "library-assign.json", "pansou.json", "smart-collections.json"):
+    if rel in ("library.json", "library-index.json", "library-assign.json", "library-versions.json",
+               "pansou.json", "smart-collections.json"):
         return "library", False
     if rel == "lib-tags.json":
         return "libtags", False
-    if rel in ("library-meta.json", "library-custom-art.json"):
+    if rel in ("library-meta.json", "library-custom-art.json", "library-douban/wish.json"):
         return "meta", False
     if rel in ("pc-progress.json", "live-plays.json", "dismissed-continue.json"):
         return "progress", False
@@ -189,7 +191,7 @@ def category(rel: str) -> tuple[str, bool] | None:
         return "kids", False
     if rel == "reminders.json":
         return "reminders", False
-    if rel == "websites/sites.json":
+    if rel in ("websites/sites.json", "library-web.json"):
         return "websites", False
     if rel == "openlist/settings.json":
         return "drive", False
@@ -395,8 +397,10 @@ def export(root: Path, target: Path, logins: bool = False, clock=time.time, vers
     files, skipped = [], []
     work = Path(tempfile.mkdtemp(prefix=".backup-", dir=target.parent))
     try:
+        os.chmod(work, 0o700)
         wanted = collect(root, logins)
-        with zipfile.ZipFile(target, "w", allowZip64=True) as archive:
+        fd = os.open(target, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as raw_out, zipfile.ZipFile(raw_out, "w", allowZip64=True) as archive:
             for rel in wanted:
                 path = root / rel
                 if rel.endswith(SQLITE_SIDES) and rel.rsplit("-", 1)[0] in wanted:
@@ -443,6 +447,7 @@ def export(root: Path, target: Path, logins: bool = False, clock=time.time, vers
                         "created_at": int(now), "created": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
                         "logins": bool(logins), "files": files, "skipped": skipped}
             archive.writestr(_zip_info(MANIFEST, now), json.dumps(manifest, ensure_ascii=False, indent=1))
+        os.chmod(target, 0o600)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return manifest
@@ -457,7 +462,7 @@ def _is_sqlite(path: Path) -> bool:
 
 
 def export_name(manifest: dict) -> str:
-    stamp = time.strftime("%Y%m%d-%H%M", time.localtime(manifest["created_at"]))
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(manifest["created_at"]))
     return f"RooTV-backup-{stamp}" + ("-with-logins" if manifest["logins"] else "") + ".zip"
 
 
@@ -745,16 +750,16 @@ def apply_pending(root: Path, log=print, clock=time.time) -> dict | None:
             moved.append(rel)
         for rel in sorted(files):
             target = root / rel
-            if rel.startswith("secrets/"):
-                (root / "secrets").mkdir(mode=0o700, exist_ok=True)
-            elif rel.startswith("websites/cookies/"):
-                for folder_path in (root / "websites", root / "websites" / "cookies"):
-                    folder_path.mkdir(mode=0o700, exist_ok=True)
-                    os.chmod(folder_path, 0o700)
-            elif rel.startswith(("favorites/", "playlists/", "bookmarks/", "watch-rules/", "vault/", "cnplat/", "websites/", "library-custom-art/")):
-                folder_path = root / rel.split("/", 1)[0]
-                folder_path.mkdir(mode=0o700, exist_ok=True)
-                os.chmod(folder_path, 0o700)
+            if rel.startswith((
+                "secrets/", "feeds/", "openlist/data/", "youtube/", "library-douban/",
+                "vault/", "playlists/", "bookmarks/", "watch-rules/", "cnplat/",
+                "favorites/", "library-custom-art/", "websites/",
+            )):
+                cur = root
+                for part in rel.split("/")[:-1]:
+                    cur = cur / part
+                    cur.mkdir(mode=0o700, exist_ok=True)
+                    os.chmod(cur, 0o700)
             _place(folder / "files" / rel, target)
             placed.append(rel)
             os.chmod(target, 0o600)
@@ -963,22 +968,50 @@ def diff_against_current(root: Path, archive_path: Path) -> dict:
         summary_counts[bucket] += 1
         entry[bucket] += 1
 
-    for rel, row in plan.files.items():
-        disk = root / rel
-        if not _regular(disk):
-            _bump(rel, "added")
-            continue
-        try:
-            digest = _sha256_file(disk)
-        except FileNotFoundError:
-            _bump(rel, "added")
-            continue
-        except OSError:
-            _bump(rel, "modified")
-            continue
-        _bump(rel, "unchanged" if digest == row["sha256"] else "modified")
+    work = Path(tempfile.mkdtemp(prefix=".diff-"))
+    try:
+        os.chmod(work, 0o700)
+        for rel, row in plan.files.items():
+            disk = root / rel
+            if not _regular(disk):
+                _bump(rel, "added")
+                continue
+            try:
+                if rel == DB or (plan.logins and rel.startswith("openlist/data/") and _is_sqlite(disk)):
+                    snap = work / "db"
+                    try:
+                        snapshot_sqlite(disk, snap)
+                        digest = _sha256_file(snap)
+                    finally:
+                        if snap.exists():
+                            snap.unlink()
+                elif rel == "library.json" and not plan.logins:
+                    scrubbed = scrub_library(disk.read_bytes())
+                    if scrubbed is None:
+                        _bump(rel, "modified")
+                        continue
+                    digest = hashlib.sha256(scrubbed).hexdigest()
+                elif rel == "config.toml" and not plan.logins:
+                    scrubbed = scrub_config(disk.read_text(encoding="utf-8")).encode("utf-8")
+                    digest = hashlib.sha256(scrubbed).hexdigest()
+                else:
+                    digest = _sha256_file(disk)
+            except FileNotFoundError:
+                _bump(rel, "added")
+                continue
+            except (OSError, sqlite3.Error, UnicodeError):
+                _bump(rel, "modified")
+                continue
+            _bump(rel, "unchanged" if digest == row["sha256"] else "modified")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
-    current_rels = set(collect(root, logins=plan.logins))
+    current_list = collect(root, logins=plan.logins)
+    current_set = set(current_list)
+    current_rels = {
+        rel for rel in current_set
+        if not (rel.endswith(SQLITE_SIDES) and rel.rsplit("-", 1)[0] in current_set)
+    }
     for rel in sorted(current_rels - set(plan.files)):
         _bump(rel, "removed")
 
@@ -1008,8 +1041,14 @@ def export_offsite(
         raise BackupError("目标目录不存在或不是文件夹")
     if not os.access(dest_dir, os.W_OK | os.X_OK):
         raise BackupError("目标目录不可写")
+    root_resolved = Path(root).resolve()
+    dest_resolved = dest_dir.resolve()
+    if dest_resolved == root_resolved or dest_resolved.is_relative_to(root_resolved):
+        raise BackupError("目标目录不能在数据目录里面")
 
     tmp = dest_dir / f".rootv-offsite-{_secrets.token_hex(6)}.part"
+    fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+    os.close(fd)
     try:
         manifest = export(Path(root), tmp, logins=logins, clock=clock, version=version)
         os.chmod(tmp, 0o600)
@@ -1017,6 +1056,13 @@ def export_offsite(
         digest = _sha256_file(tmp)
         name = export_name(manifest)
         final_path = dest_dir / name
+        if final_path.exists():
+            stem = name[:-4] if name.endswith(".zip") else name
+            n = 2
+            while (dest_dir / f"{stem}-{n}.zip").exists():
+                n += 1
+            name = f"{stem}-{n}.zip"
+            final_path = dest_dir / name
         os.replace(tmp, final_path)
     finally:
         if tmp.exists():

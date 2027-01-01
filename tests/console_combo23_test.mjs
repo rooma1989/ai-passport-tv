@@ -97,7 +97,7 @@ assert.equal(resolveKeyAction("ArrowRight", false, DEFAULT_KEYMAP), "seekFwd");
 assert.equal(resolveKeyAction("ArrowUp", false, DEFAULT_KEYMAP), "volUp");
 assert.equal(resolveKeyAction("ArrowDown", false, DEFAULT_KEYMAP), "volDown");
 assert.equal(resolveKeyAction("m", false, DEFAULT_KEYMAP), "mute");
-assert.equal(resolveKeyAction("M", true, DEFAULT_KEYMAP), "mute", "case-insensitive fallback for lowercase binding");
+assert.equal(resolveKeyAction("M", true, DEFAULT_KEYMAP), null, "shifted key must not fall back to lowercase binding");
 assert.equal(resolveKeyAction("M", false, DEFAULT_KEYMAP), "mute");
 assert.equal(resolveKeyAction("f", false, DEFAULT_KEYMAP), "fullscreen");
 assert.equal(resolveKeyAction("p", false, DEFAULT_KEYMAP), "pip");

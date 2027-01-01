@@ -285,3 +285,10 @@ class ReminderStore:
             if pruned:
                 self._save_locked()
             return {"ok": False, "error": "提醒不存在"}
+
+    def forget(self, uid) -> None:
+        """删除指定用户的全部开播提醒。"""
+        key = _clean_uid(uid)
+        with self._lock:
+            if self._users.pop(key, None) is not None:
+                self._save_locked()

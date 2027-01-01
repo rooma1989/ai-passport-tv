@@ -85,6 +85,8 @@ def _sanitize_state(raw: Any, now: float) -> dict[str, Any]:
         "playing": bool(raw.get("playing")),
         "paused": bool(raw.get("paused")),
         "mode": mode,
+        "key": _str(raw.get("key"), 160),
+        "library": _str(raw.get("library"), 64),
         "channel": _str(raw.get("channel"), 32),
         "n": max(0, _int(raw.get("n"), 0)),
         "name": _str(raw.get("name"), 120),

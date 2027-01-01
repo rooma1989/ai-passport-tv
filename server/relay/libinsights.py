@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 
 from .. import channel_groups, routes as live_routes
+from .vault import is_library_item_hidden as _vault_is_library_item_hidden
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _EXT_RE = re.compile(r"\.[A-Za-z0-9]{1,8}$")
@@ -71,7 +72,16 @@ def _is_hidden(hidden: set[str] | None, candidates) -> bool:
         return False
     for raw in candidates:
         val = str(raw or "").strip()
-        if val and _sha256_hex(val) in hidden:
+        if not val:
+            continue
+        if _sha256_hex(val) in hidden:
+            return True
+        collapsed = " ".join(val.split())
+        if collapsed and (
+            _sha256_hex(collapsed) in hidden
+            or _sha256_hex(collapsed.lower()) in hidden
+            or _sha256_hex(collapsed.casefold()) in hidden
+        ):
             return True
     return False
 
@@ -293,7 +303,7 @@ def _group_library(library) -> tuple[list[dict], dict[str, list[dict]]]:
 
 def _movie_hidden_candidates(item: dict, key: str, matched: dict | None) -> tuple[str, ...]:
     iid = str(item.get("id") or "")
-    out = [iid, f"lib:{iid}", key, f"lib:{key}", str(item.get("title") or "")]
+    out = [iid, f"lib:{iid}", f"library:{iid}", key, f"lib:{key}", str(item.get("title") or "")]
     if matched is not None:
         out.append(str(matched.get("title") or ""))
         out.append(str(matched.get("original") or ""))
@@ -301,7 +311,7 @@ def _movie_hidden_candidates(item: dict, key: str, matched: dict | None) -> tupl
 
 
 def _show_hidden_candidates(show_id: str, key: str, raw_title: str, episodes: list[dict], matched: dict | None) -> tuple[str, ...]:
-    out = [show_id, f"lib:{show_id}", key, f"lib:{key}", raw_title]
+    out = [show_id, f"lib:{show_id}", f"library:{show_id}", f"show:{show_id}", key, f"lib:{key}", raw_title]
     if matched is not None:
         out.append(str(matched.get("title") or ""))
         out.append(str(matched.get("original") or ""))
@@ -310,7 +320,30 @@ def _show_hidden_candidates(show_id: str, key: str, raw_title: str, episodes: li
         if eid:
             out.append(eid)
             out.append(f"lib:{eid}")
+            out.append(f"library:{eid}")
     return tuple(out)
+
+
+def _kiosk_art_url(raw_art: str) -> str:
+    """将片库内部图片 URL 转换为访客点播台专用代理路径（不含令牌）。"""
+    text = str(raw_art or "").strip()
+    if not text:
+        return ""
+    path_only = text.split("?", 1)[0].lstrip("/")
+    if path_only.startswith("api/library/art/"):
+        iid = path_only[len("api/library/art/"):]
+        return f"/tv/api/kiosk/art?kind=art&id={iid}" if iid else ""
+    if path_only.startswith("api/library/meta-art/"):
+        key = path_only[len("api/library/meta-art/"):]
+        return f"/tv/api/kiosk/art?kind=meta&id={key}" if key else ""
+    if path_only.startswith("api/library/custom-art/"):
+        name = path_only[len("api/library/custom-art/"):]
+        return f"/tv/api/kiosk/art?kind=custom&id={name}" if name else ""
+    return ""
+
+
+def _library_item_hidden(library, hidden_hashes: set[str] | None, item_or_id) -> bool:
+    return _vault_is_library_item_hidden(library, hidden_hashes, item_or_id)
 
 
 # ---------------------------------------------------------------- #29 洗版雷达
@@ -770,6 +803,7 @@ def safe_kiosk_library(relay, *, hidden_hashes: set[str] | None = None) -> tuple
             (str(matched.get("title") or "") if matched and not item.get("nfo") else "")
             or str(item.get("title") or "")
         ).strip()
+        art_url = _kiosk_art_url(_movie_art_of(library, item, key, matched))
         movies.append({
             "id": iid,
             "key": key,
@@ -777,7 +811,8 @@ def safe_kiosk_library(relay, *, hidden_hashes: set[str] | None = None) -> tuple
             "title": title,
             "year": _int_year((matched or {}).get("year") or item.get("year")),
             "rating": _float_rating((matched or {}).get("rating") or item.get("rating")) or None,
-            "art": _movie_art_of(library, item, key, matched),
+            "art": art_url,
+            "poster": art_url,
         })
 
     for show_id, episodes in raw_shows.items():
@@ -793,6 +828,7 @@ def safe_kiosk_library(relay, *, hidden_hashes: set[str] | None = None) -> tuple
             (str(matched.get("title") or "") if matched and not nfo_show else "")
             or raw_show
         ).strip()
+        art_url = _kiosk_art_url(_show_art_of(library, episodes, key, matched))
         shows.append({
             "id": show_id,
             "key": key,
@@ -800,7 +836,8 @@ def safe_kiosk_library(relay, *, hidden_hashes: set[str] | None = None) -> tuple
             "title": title,
             "year": _int_year((matched or {}).get("year") or next((ep.get("year") for ep in episodes if ep.get("year")), None)),
             "rating": _float_rating((matched or {}).get("rating") or next((ep.get("rating") for ep in episodes if ep.get("rating")), None)) or None,
-            "art": _show_art_of(library, episodes, key, matched),
+            "art": art_url,
+            "poster": art_url,
             "episodes": len(episodes),
         })
 

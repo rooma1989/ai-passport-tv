@@ -784,12 +784,18 @@ function esc(value) {
     .replace(/'/g, "&#39;");
 }
 
-function safeImageUrl(value) {
+function safeImageUrl(value, authToken) {
   if (typeof value !== "string") return "";
   const raw = value.trim();
   if (!raw) return "";
-  if (/^https?:\/\//i.test(raw)) return raw;
-  if (raw.startsWith("/") && !raw.startsWith("//")) return raw;
+  if (/^(?:\/tv\/)?api\/kiosk\/art(?:\?|$)/i.test(raw)) {
+    if (authToken && !/[?&]t=/.test(raw)) {
+      const sep = raw.includes("?") ? "&" : "?";
+      return `${raw}${sep}t=${encodeURIComponent(authToken)}`;
+    }
+    return raw;
+  }
+  if (raw.startsWith("/tv/") && !raw.startsWith("//")) return raw;
   return "";
 }
 
@@ -830,7 +836,7 @@ function computeRemainingSeconds(payload, nowMs) {
   return null;
 }
 
-function normalizeItem(raw, fallbackKind) {
+function normalizeItem(raw, fallbackKind, authToken) {
   if (!raw || typeof raw !== "object") return null;
   const title = String(raw.title || raw.name || "").trim();
   if (!title) return null;
@@ -842,7 +848,7 @@ function normalizeItem(raw, fallbackKind) {
   if (raw.episodes && Number(raw.episodes) > 0) metaParts.push(`${Number(raw.episodes)} 集`);
   if (raw.rating) metaParts.push(`★ ${String(raw.rating).trim()}`);
   if (raw.subtitle || raw.meta) metaParts.push(String(raw.subtitle || raw.meta).trim());
-  const img = safeImageUrl(raw.poster || raw.thumb || raw.cover || raw.logo || "");
+  const img = safeImageUrl(raw.art || raw.poster || raw.thumb || raw.cover || raw.logo || "", authToken);
   return { title, kind, key, metaParts: metaParts.filter(Boolean).slice(0, 3), img };
 }
 
@@ -859,7 +865,7 @@ function normalizeRequestEntry(raw) {
   return { id, title, kind, key, guest_name, ts, status };
 }
 
-function normalizeCatalog(payload) {
+function normalizeCatalog(payload, authToken) {
   const data = payload && typeof payload === "object" ? payload : {};
   const session = data.session && typeof data.session === "object" ? data.session : data;
   const label = String(session.label || data.label || data.name || "客厅观影派对").trim() || "客厅观影派对";
@@ -877,21 +883,21 @@ function normalizeCatalog(payload) {
   const seen = new Set();
 
   if (Array.isArray(data.movies)) {
-    for (const row of data.movies) pushUnique(movies, seen, normalizeItem(row, "movie"));
+    for (const row of data.movies) pushUnique(movies, seen, normalizeItem(row, "movie", authToken));
   }
   const rawShows = Array.isArray(data.shows) ? data.shows
     : Array.isArray(data.series) ? data.series
     : Array.isArray(data.tv) ? data.tv : [];
-  for (const row of rawShows) pushUnique(shows, seen, normalizeItem(row, "show"));
+  for (const row of rawShows) pushUnique(shows, seen, normalizeItem(row, "show", authToken));
 
   const rawLive = Array.isArray(data.live) ? data.live
     : Array.isArray(data.channels) ? data.channels : [];
-  for (const row of rawLive) pushUnique(live, seen, normalizeItem(row, "live"));
+  for (const row of rawLive) pushUnique(live, seen, normalizeItem(row, "live", authToken));
 
   const flat = Array.isArray(data.items) ? data.items
     : Array.isArray(data.catalog) ? data.catalog : [];
   for (const row of flat) {
-    const item = normalizeItem(row, "movie");
+    const item = normalizeItem(row, "movie", authToken);
     if (!item) continue;
     if (item.kind === "live") pushUnique(live, seen, item);
     else if (item.kind === "show") pushUnique(shows, seen, item);
@@ -1273,7 +1279,7 @@ function formatCooldownMessage(payload, retryAfterHeader) {
         return;
       }
       const data = await safeJson(res);
-      const norm = normalizeCatalog(data);
+      const norm = normalizeCatalog(data, token);
       state.label = norm.label;
       state.movies = norm.movies;
       state.shows = norm.shows;

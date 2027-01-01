@@ -431,6 +431,12 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(h_ok.status, 200)
         self.assertEqual(self.library.served, [self.lib_id])
 
+        # Public tunnel header blocks LAN IP access
+        h_tunnel = FakeHandler(ip="192.168.1.50", caller=None)
+        h_tunnel._is_public_tunnel = lambda: True
+        self.assertTrue(dlna.media(h_tunnel, self.relay, f"/api/dlna/media/{tok}"))
+        self.assertEqual(h_tunnel.status, 404)
+
         # Expired token rejected
         self.clock.t += 4000
         h_exp = FakeHandler(ip="192.168.1.50", caller=None)

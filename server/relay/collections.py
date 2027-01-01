@@ -20,7 +20,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import home, libmeta
+from . import home, kids as kids_mod, libmeta, vault as vault_mod
 
 PREFIX = "/api/collections"
 MAX_RULES = 30
@@ -645,9 +645,27 @@ class Collections:
         self.store = Store(path)
         self.clock = clock
 
-    def list_all(self, caller, user_tags: dict | None = None) -> dict:
+    def list_all(
+        self,
+        caller,
+        user_tags: dict | None = None,
+        hidden_hashes: set[str] | None = None,
+        kids_tags: set[str] | None = None,
+    ) -> dict:
         now = float(self.clock())
-        movies, shows = _build_entries(getattr(self.relay, "library", None))
+        library = getattr(self.relay, "library", None)
+        movies, shows = _build_entries(library)
+        if hidden_hashes or kids_tags is not None:
+            movies = [
+                it for it in movies
+                if not vault_mod.is_library_item_hidden(library, hidden_hashes, it)
+                and kids_mod.kids_allows_item(library, it, kids_tags, user_tags=user_tags)
+            ]
+            shows = [
+                it for it in shows
+                if not vault_mod.is_library_item_hidden(library, hidden_hashes, dict(it, show=it.get("show") or it.get("title"), show_id=it.get("id")))
+                and kids_mod.kids_allows_item(library, it, kids_tags, user_tags=user_tags)
+            ]
         entries = movies + shows
         watched = _watched_ids(self.relay, caller.user)
 

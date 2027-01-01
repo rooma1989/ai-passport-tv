@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 import hashlib
 import time
 
-from . import accountfeeds, home
+from . import accountfeeds, home, vault as vault_mod
 
 PATH = "/api/updates/calendar"
 DEFAULT_DAYS = 14
@@ -132,7 +132,8 @@ def _add_item(buckets: dict[date, list[dict]], seen: set[str], day: date, item: 
 
 
 def _gather_library(relay, today: date, oldest: date, now_ts: float,
-                    buckets: dict[date, list[dict]], seen: set[str]) -> None:
+                    buckets: dict[date, list[dict]], seen: set[str],
+                    hidden_hashes: set[str] | None = None) -> None:
     library = getattr(relay, "library", None)
     if library is None:
         return
@@ -144,6 +145,8 @@ def _gather_library(relay, today: date, oldest: date, now_ts: float,
     ep_groups: dict[tuple[str, date], list[dict]] = {}
     for item in raw_items:
         if not isinstance(item, dict) or not item.get("id"):
+            continue
+        if hidden_hashes and vault_mod.is_library_item_hidden(library, hidden_hashes, item):
             continue
         added = _ts(item.get("added"))
         if added <= 0:
@@ -343,7 +346,8 @@ def _gather_cached_feeds(relay, caller, today: date, oldest: date, now_ts: float
 
 
 def _gather_wishes(relay, caller, today: date, oldest: date, now_ts: float,
-                   buckets: dict[date, list[dict]], seen: set[str]) -> None:
+                   buckets: dict[date, list[dict]], seen: set[str],
+                   hidden_hashes: set[str] | None = None) -> None:
     library = getattr(relay, "library", None)
     if library is None:
         return
@@ -365,6 +369,8 @@ def _gather_wishes(relay, caller, today: date, oldest: date, now_ts: float,
 
     for row in rows:
         if not isinstance(row, dict) or not row.get("title"):
+            continue
+        if hidden_hashes and vault_mod.is_library_item_hidden(library, hidden_hashes, row):
             continue
         ts = _ts(row.get("got") or row.get("at") or row.get("added"))
         if ts > 0:
@@ -390,7 +396,13 @@ def _gather_wishes(relay, caller, today: date, oldest: date, now_ts: float,
         })
 
 
-def calendar(relay, caller, days: int = DEFAULT_DAYS) -> dict:
+def calendar(
+    relay,
+    caller,
+    days: int = DEFAULT_DAYS,
+    *,
+    hidden_hashes: set[str] | None = None,
+) -> dict:
     """聚合最近 days（1..30）天的更新日历，纯本地/缓存读取，不发任何外网请求。"""
     n_days = max(MIN_DAYS, min(MAX_DAYS, int(days or DEFAULT_DAYS)))
     clock = getattr(relay, "clock", time.time)
@@ -401,10 +413,10 @@ def calendar(relay, caller, days: int = DEFAULT_DAYS) -> dict:
     buckets: dict[date, list[dict]] = {}
     seen: set[str] = set()
 
-    _gather_library(relay, today, oldest, now_ts, buckets, seen)
+    _gather_library(relay, today, oldest, now_ts, buckets, seen, hidden_hashes=hidden_hashes)
     _gather_account_rows(relay, caller, today, oldest, now_ts, buckets, seen)
     _gather_cached_feeds(relay, caller, today, oldest, now_ts, buckets, seen)
-    _gather_wishes(relay, caller, today, oldest, now_ts, buckets, seen)
+    _gather_wishes(relay, caller, today, oldest, now_ts, buckets, seen, hidden_hashes=hidden_hashes)
 
     days_out: list[dict] = []
     all_items: list[dict] = []

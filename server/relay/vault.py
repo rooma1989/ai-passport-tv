@@ -52,6 +52,8 @@ ERR_BIOMETRIC_WRONG = "生物识别校验失败"
 _UID_RE = re.compile(r"^[A-Za-z0-9_@+-]{1,128}$")
 _PIN_RE = re.compile(r"^[0-9]{4,8}$")
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_HEX_PREFIX_ID_RE = re.compile(r"^[ms]([0-9a-f]{4,}(?:-\d{1,2})?)$")
+_ITEM_KEY_PREFIXES = ("lib:", "library:", "show:")
 
 
 class VaultError(Exception):
@@ -123,6 +125,173 @@ def _verify_pin_hash(pin: str, salt_hex: str, pin_hash_hex: str) -> bool:
 
 def _sha256_hex(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _strip_key_prefix(key: str) -> str:
+    bare = key.strip()
+    changed = True
+    while changed and bare:
+        changed = False
+        for prefix in _ITEM_KEY_PREFIXES:
+            if bare.startswith(prefix):
+                bare = bare[len(prefix):].strip()
+                changed = True
+                break
+    match = _HEX_PREFIX_ID_RE.fullmatch(bare)
+    if match:
+        bare = match.group(1)
+    return bare
+
+
+def expand_item_hashes(key: str, title: str = "") -> set[str]:
+    """将保险箱条目的 key/title 展开为覆盖常见前缀/变体的 SHA-256 哈希集合。"""
+    out: set[str] = set()
+    raw = str(key or "").strip()
+    if raw:
+        out.add(_sha256_hex(raw))
+        bare = _strip_key_prefix(raw)
+        if bare:
+            for variant in (
+                bare,
+                f"lib:{bare}",
+                f"library:{bare}",
+                f"show:{bare}",
+                f"m{bare}",
+                f"s{bare}",
+            ):
+                out.add(_sha256_hex(variant))
+    t_raw = str(title or "").strip()
+    if t_raw:
+        out.add(_sha256_hex(t_raw))
+        t_collapsed = " ".join(t_raw.split())
+        if t_collapsed:
+            out.add(_sha256_hex(t_collapsed))
+            out.add(_sha256_hex(t_collapsed.lower()))
+            out.add(_sha256_hex(t_collapsed.casefold()))
+    return out
+
+
+def _library_show_key(library, name: str) -> str:
+    text = str(name or "").strip()
+    if not text:
+        return ""
+    fn = getattr(library, "show_key", None)
+    if callable(fn):
+        try:
+            return str(fn(text))
+        except Exception:  # noqa: BLE001
+            pass
+    return hashlib.sha1(" ".join(text.casefold().split()).encode("utf-8")).hexdigest()[:12]
+
+
+def _library_meta_entry(library, key: str):
+    meta = getattr(library, "meta", None)
+    if meta is None or not key:
+        return None
+    getter = getattr(meta, "get", None)
+    if callable(getter):
+        try:
+            return getter(key)
+        except Exception:  # noqa: BLE001
+            pass
+    all_fn = getattr(meta, "all", None)
+    if callable(all_fn):
+        try:
+            entries = all_fn()
+            return entries.get(key) if isinstance(entries, dict) else None
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
+
+def _hash_hit(hidden: set[str], value: str) -> bool:
+    raw = str(value or "").strip()
+    if not raw:
+        return False
+    if _sha256_hex(raw) in hidden:
+        return True
+    collapsed = " ".join(raw.split())
+    if collapsed and (
+        _sha256_hex(collapsed) in hidden
+        or _sha256_hex(collapsed.lower()) in hidden
+        or _sha256_hex(collapsed.casefold()) in hidden
+    ):
+        return True
+    return False
+
+
+def is_library_item_hidden(library, hidden_hashes: set[str] | None, item_or_id) -> bool:
+    """检查片库条目（或其 ID/key）是否命中保险箱隐藏哈希集合。
+
+    对于剧集（episode），同时解析其父剧集 show_id、剧名及豆瓣/TMDB 匹配标题。
+    """
+    if not hidden_hashes:
+        return False
+    item = None
+    if isinstance(item_or_id, dict):
+        item = item_or_id
+    elif isinstance(item_or_id, str):
+        raw = item_or_id.strip()
+        if not raw:
+            return False
+        if expand_item_hashes(raw) & hidden_hashes:
+            return True
+        bare = _strip_key_prefix(raw)
+        if library is not None and bare and callable(getattr(library, "item", None)):
+            try:
+                found = library.item(bare)
+                if isinstance(found, dict):
+                    item = found
+            except Exception:  # noqa: BLE001
+                item = None
+        if item is None:
+            return False
+    else:
+        return False
+
+    iid = str(item.get("id") or "").strip()
+    if iid:
+        for cand in (iid, f"lib:{iid}", f"library:{iid}", f"m{iid}", f"s{iid}", f"show:{iid}"):
+            if _sha256_hex(cand) in hidden_hashes:
+                return True
+    raw_key = str(item.get("key") or "").strip()
+    if raw_key and (expand_item_hashes(raw_key) & hidden_hashes):
+        return True
+    for field in ("title", "name"):
+        if _hash_hit(hidden_hashes, str(item.get(field) or "")):
+            return True
+
+    show_name = str(item.get("show") or "").strip()
+    show_id = str(item.get("show_id") or "").strip()
+    if not show_id and show_name:
+        show_id = _library_show_key(library, show_name)
+    if show_id:
+        for cand in (show_id, f"lib:{show_id}", f"library:{show_id}", f"show:{show_id}", f"s{show_id}"):
+            if _sha256_hex(cand) in hidden_hashes:
+                return True
+    if show_name and _hash_hit(hidden_hashes, show_name):
+        return True
+
+    if library is not None:
+        meta_keys: list[str] = []
+        if item.get("kind") == "episode" or show_id:
+            if show_id:
+                meta_keys.append(f"s{show_id}")
+                season = item.get("season")
+                if season is not None and not isinstance(season, bool):
+                    try:
+                        meta_keys.append(f"s{show_id}-{int(season)}")
+                    except (TypeError, ValueError):
+                        pass
+        elif iid:
+            meta_keys.append(f"m{iid}")
+        for mkey in meta_keys:
+            entry = _library_meta_entry(library, mkey)
+            if isinstance(entry, dict) and entry.get("state") == "matched":
+                for field in ("title", "original"):
+                    if _hash_hit(hidden_hashes, str(entry.get(field) or "")):
+                        return True
+    return False
 
 
 def _public_item(item: dict) -> dict:
@@ -452,16 +621,41 @@ class VaultStore:
             self._save_locked(safe_uid, data)
             return True, {"token": token, "status": self._status_locked(safe_uid, sid, data, now)}, 200
 
-    def clear_biometric(self, uid: str) -> dict:
-        """清空该用户已保存的全部生物识别令牌哈希并落盘。"""
+    def clear_biometric(self, uid: str, session_id: str = "", pin: str | None = None) -> dict:
+        """清空该用户已保存的全部生物识别令牌哈希并落盘。
+
+        需要当前会话已解锁，或提供正确的 PIN 码（受防爆破限流保护）；否则抛出 ``VaultError(..., 403/429)``。
+        """
         safe_uid = _sanitize_uid(uid)
+        sid = _norm_session(session_id)
         now = float(self.clock())
         with self._lock:
             data = self._load_locked(safe_uid)
-            if data is not None:
-                data["biometric_hashes"] = []
-                self._save_locked(safe_uid, data)
-            return self._status_locked(safe_uid, "", data, now)
+            if data is None:
+                return self._status_locked(safe_uid, sid, None, now)
+            unlocked, _ = self._unlock_remaining_locked(safe_uid, sid, now)
+            if not unlocked:
+                if self._is_rate_limited_locked(safe_uid, now):
+                    raise VaultError(ERR_RATE_LIMIT, 429)
+                if pin is None or pin == "":
+                    raise VaultError(ERR_LOCKED, 403)
+                if not _valid_pin_format(pin):
+                    raise VaultError(ERR_PIN_FORMAT, 400)
+                if not _verify_pin_hash(pin, data["salt_hex"], data["pin_hash_hex"]):
+                    self._record_failure_locked(safe_uid, now)
+                    raise VaultError(ERR_PIN_WRONG, 403)
+                self._clear_failures_locked(safe_uid)
+            data["biometric_hashes"] = []
+            self._save_locked(safe_uid, data)
+            return self._status_locked(safe_uid, sid, data, now)
+
+    def forget(self, uid: str) -> None:
+        """删除指定用户的保险箱文件并清理内存解锁会话与限流记录。"""
+        safe_uid = _sanitize_uid(uid)
+        with self._lock:
+            self._remove_file_locked(safe_uid)
+            self._lock_sessions_locked(safe_uid, None)
+            self._clear_failures_locked(safe_uid)
 
     def unlock_with_biometric(
         self,
@@ -496,6 +690,74 @@ class VaultStore:
             self._clear_failures_locked(safe_uid)
             self._grant_unlock_locked(safe_uid, sid, data["auto_lock_min"], now)
             return True, self._status_locked(safe_uid, sid, data, now), 200
+
+    def all_user_hashes(self, uid: str) -> list[str]:
+        """无视当前解锁状态，返回该用户保险箱全部条目的展开 SHA-256 哈希列表（供 Spotlight 防御性过滤）。"""
+        safe_uid = _sanitize_uid(uid)
+        with self._lock:
+            data = self._load_locked(safe_uid)
+            if data is None:
+                return []
+            out: set[str] = set()
+            for item in data["items"]:
+                out.update(expand_item_hashes(item.get("key") or "", item.get("title") or ""))
+            return sorted(out)
+
+    def all_hidden_hashes(
+        self,
+        *,
+        exclude_unlocked_for: tuple[str, str] | None = None,
+    ) -> set[str]:
+        """合并所有用户保险箱文件中的隐藏条目展开哈希。
+
+        若 ``exclude_unlocked_for=(uid, session_id)`` 且该用户的该会话当前已解锁，
+        仅排除该用户自己的保险箱条目（其他用户的隐藏条目依然保持隐藏）。
+        """
+        now = float(self.clock())
+        with self._lock:
+            if not self.root.is_dir():
+                return set()
+            skip_uid: str | None = None
+            if exclude_unlocked_for is not None:
+                raw_uid, raw_sid = exclude_unlocked_for
+                try:
+                    ex_uid = _sanitize_uid(raw_uid)
+                    ex_sid = _norm_session(raw_sid)
+                except VaultError:
+                    ex_uid = ""
+                    ex_sid = ""
+                if ex_uid:
+                    ex_data = self._load_locked(ex_uid)
+                    if ex_data is not None:
+                        unlocked, _ = self._unlock_remaining_locked(ex_uid, ex_sid, now)
+                        if unlocked:
+                            skip_uid = ex_uid
+            out: set[str] = set()
+            try:
+                entries = list(self.root.glob("*.json"))
+            except OSError:
+                return out
+            for fpath in entries:
+                if fpath.name.startswith("."):
+                    continue
+                if skip_uid is not None and fpath.stem == skip_uid:
+                    continue
+                try:
+                    if not fpath.is_file():
+                        continue
+                    raw = json.loads(fpath.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(raw, dict):
+                    continue
+                raw_items = raw.get("items")
+                if not isinstance(raw_items, list):
+                    continue
+                for item in raw_items:
+                    if not isinstance(item, dict):
+                        continue
+                    out.update(expand_item_hashes(item.get("key") or "", item.get("title") or ""))
+            return out
 
     def hidden_hashes(self, uid: str, session_id: str) -> list[str]:
         """保险箱已配置且当前会话未解锁时，返回隐藏条目 key 的完整 64 位 SHA-256 列表。

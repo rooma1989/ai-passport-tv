@@ -150,6 +150,13 @@ def _export(handler, relay, root: Path, logins: bool, caller, ip: str) -> None:
         relay.accounts.audit("backup.export", caller.user, ip, "backup", "",
                              f"{len(manifest['files'])} 个文件" + ("，含登录信息" if logins else ""))
         relay.log(f"导出设置：{len(manifest['files'])} 个文件，{size // 1024} KB" + ("（含登录信息）" if logins else ""))
+        hooks = getattr(relay, "webhooks", None)
+        if hooks is not None:
+            hooks.dispatch_async(
+                "backup_done",
+                "备份已完成",
+                f"已导出 {len(manifest['files'])} 个文件（{size // 1024} KB）" + ("，含登录信息" if logins else ""),
+            )
         handler.send_response(200)
         for name, value in (("Content-Type", "application/zip"), ("Content-Length", str(size)),
                             ("Content-Disposition", f'attachment; filename="{backup.export_name(manifest)}"'),

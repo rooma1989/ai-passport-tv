@@ -1102,6 +1102,31 @@ def _delete_user(relay, user: dict, body: dict, caller, ip: str) -> dict:
         relay.favorites.forget(user["id"])         # 他的视频收藏（favorites.py）
     if getattr(relay, "cnplat", None) is not None:
         relay.cnplat.forget(user["id"])            # 他的优酷 / 腾讯视频会话与最近观看（cnplat.py）
+    for attr in ("playlists", "bookmarks", "watchrules", "vault", "kids",
+                 "companion", "reminders", "libtags", "dvr", "kiosk"):
+        store = getattr(relay, attr, None)
+        forget_fn = getattr(store, "forget", None) if store is not None else None
+        if callable(forget_fn):
+            try:
+                forget_fn(user["id"])
+            except Exception as error:  # noqa: BLE001
+                relay.log(f"总后台：清理用户 {user['id']} 的 {attr} 失败：{type(error).__name__}")
+    pc_prog = getattr(relay, "pc_progress", None)
+    if pc_prog is not None:
+        forget_prefix = getattr(pc_prog, "forget_prefix", None)
+        if callable(forget_prefix):
+            try:
+                forget_prefix(user["id"], "")
+            except Exception as error:  # noqa: BLE001
+                relay.log(f"总后台：清理用户 {user['id']} 的观看进度失败：{type(error).__name__}")
+    dismissed = getattr(relay, "_dismissed_continue", None) or getattr(relay, "dismissed_continue", None)
+    if dismissed is not None:
+        forget_fn = getattr(dismissed, "forget", None)
+        if callable(forget_fn):
+            try:
+                forget_fn(user["id"])
+            except Exception as error:  # noqa: BLE001
+                relay.log(f"总后台：清理用户 {user['id']} 的已忽略条目失败：{type(error).__name__}")
     for device_id in unbound:
         _kick(relay, device_id)
     relay.sync_devices()

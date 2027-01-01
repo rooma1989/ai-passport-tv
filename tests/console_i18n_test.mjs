@@ -202,4 +202,32 @@ assert.equal(navHomeText.nodeValue, "Library");
 i18n.applyLocale("zh", mockDoc);
 assert.equal(navHomeText.nodeValue, "片库");
 
+// ---- MutationObserver translates dynamically inserted nodes in "en" and disconnects on "zh" ----
+{
+  let observerCb = null;
+  let observeCount = 0;
+  let disconnectCount = 0;
+  class MockMutationObserver {
+    constructor(cb) { observerCb = cb; }
+    observe() { observeCount++; }
+    disconnect() { disconnectCount++; }
+  }
+  const obsWin = {};
+  const obsScript = new vm.Script(src, { filename: "console-i18n.js#observer" });
+  obsScript.runInNewContext({ window: obsWin, MutationObserver: MockMutationObserver, queueMicrotask });
+  const obsI18n = obsWin.__rootvI18n;
+  const obsDoc = { documentElement: { lang: "zh-CN" }, body: makeEl("body", {}, []) };
+  obsI18n.applyLocale("en", obsDoc);
+  assert.equal(observeCount, 1, "observer attached in en");
+  const dynText = makeText("立即播放");
+  const dynBtn = makeEl("button", { title: "录制 (DVR)" }, [dynText]);
+  observerCb([{ addedNodes: [dynBtn] }]);
+  await new Promise((r) => queueMicrotask(r));
+  assert.equal(dynText.nodeValue, "Play Now", "MutationObserver translates inserted text");
+  assert.equal(dynBtn.getAttribute("title"), "Record (DVR)", "MutationObserver translates inserted attrs");
+  const beforeZh = disconnectCount;
+  obsI18n.applyLocale("zh", obsDoc);
+  assert.ok(disconnectCount > beforeZh, "observer disconnected on zh");
+}
+
 console.log(`console_i18n_test: OK (${keys.length} dictionary entries)`);

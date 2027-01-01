@@ -19,6 +19,19 @@ ROOT = Path(__file__).resolve().parents[1]
 PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
 
 FAST_PATTERNS = (
+    "test_front",
+    "test_macos_shell",
+    "test_relay_console",
+    "test_relay_admin",
+    "test_tenancy",
+    "test_pc_remote",
+    "test_relay_cnplat",
+    "test_relay_favorites",
+    "test_relay_pansou",
+    "test_relay_dlna",
+    "test_relay_bookmarks",
+    "test_relay_watchrules",
+    "test_relay_companion",
     "test_relay_resp_cache",
     "test_relay_static",
     "test_relay_json_gzip",

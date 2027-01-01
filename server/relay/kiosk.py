@@ -159,6 +159,14 @@ class KioskStore:
             self._sessions.pop(sid, None)
             return {"ok": True, "removed": True, "id": sid}
 
+    def forget(self, uid: str) -> None:
+        """移除指定房主创建的全部访客点播台会话。"""
+        target = str(uid or "default")
+        with self._lock:
+            gone = [sid for sid, sess in self._sessions.items() if sess["host_uid"] == target]
+            for sid in gone:
+                self._sessions.pop(sid, None)
+
     def verify_token(self, token: str) -> dict | None:
         now = float(self.clock())
         with self._lock:

@@ -325,6 +325,12 @@ class PcProgress:
             if self._data.get(str(user), {}).pop(key, None) is not None:
                 self._save()
 
+    def forget_user(self, user: int) -> None:
+        """删除指定用户的全部播放进度记录。"""
+        with self.lock:
+            if self._data.pop(str(user), None) is not None:
+                self._save()
+
     def forget_prefix(self, user: int, prefix: str) -> int:
         """去掉这个用户键以 prefix 开头的所有记录（清空片库的播放历史：lib:），别的不动；返回去掉了几条。"""
         with self.lock:

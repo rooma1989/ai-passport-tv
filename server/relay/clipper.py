@@ -67,6 +67,15 @@ class ClipManager:
         self._busy_lock = threading.Lock()
         self._items: dict[str, dict] = {}
         self._ensure_dir()
+        self._sweep_orphans()
+
+    def _sweep_orphans(self) -> None:
+        try:
+            for entry in os.scandir(self.clips_dir):
+                if entry.is_file(follow_symlinks=False) or entry.is_symlink():
+                    _unlink_quiet(entry.path)
+        except OSError:
+            pass
 
     def _ensure_dir(self) -> None:
         self.clips_dir.mkdir(parents=True, exist_ok=True)
@@ -81,15 +90,21 @@ class ClipManager:
             entry = self._items.pop(cid, None)
             if entry is not None:
                 _unlink_quiet(entry["path"])
-        if len(self._items) > MAX_FILES:
-            ordered = sorted(self._items.values(), key=lambda e: (e["created"], e["id"]))
-            for entry in ordered[: len(self._items) - MAX_FILES]:
+        by_uid: dict = {}
+        for entry in self._items.values():
+            by_uid.setdefault(entry["uid"], []).append(entry)
+        for entries in by_uid.values():
+            if len(entries) <= MAX_FILES:
+                continue
+            entries.sort(key=lambda e: (e["created"], e["id"]))
+            for entry in entries[: len(entries) - MAX_FILES]:
                 self._items.pop(entry["id"], None)
                 _unlink_quiet(entry["path"])
 
     def _build_cmd(self, exe: str, real_src: str, start: float, dur: float, fmt: str, out_path: Path) -> list[str]:
         base = [
             exe, "-y", "-hide_banner", "-loglevel", "error",
+            "-protocol_whitelist", "file",
             "-ss", f"{start:.3f}", "-i", real_src, "-t", f"{dur:.3f}",
         ]
         if fmt == "mp4":
@@ -230,7 +245,7 @@ class ClipManager:
                 return None
             return dict(entry)
 
-    def serve_download(self, handler, uid, clip_id: str) -> bool:
+    def serve_download(self, handler, uid, clip_id: str, head_only: bool = False) -> bool:
         """按 64KB 分块流式返回片段下载响应；不可见或不存在时返回 False。"""
         entry = self.get_clip(uid, clip_id)
         if entry is None:
@@ -251,6 +266,8 @@ class ClipManager:
             handler.send_header("Cache-Control", "no-store")
             handler.send_header("X-Content-Type-Options", "nosniff")
             handler.end_headers()
+            if head_only:
+                return True
             try:
                 while True:
                     chunk = fh.read(CHUNK_SIZE)

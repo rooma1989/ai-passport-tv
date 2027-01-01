@@ -651,8 +651,9 @@ function clearRemoteEtagCache() { REMOTE_ETAG_CACHE.clear(); }
 async function call(method, path, body) {
   const options = { method, credentials: "same-origin", headers: {} };
   const isGet = method === "GET" && body === undefined;
-  if (isGet && REMOTE_ETAG_CACHE.has(path)) {
-    options.headers["If-None-Match"] = REMOTE_ETAG_CACHE.get(path).etag;
+  const cachedEntry = isGet ? REMOTE_ETAG_CACHE.get(path) : null;
+  if (cachedEntry) {
+    options.headers["If-None-Match"] = cachedEntry.etag;
   }
   if (body !== undefined) {
     options.headers["Content-Type"] = "application/json";
@@ -664,8 +665,15 @@ async function call(method, path, body) {
     $("gate").className = "gate on";
     throw new Error("登录已失效");
   }
-  if (isGet && response.status === 304 && REMOTE_ETAG_CACHE.has(path)) {
-    return JSON.parse(REMOTE_ETAG_CACHE.get(path).raw);
+  if (isGet && response.status === 304) {
+    if (cachedEntry) return JSON.parse(cachedEntry.raw);
+    const retryResp = await fetch(path, { method: "GET", credentials: "same-origin", cache: "no-store", headers: {} });
+    if (retryResp.status === 404) {
+      clearRemoteEtagCache();
+      $("gate").className = "gate on";
+      throw new Error("登录已失效");
+    }
+    return retryResp.json();
   }
   if (isGet && response.status === 200) {
     const etag = response.headers && response.headers.get ? response.headers.get("ETag") : "";
@@ -679,6 +687,7 @@ async function call(method, path, body) {
       REMOTE_ETAG_CACHE.set(path, { etag, raw });
       return JSON.parse(raw);
     }
+    REMOTE_ETAG_CACHE.delete(path);
   }
   return response.json();
 }

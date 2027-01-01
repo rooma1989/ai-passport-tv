@@ -7,9 +7,11 @@ raw webhook URL via API responses; only masked host display is returned.
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import os
+import queue
 import secrets
 import socket
 import threading
@@ -24,6 +26,7 @@ EVENTS = ("library_new", "dvr_done", "backup_done", "health_warn", "test")
 MAX_URL_LEN = 512
 SEND_TIMEOUT_S = 8
 _MAX_RESP_BYTES = 4096
+_ASYNC_QUEUE_MAX = 16
 
 
 def _ip_is_global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -41,37 +44,37 @@ def _ip_is_global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return bool(ip.is_global)
 
 
-def validate_webhook_url(url: str, *, resolve_fn=None) -> tuple[bool, str]:
-    """Validate that ``url`` is an HTTPS URL pointing exclusively to global IPs."""
+def _resolve_global_ips(url: str, *, resolve_fn=None) -> tuple[bool, str, list[str]]:
+    """Validate that ``url`` is an HTTPS URL pointing exclusively to global IPs, returning them."""
     if not isinstance(url, str) or not url:
-        return False, "Webhook URL 不能为空"
+        return False, "Webhook URL 不能为空", []
     if len(url) > MAX_URL_LEN:
-        return False, f"Webhook URL 长度不能超过 {MAX_URL_LEN}"
+        return False, f"Webhook URL 长度不能超过 {MAX_URL_LEN}", []
     if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
-        return False, "Webhook URL 不能包含空白或控制字符"
+        return False, "Webhook URL 不能包含空白或控制字符", []
 
     try:
         parsed = urllib.parse.urlsplit(url)
     except ValueError:
-        return False, "Webhook URL 格式不正确"
+        return False, "Webhook URL 格式不正确", []
 
     if parsed.scheme.lower() != "https":
-        return False, "Webhook URL 仅允许使用 https://"
+        return False, "Webhook URL 仅允许使用 https://", []
     if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
-        return False, "Webhook URL 不允许包含认证信息"
+        return False, "Webhook URL 不允许包含认证信息", []
 
     host = parsed.hostname
     if not host:
-        return False, "Webhook URL 缺少主机名"
+        return False, "Webhook URL 缺少主机名", []
     if "%" in host:
-        return False, "Webhook URL 不允许包含 IPv6 区域标识"
+        return False, "Webhook URL 不允许包含 IPv6 区域标识", []
 
     try:
         port = parsed.port
     except ValueError:
-        return False, "Webhook URL 端口无效"
+        return False, "Webhook URL 端口无效", []
     if port is not None and not (1 <= port <= 65535):
-        return False, "Webhook URL 端口无效"
+        return False, "Webhook URL 端口无效", []
 
     try:
         literal = ipaddress.ip_address(host)
@@ -80,37 +83,47 @@ def validate_webhook_url(url: str, *, resolve_fn=None) -> tuple[bool, str]:
 
     if literal is not None:
         if not _ip_is_global(literal):
-            return False, "不允许向内网、本机或保留 IP 发送 Webhook"
-        return True, ""
+            return False, "不允许向内网、本机或保留 IP 发送 Webhook", []
+        return True, "", [str(literal)]
 
     lower_host = host.rstrip(".").lower()
     if lower_host == "localhost" or lower_host.endswith(".localhost"):
-        return False, "不允许向 localhost 发送 Webhook"
+        return False, "不允许向 localhost 发送 Webhook", []
 
     resolver = resolve_fn or socket.getaddrinfo
     try:
         infos = resolver(host, port or 443, type=socket.SOCK_STREAM)
     except OSError:
-        return False, "Webhook 域名解析失败"
+        return False, "Webhook 域名解析失败", []
     if not infos:
-        return False, "Webhook 域名未解析到可用地址"
+        return False, "Webhook 域名未解析到可用地址", []
 
+    ips: list[str] = []
     for entry in infos:
         try:
             sockaddr = entry[4]
             ip_str = str(sockaddr[0])
         except (IndexError, TypeError):
-            return False, "Webhook 域名解析结果无效"
+            return False, "Webhook 域名解析结果无效", []
         if "%" in ip_str:
-            return False, "不允许向带区域标识的地址发送 Webhook"
+            return False, "不允许向带区域标识的地址发送 Webhook", []
         try:
             ip = ipaddress.ip_address(ip_str)
         except ValueError:
-            return False, "Webhook 域名解析到无效地址"
+            return False, "Webhook 域名解析到无效地址", []
         if not _ip_is_global(ip):
-            return False, "目标域名解析到内网、本机或保留地址"
+            return False, "目标域名解析到内网、本机或保留地址", []
+        normalized = str(ip)
+        if normalized not in ips:
+            ips.append(normalized)
 
-    return True, ""
+    return True, "", ips
+
+
+def validate_webhook_url(url: str, *, resolve_fn=None) -> tuple[bool, str]:
+    """Validate that ``url`` is an HTTPS URL pointing exclusively to global IPs."""
+    ok, reason, _ips = _resolve_global_ips(url, resolve_fn=resolve_fn)
+    return ok, reason
 
 
 def mask_url(url: str) -> str:
@@ -162,6 +175,47 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         raise urllib.error.HTTPError(req.full_url, code, "不允许 Webhook 重定向", headers, fp)
 
 
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection pinned to a pre-validated IP address with original TLS SNI."""
+
+    def __init__(self, host, port=None, *, pinned_ip: str = "", **kwargs):
+        self._pinned_ip = pinned_ip
+        super().__init__(host, port=port, **kwargs)
+        self._orig_host = self.host
+
+    def connect(self):
+        raw_sock = socket.create_connection(
+            (self._pinned_ip, self.port),
+            self.timeout,
+            self.source_address,
+        )
+        try:
+            if self._tunnel_host:
+                self.sock = raw_sock
+                self._tunnel()
+            server_hostname = self._tunnel_host if self._tunnel_host else self._orig_host
+            self.sock = self._context.wrap_socket(raw_sock, server_hostname=server_hostname)
+        except BaseException:
+            raw_sock.close()
+            raise
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    """HTTPS handler connecting strictly to a validated global IP to stop DNS rebinding."""
+
+    def __init__(self, pinned_ip: str, context=None):
+        super().__init__(context=context)
+        self._pinned_ip = pinned_ip
+
+    def https_open(self, req):
+        pinned_ip = self._pinned_ip
+
+        def _factory(host, **kwargs):
+            return _PinnedHTTPSConnection(host, pinned_ip=pinned_ip, **kwargs)
+
+        return self.do_open(_factory, req, context=self._context)
+
+
 def _sanitize_error(error: Exception, secret_url: str) -> str:
     if isinstance(error, urllib.error.HTTPError):
         if 300 <= error.code < 400:
@@ -181,6 +235,8 @@ class WebhookStore:
         self.sender = sender
         self.resolve_fn = resolve_fn
         self._lock = threading.Lock()
+        self._async_queue: queue.Queue | None = None
+        self._worker_started = False
 
     def _defaults(self) -> dict:
         return {
@@ -318,6 +374,8 @@ class WebhookStore:
         message: str,
         *,
         force: bool = False,
+        override_url: str | None = None,
+        override_provider: str | None = None,
     ) -> tuple[dict, int]:
         if not isinstance(event, str) or event not in EVENTS:
             return {"ok": False, "error": "无效的事件类型"}, 400
@@ -333,19 +391,30 @@ class WebhookStore:
 
         now = float(self.clock())
         is_test = force or event == "test"
-        url = snap["url"]
+
+        if force and override_provider is not None:
+            if not isinstance(override_provider, str) or override_provider not in PROVIDERS:
+                return {"ok": False, "error": "不支持的 Webhook 类型"}, 400
+            provider = override_provider
+        else:
+            provider = snap["provider"]
+
+        if force and override_url is not None:
+            url = override_url
+        else:
+            url = snap["url"]
+
         if not url:
             err = "未配置 Webhook URL"
             self._record_status(tested=is_test, at=now, error=err)
             return {"ok": False, "error": err}, 400
 
-        # Re-validate immediately before dispatch to mitigate DNS rebinding.
-        ok, reason = validate_webhook_url(url, resolve_fn=self.resolve_fn)
-        if not ok:
-            self._record_status(tested=is_test, at=now, error=reason)
-            return {"ok": False, "error": reason}, 400
+        # Re-validate immediately before dispatch and pin connection to a validated global IP.
+        ok, reason, ips = _resolve_global_ips(url, resolve_fn=self.resolve_fn)
+        if not ok or not ips:
+            self._record_status(tested=is_test, at=now, error=reason or "Webhook 地址解析失败")
+            return {"ok": False, "error": reason or "Webhook 地址解析失败"}, 400
 
-        provider = snap["provider"]
         body_bytes = json.dumps(
             format_payload(provider, event, title, message, ts=now),
             ensure_ascii=False,
@@ -360,7 +429,11 @@ class WebhookStore:
                 self.sender(url, body_bytes, headers)
             else:
                 req = urllib.request.Request(url, data=body_bytes, headers=headers, method="POST")
-                opener = urllib.request.build_opener(_NoRedirectHandler())
+                opener = urllib.request.build_opener(
+                    urllib.request.ProxyHandler({}),
+                    _NoRedirectHandler(),
+                    _PinnedHTTPSHandler(ips[0]),
+                )
                 with opener.open(req, timeout=SEND_TIMEOUT_S) as resp:
                     resp.read(_MAX_RESP_BYTES)
         except Exception as error:  # noqa: BLE001
@@ -370,3 +443,39 @@ class WebhookStore:
 
         self._record_status(tested=is_test, at=now, error="")
         return {"ok": True, "event": event, "provider": provider, "sent_at": now}, 200
+
+    def _async_worker(self) -> None:
+        while True:
+            q = self._async_queue
+            if q is None:
+                return
+            job = q.get()
+            try:
+                event, title, message = job
+                self.send_event(event, title, message)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def dispatch_async(self, event: str, title: str, message: str) -> bool:
+        """Enqueue a webhook event non-blockingly. Never raises."""
+        try:
+            if not isinstance(event, str) or event not in EVENTS:
+                return False
+            with self._lock:
+                snap = self._load_locked()
+                if not snap["enabled"] or event not in snap["events"] or not snap["url"]:
+                    return False
+                if self._async_queue is None:
+                    self._async_queue = queue.Queue(maxsize=_ASYNC_QUEUE_MAX)
+                if not self._worker_started:
+                    self._worker_started = True
+                    threading.Thread(
+                        target=self._async_worker,
+                        name="webhook-dispatch",
+                        daemon=True,
+                    ).start()
+                q = self._async_queue
+            q.put_nowait((event, str(title or ""), str(message or "")))
+            return True
+        except Exception:  # noqa: BLE001
+            return False

@@ -242,13 +242,61 @@ class WebhookUnitTests(unittest.TestCase):
             def open(self, req_obj, timeout=None):
                 return handler.redirect_request(req_obj, None, 302, "Found", {}, "http://169.254.169.254/")
 
-        with unittest.mock.patch("urllib.request.build_opener", return_value=_RedirectOpener()):
+        with unittest.mock.patch("urllib.request.build_opener", return_value=_RedirectOpener()) as mock_build:
             res, code = store.send_event("test", "T", "M", force=True)
         self.assertEqual(code, 502)
         self.assertFalse(res["ok"])
         self.assertIn("重定向", res["error"])
         self.assertNotIn("very-secret-token", res["error"])
         self.assertNotIn("very-secret-token", store.get_config()["last_error"])
+        handlers = mock_build.call_args.args
+        self.assertTrue(any(isinstance(h, urllib.request.ProxyHandler) and h.proxies == {} for h in handlers))
+        self.assertTrue(any(isinstance(h, webhooks._NoRedirectHandler) for h in handlers))
+        self.assertTrue(any(isinstance(h, webhooks._PinnedHTTPSHandler) and h._pinned_ip == PUBLIC_IP for h in handlers))
+
+    def test_override_and_dispatch_async(self):
+        done = threading.Event()
+        sent = []
+
+        def fake_sender(url, body_bytes, headers):
+            sent.append((url, json.loads(body_bytes.decode("utf-8")), headers))
+            done.set()
+
+        store = webhooks.WebhookStore(
+            self.state_dir,
+            clock=lambda: self.now,
+            sender=fake_sender,
+            resolve_fn=self.resolve,
+        )
+        saved_url = "https://hooks.example.com/saved"
+        store.save_config(enabled=False, provider="generic", url=saved_url, events=["backup_done"])
+
+        # override_url blocked on SSRF
+        bad, code = store.send_event("test", "T", "M", force=True, override_url="https://127.0.0.1/x")
+        self.assertEqual(code, 400)
+        self.assertFalse(bad["ok"])
+
+        # override_url + override_provider works without altering saved config
+        ok_res, code = store.send_event(
+            "test", "T", "M", force=True,
+            override_url="https://hooks.example.com/temp",
+            override_provider="bark",
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(ok_res["ok"])
+        self.assertEqual(sent[0][0], "https://hooks.example.com/temp")
+        self.assertEqual(sent[0][1], {"title": "T", "body": "M"})
+        self.assertEqual(store.get_config()["provider"], "generic")
+
+        # dispatch_async skips when disabled
+        self.assertFalse(store.dispatch_async("backup_done", "备份", "完成"))
+        # Enable and dispatch async
+        store.save_config(enabled=True)
+        done.clear()
+        self.assertTrue(store.dispatch_async("backup_done", "备份", "完成"))
+        self.assertTrue(done.wait(timeout=3.0))
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[1][0], saved_url)
 
 
 class BackupM9UnitTests(unittest.TestCase):
@@ -265,6 +313,11 @@ class BackupM9UnitTests(unittest.TestCase):
 
     def test_diff_against_current_counts_all_buckets_without_contents(self):
         backup.export(self.root, self.archive, logins=False)
+        # Immediately after export, zero files should appear modified
+        clean_diff = backup.diff_against_current(self.root, self.archive)
+        self.assertEqual(clean_diff["summary"]["modified"], 0, clean_diff)
+        self.assertEqual(clean_diff["summary"]["added"], 0, clean_diff)
+        self.assertEqual(clean_diff["summary"]["removed"], 0, clean_diff)
         # 1. Modify an existing file
         (self.root / "pc-progress.json").write_text('{"1": {"modified": true}}', encoding="utf-8")
         # 2. Delete a file that IS in the archive (restore would re-add it -> "added")
@@ -278,7 +331,7 @@ class BackupM9UnitTests(unittest.TestCase):
         self.assertGreater(diff["archive_files"], 0)
         s = diff["summary"]
         self.assertEqual(s["added"], 1)
-        self.assertGreaterEqual(s["modified"], 1)
+        self.assertEqual(s["modified"], 1)
         self.assertEqual(s["removed"], 1)
         self.assertGreater(s["unchanged"], 0)
         self.assertEqual(s["added"] + s["modified"] + s["unchanged"], diff["archive_files"])
@@ -303,7 +356,7 @@ class BackupM9UnitTests(unittest.TestCase):
         fixed_now = time.mktime((2026, 12, 31, 12, 30, 0, 0, 0, -1))
         result = backup.export_offsite(self.root, self.offsite, logins=False, clock=lambda: fixed_now)
         self.assertTrue(result["ok"])
-        self.assertEqual(result["filename"], "RooTV-backup-20261231-1230.zip")
+        self.assertEqual(result["filename"], "RooTV-backup-20261231-123000.zip")
         out_path = self.offsite / result["filename"]
         self.assertTrue(out_path.is_file())
         self.assertEqual(stat.S_IMODE(out_path.stat().st_mode), 0o600)
@@ -311,6 +364,18 @@ class BackupM9UnitTests(unittest.TestCase):
         self.assertEqual(result["sha256"], hashlib.sha256(out_path.read_bytes()).hexdigest())
         self.assertGreater(result["files"], 0)
         self.assertEqual(list(self.offsite.glob("*.part")), [])
+
+        # Same-second collision appends suffix instead of overwriting
+        result2 = backup.export_offsite(self.root, self.offsite, logins=False, clock=lambda: fixed_now)
+        self.assertEqual(result2["filename"], "RooTV-backup-20261231-123000-2.zip")
+        self.assertTrue((self.offsite / result2["filename"]).is_file())
+
+        # Reject dest_dir equal to or inside root
+        inside = self.root / "backups"
+        inside.mkdir(parents=True, exist_ok=True)
+        for bad_target in (self.root, inside):
+            with self.assertRaises(backup.BackupError):
+                backup.export_offsite(self.root, bad_target)
 
         # Invalid target dirs rejected
         for bad_dir in ("", "relative/path", "/nonexistent-rootv-dir-xyz", "bad\x00path"):

@@ -66,6 +66,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
     private var pipMode: Bool = false
     private var isAlwaysOnTop: Bool = false
     private var isTransitioningFullScreen: Bool = false
+    private var pendingPipAfterFullScreen: Bool = false
     private var restoreTheaterAfterFullscreen: Bool?
     private var savedNormalFrame: NSRect?
     private var lastSyncedLoggedIn: Bool?
@@ -941,6 +942,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         if window?.styleMask.contains(.fullScreen) != true {
             isTransitioningFullScreen = false
         }
+        pendingPipAfterFullScreen = false
         restoreTheaterAfterFullscreen = nil
         isUnloadedForClose = false
         loadGeneration += 1
@@ -1026,13 +1028,23 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             guard let self = self else { return }
             self.delayedCacheCleanupWorkItem = nil
             guard self.loadGeneration == generation, !self.isWindowOpen else { return }
-            self.webView.configuration.websiteDataStore.removeData(
-                ofTypes: Self.cacheOnlyWebsiteDataTypes,
-                modifiedSince: .distantPast
-            ) {}
+            let store = self.webView.configuration.websiteDataStore
+            let suffixes = Array(Self.domainSuffix.values)
+            store.fetchDataRecords(ofTypes: Self.cacheOnlyWebsiteDataTypes) { records in
+                let cnRecords = records.filter { rec in
+                    let name = rec.displayName.lowercased()
+                    return suffixes.contains { name == $0 || name.hasSuffix("." + $0) }
+                }
+                guard !cnRecords.isEmpty else { return }
+                store.removeData(ofTypes: Self.cacheOnlyWebsiteDataTypes, for: cnRecords) {}
+            }
         }
         delayedCacheCleanupWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.delayedCacheCleanupDelay, execute: work)
+    }
+
+    func pauseForSystemOrBossHide() {
+        pauseAllMedia()
     }
 
     private func pauseAllMedia() {
@@ -1351,12 +1363,32 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         }
     }
 
+    private func clampedFrameOnVisibleScreen(_ frame: NSRect) -> NSRect {
+        if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) {
+            return frame
+        }
+        guard let visible = NSScreen.main?.visibleFrame else {
+            return frame
+        }
+        let w = min(frame.width, visible.width)
+        let h = min(frame.height, visible.height)
+        let x = visible.midX - w / 2.0
+        let y = visible.midY - h / 2.0
+        return NSRect(x: x.rounded(), y: y.rounded(), width: w, height: h)
+    }
+
     private func setPipMode(_ on: Bool, animated: Bool = true, notifyState: Bool = true) {
         guard let win = window, on != pipMode else { return }
         if on {
             if win.styleMask.contains(.fullScreen) {
-                win.toggleFullScreen(nil)
+                pendingPipAfterFullScreen = true
+                if !isTransitioningFullScreen {
+                    isTransitioningFullScreen = true
+                    win.toggleFullScreen(nil)
+                }
+                return
             }
+            pendingPipAfterFullScreen = false
             savedNormalFrame = win.frame
             pipMode = true
             if !isLoginMode && !theaterMode {
@@ -1384,6 +1416,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             pipButton.title = "退出画中画"
             updateQuickControlsVisibility()
         } else {
+            pendingPipAfterFullScreen = false
             pipMode = false
             pipOverlayBar.isHidden = true
             applyWindowLevel()
@@ -1394,7 +1427,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             setTopBarHidden(isFull && theaterMode && !isLoginMode)
             if let restore = savedNormalFrame {
                 savedNormalFrame = nil
-                win.setFrame(restore, display: true, animate: animated)
+                win.setFrame(clampedFrameOnVisibleScreen(restore), display: true, animate: animated)
             }
             pipButton.title = "画中画"
             updateQuickControlsVisibility()
@@ -1530,6 +1563,8 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             }
           }
           function apply() {
+            var existing = document.querySelector(".rootv-theater-player");
+            if (existing && existing.isConnected) return true;
             var p = findPlayer();
             if (!p) return false;
             if (p.classList.contains("rootv-theater-player")) return true;
@@ -1909,6 +1944,12 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
     func windowDidExitFullScreen(_ notification: Notification) {
         isTransitioningFullScreen = false
         applyWindowLevel()
+        syncFullscreenStateToJS(false)
+        if pendingPipAfterFullScreen {
+            pendingPipAfterFullScreen = false
+            setPipMode(true)
+            return
+        }
         if !pipMode {
             setTopBarHidden(false)
         }
@@ -1919,7 +1960,6 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
                 applyTheaterMode()
             }
         }
-        syncFullscreenStateToJS(false)
         webView.evaluateJavaScript(
             "window.__rootvCNKickVideoRepaint && window.__rootvCNKickVideoRepaint();",
             completionHandler: nil
@@ -1939,10 +1979,13 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
 
     func windowDidFailToExitFullScreen(_ window: NSWindow) {
         isTransitioningFullScreen = false
+        pendingPipAfterFullScreen = false
         syncFullscreenStateToJS(window.styleMask.contains(.fullScreen))
     }
 
     private func reclaimResourcesForClose(notifyClosed: Bool) {
+        let isCurrentlyFullScreen = window?.styleMask.contains(.fullScreen) == true
+        pendingPipAfterFullScreen = false
         if pipMode {
             setPipMode(false, animated: false, notifyState: false)
         } else {
@@ -1951,12 +1994,14 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             setTrafficLightsHidden(false)
             window?.collectionBehavior = [.fullScreenPrimary]
             window?.minSize = NSSize(width: 960, height: 540)
-            if window?.styleMask.contains(.fullScreen) != true {
+            if !isCurrentlyFullScreen {
                 setTopBarHidden(false)
             }
         }
         theaterMode = false
-        isTransitioningFullScreen = false
+        if !isCurrentlyFullScreen {
+            isTransitioningFullScreen = false
+        }
         restoreTheaterAfterFullscreen = nil
         cancelPendingTimers()
         loadGeneration += 1
@@ -2056,6 +2101,11 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             }
         }
         applyTheaterMode()
+        syncFullscreenStateToJS(window?.styleMask.contains(.fullScreen) == true)
+        webView.evaluateJavaScript(
+            "window.__rootvSetCNPipState && window.__rootvSetCNPipState(\(pipMode ? "true" : "false"));",
+            completionHandler: nil
+        )
         if !isLoginMode && abs(preferredPlaybackRate - 1.0) > 0.01 {
             dispatchMediaExec(cmd: "rate", jsPayload: ["rate": preferredPlaybackRate])
         }

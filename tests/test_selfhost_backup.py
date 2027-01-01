@@ -64,6 +64,9 @@ def seed(root: Path, users=("管理员",)) -> None:
         "library-meta.json": '{"m": 1}',
         "library-assign.json": '{"groups": {"g1": {"name": "剧"}}}',
         "library-custom-art.json": '{"items": {"lib1": "custom-1.jpg"}}',
+        "library-versions.json": '{"items": {}, "names": {}}',
+        "library-web.json": '{"items": []}',
+        "library-douban/wish.json": '{"users": {}}',
         "smart-collections.json": '{"collections": [{"id": "sc_1", "name": "高分4K"}]}',
         "library-art/douban-1.jpg": "jpeg",
         "library-custom-art/custom-1.jpg": "custom-jpeg",
@@ -173,7 +176,8 @@ class ExportTests(unittest.TestCase):
         found = names(self.out / "b.zip")
         for rel in ("tv.db", "config.toml", "channels.txt", "channels.txt.meta.json", "channels.txt.subs.json",
                     "library.json", "library-index.json", "library-meta.json", "library-assign.json",
-                    "library-custom-art.json", "smart-collections.json", "library-art/douban-1.jpg", "library-custom-art/custom-1.jpg",
+                    "library-custom-art.json", "library-versions.json", "library-web.json", "library-douban/wish.json",
+                    "smart-collections.json", "library-art/douban-1.jpg", "library-custom-art/custom-1.jpg",
                     "pansou.json", "pc-progress.json", "live-plays.json",
                     "dismissed-continue.json", "feeds/1.json", "favorites/1.json", "playlists/1.json", "bookmarks/1.json", "watch-rules/1.json", "vault/1.json", "companion.json", "cnplat/1.json",
                     "websites/sites.json", "openlist/settings.json",
@@ -203,6 +207,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(accounts.user(1)["name"], "管理员", "the database is a real, consistent copy")
         accounts.close()
         self.assertEqual(listed["app_version"], "9.9")
+        self.assertEqual(stat.S_IMODE((self.out / "b.zip").stat().st_mode), 0o600)
 
     def test_with_logins_adds_secrets_drive_database_and_cookies(self):
         backup.export(self.root, self.out / "b.zip", logins=True)
@@ -419,7 +424,9 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE((other / "websites" / "cookies" / "youku.com.txt").stat().st_mode), 0o600)
         for fpath in ("playlists/1.json", "bookmarks/1.json", "watch-rules/1.json", "vault/1.json", "companion.json", "smart-collections.json", "library-custom-art.json", "library-custom-art/custom-1.jpg"):
             self.assertEqual(stat.S_IMODE((other / fpath).stat().st_mode), 0o600, fpath)
-        for folder in ("favorites", "playlists", "bookmarks", "watch-rules", "vault", "cnplat", "library-custom-art", "websites", "websites/cookies"):
+        for folder in ("favorites", "playlists", "bookmarks", "watch-rules", "vault", "cnplat",
+                       "library-custom-art", "library-douban", "feeds", "secrets", "openlist/data",
+                       "youtube", "websites", "websites/cookies"):
             self.assertEqual(stat.S_IMODE((other / folder).stat().st_mode), 0o700, folder)
 
     def test_without_logins_keeps_this_machines_logins(self):
@@ -629,7 +636,7 @@ class EndpointTests(unittest.TestCase):
         status, headers, payload = self.raw("admin", "POST", "/api/admin/backup/export", b'{"logins": false}')
         self.assertEqual(status, 200)
         self.assertEqual(headers["Content-Type"], "application/zip")
-        self.assertRegex(headers["Content-Disposition"], r'attachment; filename="RooTV-backup-\d{8}-\d{4}\.zip"')
+        self.assertRegex(headers["Content-Disposition"], r'attachment; filename="RooTV-backup-\d{8}-\d{6}\.zip"')
         with zipfile.ZipFile(io.BytesIO(payload)) as archive:
             self.assertIn("tv.db", archive.namelist())
             self.assertFalse([n for n in archive.namelist() if n.startswith("secrets/")])

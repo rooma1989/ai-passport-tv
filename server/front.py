@@ -52,8 +52,26 @@ CHANNELS_BODY_MAX = 2 * 1024 * 1024
 # 「从备份恢复」上传的 zip（中转那边是 server/selfhost/backup.py 的 UPLOAD_MAX，同样大）：不先读进内存，边收边转。
 RESTORE_PATH = "/api/admin/backup/restore/upload"
 RESTORE_BODY_MAX = 256 * 1024 * 1024
-# 电脑版登录的长轮询最多等 25 秒；留足余量。
+# 其他大请求体接口：与中转端上限对齐。
+ARTWORK_PATH = "/api/admin/library/artwork"
+ARTWORK_BODY_MAX = 9 * 1024 * 1024
+SUBS_TRANSFORM_PATH = "/api/subs/transform"
+SUBS_TRANSFORM_BODY_MAX = 2 * 1024 * 1024 + 16384
+WEBSITES_COOKIES_PATH = "/api/websites/cookies"
+WEBSITES_COOKIES_BODY_MAX = 512 * 1024
+CNPLAT_SESSION_PATH = "/api/cnplat/session"
+CNPLAT_SESSION_BODY_MAX = 256 * 1024 + 8192
+PLAYLISTS_PATH = "/api/playlists"
+PLAYLISTS_BODY_MAX = 128 * 1024
+# 电脑版登录的长轮询最多等 25 秒；留足余量。耗时较长的同步接口放宽到 95 秒。
 UPSTREAM_TIMEOUT_S = 65
+LONG_UPSTREAM_TIMEOUT_S = 95
+LONG_TIMEOUT_PATHS = frozenset({
+    "/api/clip/export",
+    "/api/watchrules/run",
+    "/api/admin/library/export-nfo",
+    "/api/admin/backup/offsite",
+})
 CHUNK = 64 * 1024
 # 监督进程每几秒写一次子进程的状态（/data/run/status.json）；太久没更新就当作监督进程不在了。
 STATUS_STALE_S = 30
@@ -63,7 +81,8 @@ HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authoriza
               "transfer-encoding", "upgrade", "proxy-connection"}
 # 客户端带来的这些头不转发：由前端自己填（或根本不该从外面来）。
 _DROPPED_IN = HOP_BY_HOP | {"x-real-ip", "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host",
-                            "cf-connecting-ip", "forwarded", "content-length", "x-front-local"}
+                            "cf-connecting-ip", "forwarded", "content-length", "x-front-local", "x-front-public"}
+PUBLIC_HEADER = "X-Front-Public"
 # 带着这些头来的请求是别的程序转来的（本机的隧道、反向代理），不算「在这台电脑上打开的」。
 _FORWARDING = ("x-real-ip", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded",
                "cf-connecting-ip", "cf-ray", "tailscale-user-login", "via")
@@ -125,9 +144,14 @@ def _relay(path: str, query: str, public: bool, options: Options) -> Route:
     if public:
         if check.startswith(("/setup", "/api/setup", "/local-login", "/reconnect", "/api/lan-auth", "/api/local-recover")):
             return Route("refuse")
+        if check == "/kiosk" or check.startswith("/kiosk/") \
+                or check == "/api/kiosk" or check.startswith("/api/kiosk/") \
+                or check == "/api/dlna" or check.startswith("/api/dlna/") \
+                or check == "/api/local" or check.startswith("/api/local/"):
+            return Route("refuse")
         if not options.admin_over_tunnel:
             keyed = "k" in urllib.parse.parse_qs(query, keep_blank_values=True)
-            if keyed or check.startswith(("/admin", "/api/admin")):
+            if keyed or check.startswith(("/admin", "/api/admin")) or check == "/api/live/export-clean.m3u":
                 return Route("refuse")
     return Route("proxy", options.relay_port, path)
 
@@ -307,8 +331,18 @@ def _handler(options: Options, public: bool):
 
         def _proxy(self, method: str, port: int, path: str, query: str) -> None:
             length = self._length()
-            limit = {IMPORT_PATH: IMPORT_BODY_MAX, CHANNELS_PATH: CHANNELS_BODY_MAX,
-                     RESTORE_PATH: RESTORE_BODY_MAX}.get(path, BODY_MAX)
+            if path == PLAYLISTS_PATH or path.startswith(PLAYLISTS_PATH + "/"):
+                limit = PLAYLISTS_BODY_MAX
+            else:
+                limit = {
+                    IMPORT_PATH: IMPORT_BODY_MAX,
+                    CHANNELS_PATH: CHANNELS_BODY_MAX,
+                    RESTORE_PATH: RESTORE_BODY_MAX,
+                    ARTWORK_PATH: ARTWORK_BODY_MAX,
+                    SUBS_TRANSFORM_PATH: SUBS_TRANSFORM_BODY_MAX,
+                    WEBSITES_COOKIES_PATH: WEBSITES_COOKIES_BODY_MAX,
+                    CNPLAT_SESSION_PATH: CNPLAT_SESSION_BODY_MAX,
+                }.get(path, BODY_MAX)
             if length is None or length > limit:
                 self.close_connection = True
                 self._reply(411 if length is None else 413, b"", "text/plain")
@@ -321,13 +355,15 @@ def _handler(options: Options, public: bool):
             if public:
                 # 中转的密钥只在本机用（电视服务的语音命令直接连中转），从隧道来的不转。
                 headers = {k: v for k, v in headers.items() if k.lower() != "x-key"}
+                headers[PUBLIC_HEADER] = "1"
             headers["X-Real-IP"] = caller_address(self.headers, self.client_address[0], public)
             headers["X-Forwarded-Proto"] = forwarded_proto(self.headers, public)
             if from_this_computer(self.headers, self.client_address[0], public):
                 headers[LOCAL_HEADER] = "1"
             if body is not None:
                 headers["Content-Length"] = str(length)
-            upstream = http.client.HTTPConnection("127.0.0.1", port, timeout=UPSTREAM_TIMEOUT_S)
+            timeout_s = LONG_UPSTREAM_TIMEOUT_S if path in LONG_TIMEOUT_PATHS else UPSTREAM_TIMEOUT_S
+            upstream = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout_s)
             try:
                 upstream.request(method, path + ("?" + query if query else ""), body=body, headers=headers)
                 response = upstream.getresponse()

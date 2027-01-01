@@ -29,6 +29,7 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape as xml_escape
 
 from ..tenancy.lanauth import is_lan_ip
+from .vault import is_library_item_hidden
 
 PREFIX = "/api/dlna"
 MEDIA_PREFIX = PREFIX + "/media/"
@@ -820,28 +821,56 @@ def caller_of(handler, relay):
     return caller
 
 
-def media(handler, relay, path: str) -> bool:
-    """GET /api/dlna/media/<token>：在登录检查之前调用，仅限局域网 IP + 有效 HMAC 令牌。"""
+def media(handler, relay, path: str, head_only: bool = False) -> bool:
+    """GET/HEAD /api/dlna/media/<token>：在登录检查之前调用，仅限局域网 IP（非公网隧道）+ 有效 HMAC 令牌。"""
     if not path.startswith(MEDIA_PREFIX):
         return False
     service = getattr(relay, "dlna", None)
-    if service is None or not is_lan_ip(handler._ip()):
-        handler._not_found()
+    is_tunnel = getattr(handler, "_is_public_tunnel", lambda: False)()
+    if service is None or not is_lan_ip(handler._ip()) or is_tunnel:
+        if head_only:
+            handler.send_response(404)
+            handler.send_header("Content-Length", "0")
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+        else:
+            handler._not_found()
         return True
     token = path[len(MEDIA_PREFIX):]
     verified = verify_media_token(service.secret, token, now=service.clock())
     if verified is None:
-        handler._not_found()
+        if head_only:
+            handler.send_response(404)
+            handler.send_header("Content-Length", "0")
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+        else:
+            handler._not_found()
         return True
     kind, target = verified
     if kind == "library" and _LIB_ID_RE.match(target):
         library = getattr(relay, "library", None)
         if library is None:
-            handler._not_found()
+            if head_only:
+                handler.send_response(404)
+                handler.send_header("Content-Length", "0")
+                handler.send_header("Cache-Control", "no-store")
+                handler.end_headers()
+            else:
+                handler._not_found()
             return True
-        library.serve_file(handler, target)
+        if head_only:
+            library.serve_file(handler, target, head_only=True)
+        else:
+            library.serve_file(handler, target)
         return True
-    handler._not_found()
+    if head_only:
+        handler.send_response(404)
+        handler.send_header("Content-Length", "0")
+        handler.send_header("Cache-Control", "no-store")
+        handler.end_headers()
+    else:
+        handler._not_found()
     return True
 
 
@@ -878,6 +907,27 @@ def post(handler, relay, path: str) -> bool:
         if body is None:
             handler._json({"ok": False, "error": "请求格式不对"}, 400)
             return True
+        uid = str(caller.user) if getattr(relay, "tenant", False) else "local"
+        kids_store = getattr(relay, "kids", None)
+        if kids_store is not None:
+            kr = kids_store.restriction(uid)
+            if kr["enabled"] and kr["limit_reached"]:
+                handler._json({"ok": False, "error": "今日观影时长已达上限"}, 403)
+                return True
+        item = body.get("item") if isinstance(body.get("item"), dict) else None
+        if item is not None:
+            play = item.get("play") if isinstance(item.get("play"), dict) else {}
+            kind = str(item.get("kind") or play.get("kind") or "").strip().lower()
+            site = str(item.get("site") or play.get("site") or "").strip().lower()
+            lib_id = str(item.get("id") or play.get("id") or "").strip().lower()
+            if (kind == "library" or site == "library") and _LIB_ID_RE.match(lib_id):
+                vault = getattr(relay, "vault", None)
+                if vault is not None:
+                    sid = handler._session_id() if hasattr(handler, "_session_id") else ""
+                    hidden = vault.all_hidden_hashes(exclude_unlocked_for=(uid, sid))
+                    if hidden and is_library_item_hidden(getattr(relay, "library", None), hidden, lib_id):
+                        handler._json({"ok": False, "error": "该内容已在隐私保险箱中锁定"}, 403)
+                        return True
         code, payload = relay.dlna.cast(body)
         handler._json(payload, code)
         return True

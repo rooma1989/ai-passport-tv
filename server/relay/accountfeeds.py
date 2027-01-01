@@ -1593,7 +1593,11 @@ class Feeds:
             if not prefix or prefix == "bili":
                 self._bili_dyn_cursor.pop(user, None)
                 self._bili_rec_seen.pop(user, None)
+                self._bili_rec_idx.pop(user, None)
                 self._updates_pages.pop(user, None)
+                for book_map in (self._pages, self._page_locks):
+                    for k in [k for k in book_map if k == user or (isinstance(k, tuple) and k and k[0] == user)]:
+                        book_map.pop(k, None)
             if not prefix or prefix == "yt":
                 self._yt_pages.pop(user, None)
                 self._yt_pool_extra.pop(user, None)

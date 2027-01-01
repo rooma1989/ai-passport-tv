@@ -194,6 +194,7 @@ class ClipperTests(unittest.TestCase):
         self.assertIn("-movflags", self.recorded_cmds[0])
         self.assertEqual(self.recorded_cmds[0][:-1], [
             "/usr/bin/ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-protocol_whitelist", "file",
             "-ss", "1.500", "-i", os.path.realpath(self.src), "-t", "5.000",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-movflags", "+faststart",
         ])
@@ -208,6 +209,7 @@ class ClipperTests(unittest.TestCase):
         self.assertEqual(gif["format"], "gif")
         self.assertEqual(self.recorded_cmds[1][:-1], [
             "/usr/bin/ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-protocol_whitelist", "file",
             "-ss", "2.000", "-i", os.path.realpath(self.src), "-t", "2.000",
             "-vf", "fps=12,scale=480:-1:flags=lanczos", "-loop", "0",
         ])
@@ -239,7 +241,12 @@ class ClipperTests(unittest.TestCase):
         self.assertEqual(result_box[0][1], 200)
 
     def test_owner_isolation_ttl_and_max_files(self):
+        orphan_dir = self.root / "state" / "clips"
+        orphan_dir.mkdir(parents=True, exist_ok=True)
+        orphan = orphan_dir / "leftover.mp4"
+        orphan.write_bytes(b"stale")
         mgr = clipper.ClipManager(self.root / "state", clock=self._clock, runner=self._make_runner(b"x"))
+        self.assertFalse(orphan.exists(), "orphan files swept on init")
         res, status = mgr.create_clip(1, source_path=str(self.src), start_sec=0, end_sec=1, fmt="mp4")
         self.assertEqual(status, 200)
         cid = res["id"]
@@ -253,7 +260,9 @@ class ClipperTests(unittest.TestCase):
         self.assertIsNone(mgr.get_clip(1, cid))
         self.assertFalse(os.path.exists(first_path))
 
-        # Max files eviction keeps newest MAX_FILES.
+        # Per-uid max files eviction keeps newest MAX_FILES for user 1 without evicting user 2.
+        u2_res, u2_st = mgr.create_clip(2, source_path=str(self.src), start_sec=0, end_sec=1, fmt="mp4")
+        self.assertEqual(u2_st, 200)
         ids = []
         for i in range(clipper.MAX_FILES + 3):
             self.now += 1
@@ -264,7 +273,8 @@ class ClipperTests(unittest.TestCase):
             self.assertIsNone(mgr.get_clip(1, old_id))
         for new_id in ids[3:]:
             self.assertIsNotNone(mgr.get_clip(1, new_id))
-        self.assertEqual(len(list(mgr.clips_dir.iterdir())), clipper.MAX_FILES)
+        self.assertIsNotNone(mgr.get_clip(2, u2_res["id"]), "user 2 clip must not be evicted by user 1")
+        self.assertEqual(len(list(mgr.clips_dir.iterdir())), clipper.MAX_FILES + 1)
 
     def test_serve_download_headers_and_disconnect(self):
         payload = b"0123456789abcdef" * 5000  # > 64KB chunk
@@ -274,6 +284,13 @@ class ClipperTests(unittest.TestCase):
 
         # Wrong owner returns False.
         self.assertFalse(mgr.serve_download(FakeHandler(), 99, body["id"]))
+
+        # HEAD request sends headers only.
+        head_h = FakeHandler()
+        self.assertTrue(mgr.serve_download(head_h, 42, body["id"], head_only=True))
+        self.assertEqual(head_h.status, 200)
+        self.assertEqual(head_h.headers["Content-Length"], str(len(payload)))
+        self.assertEqual(head_h.wfile.getvalue(), b"")
 
         handler = FakeHandler()
         self.assertTrue(mgr.serve_download(handler, 42, body["id"]))

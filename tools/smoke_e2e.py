@@ -198,6 +198,17 @@ def run_smoke() -> dict:
         server_thread = threading.Thread(target=manage.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         server_thread.start()
 
+        from server import front as front_mod
+        front_opts = front_mod.Options(relay_port=port)
+        front_lan = front_mod.make_server("127.0.0.1", 0, front_opts, public=False)
+        front_pub = front_mod.make_server("127.0.0.1", 0, front_opts, public=True)
+        front_lan_port = front_lan.server_address[1]
+        front_pub_port = front_pub.server_address[1]
+        front_lan_thread = threading.Thread(target=front_lan.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        front_pub_thread = threading.Thread(target=front_pub.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        front_lan_thread.start()
+        front_pub_thread.start()
+
         # 1. Static & lazy JS assets
         def chk_static_assets():
             for asset in ("/console.js", "/console-companion.js", "/console-libtools.js", "/console-i18n.js"):
@@ -474,6 +485,33 @@ def run_smoke() -> dict:
             assert data.get("ok") is True, f"bad payload: {data}"
             return "backup diff ok"
 
+        # 11. v0.5.9 hardening checks via server.front proxy
+        def chk_front_large_subs_and_public_blocks():
+            big_srt = "".join(f"{i}\n00:00:01,000 --> 00:00:02,000\n{'測試字幕内容' * 12}\n\n" for i in range(1, 700))
+            assert len(big_srt.encode("utf-8")) > 64 * 1024
+            st, hdrs, raw = _http_req(
+                front_lan_port,
+                "POST",
+                "/tv/api/subs/transform",
+                body={"content": big_srt, "t2s": True, "format": "vtt"},
+                headers=auth_hdr,
+            )
+            assert st == 200, f"expected 200 through front.py for >64KB subs, got {st}"
+            data = _decode_json(hdrs, raw)
+            assert data.get("ok") is True and "测试" in data.get("content", "")
+
+            for pub_path in ("/tv/kiosk", "/tv/api/kiosk/catalog", "/tv/api/live/export-clean.m3u", "/tv/api/dlna/devices"):
+                st_p, _, _ = _http_req(front_pub_port, "GET", pub_path, headers=auth_hdr)
+                assert st_p == 404, f"expected 404 on public port for {pub_path}, got {st_p}"
+            return ">64KB subs 200 + public port blocks"
+
+        def chk_vault_all_hashes():
+            st, hdrs, raw = _http_req(port, "GET", "/api/vault/all-hashes", headers=auth_hdr)
+            assert st == 200, f"status {st}"
+            data = _decode_json(hdrs, raw)
+            assert data.get("ok") is True and isinstance(data.get("hashes"), list)
+            return "vault all-hashes ok"
+
         checks = [
             ("static_lazy_assets", chk_static_assets),
             ("service_worker_headers", chk_sw),
@@ -499,19 +537,30 @@ def run_smoke() -> dict:
             ("m8_kiosk_lifecycle", chk_kiosk_flow),
             ("m9_webhooks_mask_and_ssrf", chk_webhooks_get_and_ssrf),
             ("m9_admin_backup_diff", chk_backup_diff),
+            ("v059_front_large_subs_and_public_blocks", chk_front_large_subs_and_public_blocks),
+            ("v059_vault_all_hashes", chk_vault_all_hashes),
         ]
         for name, fn in checks:
             check(name, fn)
     finally:
-        if manage is not None:
-            if server_thread is not None:
-                manage.shutdown()
-            manage.server_close()
-        if server_thread is not None:
-            server_thread.join(timeout=2.0)
+        for srv, thr in (
+            (locals().get("front_pub"), locals().get("front_pub_thread")),
+            (locals().get("front_lan"), locals().get("front_lan_thread")),
+            (manage, server_thread),
+        ):
+            if srv is not None:
+                if thr is not None:
+                    srv.shutdown()
+                srv.server_close()
+            if thr is not None:
+                thr.join(timeout=2.0)
         if streams is not None:
             streams.server_close()
         if relay is not None:
+            if getattr(relay, "watchrules", None) is not None and callable(getattr(relay.watchrules, "stop", None)):
+                relay.watchrules.stop()
+            if getattr(relay, "library", None) is not None and callable(getattr(relay.library, "close", None)):
+                relay.library.close()
             if getattr(relay, "ytvod", None) is not None:
                 relay.ytvod.close()
             if getattr(relay, "watch", None) is not None:
