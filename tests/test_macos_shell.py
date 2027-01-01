@@ -247,6 +247,13 @@ class HardeningContractTests(unittest.TestCase):
         self.assertIn('action: "openCNPlayer",\n        site: payload.site,', console_src)
         self.assertIn("episodes: Array.isArray(item.episodes)", console_src)
 
+    def test_main_window_intercepts_transient_502_503(self):
+        main_src = (ROOT / "macos" / "RooTVApp" / "MainWindowController.swift").read_text(encoding="utf-8")
+        cn_src = (ROOT / "macos" / "RooTVApp" / "CNPlatformWindowController.swift").read_text(encoding="utf-8")
+        self.assertIn("http.statusCode == 502 || http.statusCode == 503", main_src)
+        self.assertIn("scheduleTransientServerRetry(for: url)", main_src)
+        self.assertIn("private static func cleanWebTitle(", cn_src)
+
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS only")
 class MacOSShellBuildTests(unittest.TestCase):

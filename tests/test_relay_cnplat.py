@@ -821,6 +821,77 @@ class CNPlatTests(RelayHarness):
         self.assertEqual((r6["recent"][0]["position"], r6["recent"][0]["duration"], r6["recent"][0]["done"]),
                          (0, 100, False))
 
+    def test_watch_history_seo_title_normalization_and_dedupe(self):
+        from server.relay import cnplat
+
+        self.assertEqual(
+            cnplat._split_show_title_episode("疾风劲草 第8集 妍柒接受审问-电视剧-高清完整正版视频在线观看-优酷"),
+            ("疾风劲草", "第8集"),
+        )
+        self.assertEqual(
+            cnplat._split_show_title_episode("疾风劲草 第8集 08-电视剧-高清完整正版视频在线观看-优酷"),
+            ("疾风劲草", "第8集"),
+        )
+        self.assertEqual(cnplat._split_show_title_episode("我们生活在南京 第1集 联播"), ("我们生活在南京", "第1集"))
+        self.assertEqual(cnplat._split_show_title_episode("我们生活在南京 01"), ("我们生活在南京", "第1集"))
+        # Sequel digits, season numbers, and years must NOT be stripped.
+        self.assertEqual(cnplat._split_show_title_episode("敢死队2"), ("敢死队2", ""))
+        self.assertEqual(cnplat._split_show_title_episode("749局"), ("749局", ""))
+        self.assertEqual(cnplat._split_show_title_episode("间谍过家家 第二季"), ("间谍过家家 第二季", ""))
+        self.assertEqual(cnplat._split_show_title_episode("某电影 2026"), ("某电影 2026", ""))
+
+        self.assertEqual(
+            cnplat._history_show_key({"title": "我们生活在南京 第1集 联播"}),
+            cnplat._history_show_key({"title": "我们生活在南京"}),
+        )
+        self.assertEqual(
+            cnplat._history_show_key({"title": "疾风劲草 第8集 妍柒接受-电视剧-高清完整正版视频在线观看-优酷"}),
+            cnplat._history_show_key({"title": "疾风劲草"}),
+        )
+
+        ep_a = "https://v.youku.com/v_show/id_XNjAxMDAwMA==.html?spm=a2hja.1"
+        ep_b = "https://v.youku.com/v_show/id_XNjAxMDAwMA==.html?spm=a2hja.2"
+        _, w1 = self.request("POST", "/tv/api/cnplat/watch", {
+            "site": "youku", "id": ep_a, "url": ep_a,
+            "title": "疾风劲草 第8集 妍柒接受-电视剧-高清完整正版视频在线观看-优酷",
+            "poster": "https://img.alicdn.com/jifeng.jpg",
+            "position": 120, "duration": 2700,
+        }, user=self.admin)
+        self.assertEqual(len(w1["recent"]), 1)
+        self.assertEqual(w1["recent"][0]["title"], "疾风劲草")
+        self.assertEqual(w1["recent"][0]["episode"], "第8集")
+        self.assertTrue(w1["recent"][0]["art"].startswith("api/cnplat/thumb?"))
+
+        # Same show with another SEO title & tracking query param collapses into 1 and preserves art.
+        _, w2 = self.request("POST", "/tv/api/cnplat/watch", {
+            "site": "youku", "id": ep_b, "url": ep_b,
+            "title": "疾风劲草 第8集 08-电视剧-高清完整正版视频在线观看-优酷",
+            "position": 240, "duration": 2700,
+        }, user=self.admin)
+        self.assertEqual(len(w2["recent"]), 1)
+        self.assertEqual((w2["recent"][0]["title"], w2["recent"][0]["position"]), ("疾风劲草", 240))
+        self.assertTrue(w2["recent"][0]["art"].startswith("api/cnplat/thumb?"))
+
+        # Legacy dirty duplicates persisted on disk are deduplicated by status(), history(), and recent_for_home().
+        legacy = [
+            {"id": "1", "site": "youku", "site_label": "优酷", "title": "疾风劲草", "episode": "第12集", "art": "api/cnplat/thumb?u=1", "url": "https://v.youku.com/v_show/id_X1.html", "at": 100, "remote": True},
+            {"id": "2", "site": "youku", "site_label": "优酷", "title": "疾风劲草 第8集 妍柒接受-电视剧-高清完整正版视频在线观看-优酷", "episode": "", "art": "", "url": "https://v.youku.com/v_show/id_X2.html", "at": 200},
+            {"id": "3", "site": "youku", "site_label": "优酷", "title": "疾风劲草 第8集 08-电视剧-高清完整正版视频在线观看-优酷", "episode": "", "art": "", "url": "https://v.youku.com/v_show/id_X3.html", "at": 150},
+            {"id": "4", "site": "youku", "site_label": "优酷", "title": "我们生活在南京 第1集 联播", "episode": "", "art": "", "url": "https://v.youku.com/v_show/id_X4.html", "at": 300, "position": 554, "duration": 3000},
+            {"id": "5", "site": "youku", "site_label": "优酷", "title": "我们生活在南京", "episode": "第01集", "art": "api/cnplat/thumb?u=5", "url": "https://v.youku.com/v_show/id_X4.html", "at": 250, "remote": True},
+        ]
+        deduped = cnplat._dedupe_history_items(legacy)
+        self.assertEqual([r["title"] for r in deduped], ["我们生活在南京", "疾风劲草"])
+        self.assertEqual(deduped[0]["art"], "api/cnplat/thumb?u=5")
+        self.assertEqual(deduped[0]["position"], 554)
+        self.assertEqual(deduped[1]["art"], "api/cnplat/thumb?u=1")
+        self.assertEqual(deduped[1]["episode"], "第8集")
+
+        self.relay.cnplat.store.update(self.admin, lambda d: d.__setitem__("recent", legacy))
+        _, st = self.request("GET", "/tv/api/cnplat/status", user=self.admin)
+        self.assertEqual([r["title"] for r in st["recent"]], ["我们生活在南京", "疾风劲草"])
+        self.assertEqual(len(self.relay.cnplat.recent_for_home(type("C", (), {"user": self.admin})())), 2)
+
 
 class CNPlatCloudTests(RelayHarness):
     selfhost = False

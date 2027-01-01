@@ -2316,6 +2316,26 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         return false
     }
 
+    private static func cleanWebTitle(_ raw: String) -> String {
+        var title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return "" }
+        let patterns = [
+            #"\s*[-_—|]\s*(?:电视剧|电影|动漫|综艺|纪录片|少儿|正片|高清|完整|正版|蓝光|超清|1080[pP]|4[kK]|视频|在线观看|全集|免费观看|优酷|腾讯视频|爱奇艺|芒果\s*TV).*$"#,
+            #"\s*[-_—|]\s*(?:优酷|腾讯视频|爱奇艺|芒果\s*TV|youku|iqiyi|mgtv|qq)\s*$"#,
+        ]
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+                let range = NSRange(title.startIndex..., in: title)
+                let cleaned = regex.stringByReplacingMatches(in: title, options: [], range: range, withTemplate: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty {
+                    title = cleaned
+                }
+            }
+        }
+        return title
+    }
+
     private func updateChromeForTheaterMode() {
         let clean = theaterMode && !isLoginMode
         backButton.isHidden = clean
@@ -3044,13 +3064,16 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         _ = url
         backButton.isEnabled = webView.canGoBack
         forwardButton.isEnabled = webView.canGoForward
-        if let t = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
-            titleLabel.stringValue = t
-            if !isLoginMode && window?.isVisible == true {
-                currentPlaybackSummary.title = t
-                currentPlaybackSummary.siteLabel = Self.siteLabels[currentSite] ?? currentSite
-                currentPlaybackSummary.active = true
-                notifyPlaybackState(active: true)
+        if let rawTitle = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines), !rawTitle.isEmpty {
+            let t = Self.cleanWebTitle(rawTitle)
+            if !t.isEmpty {
+                titleLabel.stringValue = t
+                if !isLoginMode && window?.isVisible == true {
+                    currentPlaybackSummary.title = t
+                    currentPlaybackSummary.siteLabel = Self.siteLabels[currentSite] ?? currentSite
+                    currentPlaybackSummary.active = true
+                    notifyPlaybackState(active: true)
+                }
             }
         }
         applyTheaterMode()

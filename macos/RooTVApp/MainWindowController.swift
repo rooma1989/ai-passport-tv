@@ -34,6 +34,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     private var isAppReady = false
     private var consoleNavigation: WKNavigation?
     private var appReadyFallbackWorkItem: DispatchWorkItem?
+    private var transientRetryCount = 0
+    private var transientRetryWorkItem: DispatchWorkItem?
     private var pendingRoute: String?
     private var pendingCommandPalette = false
     private var pendingOpenUrl: String?
@@ -223,6 +225,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     deinit {
         miniSnapWorkItem?.cancel()
         appReadyFallbackWorkItem?.cancel()
+        transientRetryWorkItem?.cancel()
         setPlaybackPreventSleep(false)
     }
 
@@ -650,9 +653,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         isAppReady = false
         appReadyFallbackWorkItem?.cancel()
         appReadyFallbackWorkItem = nil
+        transientRetryWorkItem?.cancel()
+        transientRetryWorkItem = nil
+        transientRetryCount = 0
         currentConsoleURL = url
         setPlaybackPreventSleep(false)
         consoleNavigation = webView.load(URLRequest(url: url))
+    }
+
+    private func scheduleTransientServerRetry(for url: URL) {
+        transientRetryWorkItem?.cancel()
+        transientRetryCount += 1
+        showSplash(message: "正在启动小鼠电视…", detail: "电视服务正在就绪，正在自动重连…")
+        if transientRetryCount > 12 {
+            transientRetryCount = 0
+            hasLoadedConsole = false
+            consoleNavigation = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                self?.onRequestReloadOrReconnect?()
+            }
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.transientRetryWorkItem = nil
+            self.consoleNavigation = self.webView.load(URLRequest(url: url))
+        }
+        transientRetryWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
     }
 
     func reloadContent() {
@@ -1505,6 +1533,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         decidePolicyFor navigationResponse: WKNavigationResponse,
         decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
     ) {
+        if navigationResponse.isForMainFrame,
+           let http = navigationResponse.response as? HTTPURLResponse,
+           (http.statusCode == 502 || http.statusCode == 503),
+           let url = http.url,
+           isSameOriginTVURL(url) {
+            decisionHandler(.cancel)
+            scheduleTransientServerRetry(for: url)
+            return
+        }
         if #available(macOS 11.3, *) {
             var isAttachment = false
             if let http = navigationResponse.response as? HTTPURLResponse {
@@ -1543,6 +1580,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         guard hasLoadedConsole, let url = webView.url, isSameOriginTVURL(url) else {
             return
         }
+        transientRetryWorkItem?.cancel()
+        transientRetryWorkItem = nil
+        transientRetryCount = 0
         hasFinishedConsoleLoad = true
         if isAppReady {
             drainPendingActions()

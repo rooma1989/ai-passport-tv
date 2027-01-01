@@ -31,6 +31,7 @@ import time
 from pathlib import Path
 
 from . import bootstrap
+from .config import FIXED_PORTS
 from .version import VERSION
 
 API_VERSION = 1
@@ -527,6 +528,13 @@ class Desktop:
     def front_up(self) -> bool:
         try:
             socket.create_connection(("127.0.0.1", self.lan_port), timeout=1).close()
+            return True
+        except OSError:
+            return False
+
+    def relay_up(self) -> bool:
+        try:
+            socket.create_connection(("127.0.0.1", FIXED_PORTS["relay_pages"]), timeout=1).close()
             return True
         except OSError:
             return False

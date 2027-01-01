@@ -78,6 +78,23 @@ class RouteTests(unittest.TestCase):
         for path in ("/tv/", "/tv/api/state", "/TV/R/ABC", "/tv/console", "/TV/W", "/tv/listen/xingzhi/x"):
             self.assertEqual(front.route(path, "", True, OPTIONS).kind, "proxy", path)
 
+    def test_unavailable_page_auto_refreshes_and_console_link_checks_relay(self):
+        html = front.UNAVAILABLE.decode("utf-8")
+        self.assertIn("http-equiv='refresh' content='2'", html)
+        self.assertIn("服务还没准备好", html)
+        self.assertNotIn("https://", html)
+
+        from server.selfhost import control
+        fake_desktop = type("D", (), {
+            "state": lambda self: "running",
+            "front_up": lambda self: True,
+            "relay_up": lambda self: False,
+        })()
+        with self.assertRaises(control.ControlError) as ctx:
+            control.Actions(fake_desktop).console_link({})
+        self.assertEqual(ctx.exception.status, 503)
+        self.assertEqual(ctx.exception.code, "not_ready")
+
     def test_admin_over_tunnel_and_signup_policies(self):
         opened = OPTIONS._replace(admin_over_tunnel=True, signup="anywhere")
         self.assertEqual(front.route("/tv/admin", "", True, opened).kind, "proxy")

@@ -6,6 +6,11 @@
 
 ## 未发布
 
+## v0.5.13
+
+- **修复启动偶发「服务还没准备好」502 卡死**（`server/selfhost/desktop.py`、`control.py`、`server/front.py`、`macos/RooTVApp/MainWindowController.swift`、`tests/test_front.py`、`tests/test_macos_shell.py`）。新增 `Desktop.relay_up()`，`/local/v1/console-link` 改为同时确认前端 `8080` 与中转 `8100` 均已监听后才签发登录链接；`front.UNAVAILABLE` 升级为带 `2 秒自动刷新` 的暗色连接中页面；`MainWindowController` 拦截主框架 `502`/`503` 响应并保持启动页自动重连，避免停留在错误页。
+- **修复国内视频平台观看历史重复卡片**（`server/relay/cnplat.py`、`macos/RooTVApp/CNPlatformWindowController.swift`、`tests/test_relay_cnplat.py`）。新增平台 SEO 后缀与集数后缀归一化（`_split_show_title_episode`、`_norm_history_url`），避免误伤续集数字/季数/年份；`history()` 与 `status()` 统一走 `_dedupe_history_items` 去重并回填缺失封面/集数/设备/时长；剧场窗 `didFinish` 清洗网页 `<title>`；不同剧集 URL 的断点续播进度保持独立。
+
 ## v0.5.12
 
 - **国内视频剧场窗新增「选集」侧边抽屉**（`macos/RooTVApp/CNPlatformWindowController.swift`、`MainWindowController.swift`、`server/relay/assets/console.js`、`tests/test_macos_shell.py`）。在优酷/腾讯视频/爱奇艺/芒果 TV 内置纯净剧场窗顶栏新增「选集」按钮（支持快捷键 `E`）及暗色侧滑抽屉，无需切回完整网页即可直接选集。支持实时 DOM 与页面初始数据双通道识别（兼容 `.rootv-theater-hide` 隐藏节点）、优先原地点击切换并带同源链接兜底（`__rootvCNSelectEpisode`）、`Esc` 优先关闭抽屉、画中画/登录/关窗自动收起，并打通 `console.js` → `MainWindowController` 的预加载 `episodes` 透传与同源校验。

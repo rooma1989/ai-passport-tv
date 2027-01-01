@@ -6,6 +6,11 @@
 
 ## Unreleased
 
+## v0.5.13
+
+- **Fixed startup `502` "not ready" screen race** (`server/selfhost/desktop.py`, `control.py`, `server/front.py`, `macos/RooTVApp/MainWindowController.swift`, `tests/test_front.py`, `tests/test_macos_shell.py`). Added `Desktop.relay_up()` and required both `front_up()` and `relay_up()` before `/local/v1/console-link` returns a login URL; added a `<meta http-equiv='refresh' content='2'>` dark auto-retry loading page to `front.UNAVAILABLE`; intercepted HTTP `502`/`503` main-frame responses in `MainWindowController` so `WKWebView` stays on the native splash and automatically retries instead of sticking on an error page.
+- **Fixed duplicate CN platform watch history cards** (`server/relay/cnplat.py`, `macos/RooTVApp/CNPlatformWindowController.swift`, `tests/test_relay_cnplat.py`). Added SEO-tail and episode-suffix normalization (`_split_show_title_episode`, `_norm_history_url`) without stripping sequel digits, seasons, or years; unified `history()` merging and `status()` output through `_dedupe_history_items` with metadata backfill (poster, episode, device, duration); cleaned raw webpage titles in `CNPlatformWindowController` `didFinish`; preserved episode-URL-scoped resume progress.
+
 ## v0.5.12
 
 - **Added episode selector drawer to CN platform theater window** (`macos/RooTVApp/CNPlatformWindowController.swift`, `MainWindowController.swift`, `server/relay/assets/console.js`, `tests/test_macos_shell.py`). Added a top-bar episode button (shortcut `E`) and a dark slide-over episode drawer inside `CNPlatformWindowController` so viewers can switch directly between episodes while remaining in Pure Theater Mode. Implemented live DOM and SSR state extraction (`__rootvCNCollectEpisodes`) across Youku, Tencent Video, iQIYI, and MangoTV (without filtering out `.rootv-theater-hide` hidden elements), SPA-friendly node clicking with fallback URL loading (`__rootvCNSelectEpisode`), `Escape`-first drawer dismissal, automatic PiP/login/close cleanup, and forwarding of validated same-site `episodes` payloads from `console.js` through `MainWindowController`.

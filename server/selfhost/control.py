@@ -53,7 +53,8 @@ class Actions:
 
     def console_link(self, _body: dict) -> tuple[int, dict]:
         desktop = self.desktop
-        if desktop.state() != "running" or not desktop.front_up():
+        relay_ok = getattr(desktop, "relay_up", None)
+        if desktop.state() != "running" or not desktop.front_up() or (callable(relay_ok) and not relay_ok()):
             raise _not_ready()
         port = desktop.lan_port
         code = desktop.setup_code()

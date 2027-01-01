@@ -205,14 +205,50 @@ def _parse_opt_sec(val) -> int | None:
 
 
 _TITLE_NORM_RE = re.compile(r"[\s·:：\-—_（）()《》【】\[\]]+")
+_CN_SEO_TAIL_RE = re.compile(
+    r"(?:[-_—|]\s*(?:电视剧|电影|动漫|综艺|纪录片|少儿|正片|高清|完整|正版|蓝光|超清|1080p|4k|视频|在线观看|全集|免费观看|优酷|腾讯视频|爱奇艺|芒果\s*tv).*$"
+    r"|[-_—|]\s*(?:优酷|腾讯视频|爱奇艺|芒果\s*tv|youku|iqiyi|mgtv|qq)\s*$)",
+    re.IGNORECASE,
+)
+_CN_EP_TAIL_RE = re.compile(
+    r"(?:\s+|[_—\-·:：]+)(?:第\s*0*(\d{1,4})\s*([集话期])|EP\s*0*(\d{1,4})|0*(\d{2,3}))(?:\s+.*|$)",
+    re.IGNORECASE,
+)
+
+
+def _norm_history_url(url: str) -> str:
+    text = str(url or "").strip()
+    if not text:
+        return ""
+    return text.split("#", 1)[0].split("?", 1)[0].rstrip("/")
+
+
+def _split_show_title_episode(raw_title: str, raw_episode: str = "") -> tuple[str, str]:
+    title = _clean(raw_title or "", 100)
+    episode = _clean(raw_episode or "", 40)
+    if not title:
+        return "", episode
+    stripped = _CN_SEO_TAIL_RE.sub("", title).strip()
+    if stripped:
+        title = stripped
+    m = _CN_EP_TAIL_RE.search(title)
+    if m:
+        prefix = title[: m.start()].rstrip(" ·:：-—_")
+        if prefix:
+            ep_num = m.group(1) or m.group(3) or m.group(4)
+            unit = m.group(2) or "集"
+            if not episode and ep_num:
+                episode = f"第{int(ep_num)}{unit}"
+            title = prefix
+    return title, episode
 
 
 def _history_show_key(row: dict) -> str:
-    title = _clean(row.get("title") or "", 100)
-    norm = _TITLE_NORM_RE.sub("", title).lower()
+    show_title, _ = _split_show_title_episode(row.get("title") or "")
+    norm = _TITLE_NORM_RE.sub("", show_title).lower()
     if norm:
         return f"t:{norm}"
-    url = str(row.get("url") or "").strip()
+    url = _norm_history_url(row.get("url") or "")
     if url:
         return f"u:{url}"
     return str(row.get("id") or "")
@@ -226,19 +262,48 @@ def _strip_show_prefix(ep: str, title: str) -> str:
     return ep
 
 
-def _dedupe_history_items(items: list[dict]) -> list[dict]:
-    ordered = sorted(items, key=lambda r: (-(r.get("at") or 0), not r.get("remote")))
-    out, seen_urls, seen_keys = [], set(), set()
-    for r in ordered:
-        url = str(r.get("url") or "").strip()
+def _dedupe_history_items(items: list[dict], prefer_remote: bool = False) -> list[dict]:
+    if prefer_remote:
+        ordered = sorted(items, key=lambda r: (not r.get("remote"), -(r.get("at") or 0)))
+    else:
+        ordered = sorted(items, key=lambda r: (-(r.get("at") or 0), not r.get("remote")))
+    out, url_idx, key_idx = [], {}, {}
+    for raw in ordered:
+        r = dict(raw)
+        clean_title, clean_ep = _split_show_title_episode(r.get("title") or "", r.get("episode") or "")
+        if clean_title:
+            r["title"] = clean_title
+        if clean_ep and not r.get("episode"):
+            r["episode"] = clean_ep
+        site = str(r.get("site") or "").strip().lower()
+        nurl = _norm_history_url(r.get("url") or "")
         key = _history_show_key(r)
-        if (url and url in seen_urls) or (key and key in seen_keys):
+        uk = (site, nurl) if nurl else None
+        kk = (site, key) if key else None
+        existing_pos = url_idx.get(uk) if uk and uk in url_idx else (key_idx.get(kk) if kk and kk in key_idx else None)
+        if existing_pos is not None:
+            winner = out[existing_pos]
+            if not winner.get("art") and r.get("art"):
+                winner["art"] = r["art"]
+            if not winner.get("episode") and r.get("episode"):
+                winner["episode"] = r["episode"]
+            if not winner.get("device") and r.get("device"):
+                winner["device"] = r["device"]
+            if not winner.get("duration") and r.get("duration"):
+                winner["duration"] = r["duration"]
+            if r.get("remote") and not winner.get("remote") and r.get("art"):
+                winner["art"] = r["art"]
+            if r.get("remote") and r.get("title") and len(r["title"]) < len(winner.get("title") or ""):
+                winner["title"] = r["title"]
             continue
-        if url:
-            seen_urls.add(url)
-        if key:
-            seen_keys.add(key)
+        pos = len(out)
         out.append(r)
+        if uk:
+            url_idx[uk] = pos
+        if kk:
+            key_idx[kk] = pos
+    if prefer_remote:
+        out.sort(key=lambda r: -(r.get("at") or 0))
     return out
 
 
@@ -965,7 +1030,7 @@ class CNPlat:
         return {
             "ok": True,
             "sessions": data["sessions"],
-            "recent": data["recent"],
+            "recent": _dedupe_history_items(data["recent"]),
             "likes": data["likes"],
             "tabs": [{"id": k, "label": v} for k, v in TABS.items()],
             "cookies_dir_ready": self._cookies_dir() is not None,
@@ -1509,13 +1574,7 @@ class CNPlat:
                 self._history[key] = (self.monotonic(), state, msg, remote_items, has_more)
                 _trim_cache(self._history)
         if state == "ready":
-            seen_urls = {r.get("url") for r in remote_items if r.get("url")}
-            seen_keys = {_history_show_key(r) for r in remote_items if _history_show_key(r)}
-            merged = list(remote_items) + [
-                r for r in local_items
-                if r.get("url") not in seen_urls and _history_show_key(r) not in seen_keys
-            ]
-            merged.sort(key=lambda r: -(r.get("at") or 0))
+            merged = _dedupe_history_items(list(remote_items) + list(local_items), prefer_remote=True)
             out = {"ok": True, "site": site, "state": "ready", "remote": True,
                    "items": merged, "more": has_more, "message": ""}
         else:
@@ -1551,17 +1610,22 @@ class CNPlat:
             with self.lock:
                 self._history.pop((caller.user, site), None)
             return {"ok": True, "recent": data["recent"]}
-        title = _clean(body.get("title") or SITE_LABELS[site], 100)
+        clean_title, clean_episode = _split_show_title_episode(
+            str(body.get("title") or SITE_LABELS[site]),
+            str(body.get("episode") or ""),
+        )
+        title = clean_title or SITE_LABELS[site]
         poster_raw = str(body.get("poster") or "").strip()
         poster = poster_raw if poster_raw.startswith("api/cnplat/thumb?") else thumb_proxy(poster_raw)
         pos_val = _parse_opt_sec(body.get("position"))
         dur_val = _parse_opt_sec(body.get("duration"))
+        norm_url = _norm_history_url(url)
         entry = {
             "id": str(body.get("id") or f"{site}:{url}")[:120],
             "site": site,
             "site_label": SITE_LABELS[site],
             "title": title,
-            "episode": _clean(body.get("episode") or "", 40),
+            "episode": clean_episode,
             "art": poster,
             "url": url,
             "at": int(self.clock()),
@@ -1570,7 +1634,10 @@ class CNPlat:
         new_key = _history_show_key(entry)
 
         def change(d: dict):
-            prev = next((r for r in d["recent"] if r.get("url") == url), None)
+            prev = next((r for r in d["recent"] if _norm_history_url(r.get("url") or "") == norm_url), None)
+            same_show = prev or next((r for r in d["recent"] if r.get("site") == site and _history_show_key(r) == new_key), None)
+            if not entry["art"] and same_show and same_show.get("art"):
+                entry["art"] = same_show["art"]
             if pos_val is not None or dur_val is not None:
                 pos = pos_val if pos_val is not None else max(0, int((prev or {}).get("position") or 0))
                 dur = dur_val if dur_val is not None else max(0, int((prev or {}).get("duration") or 0))
@@ -1584,10 +1651,12 @@ class CNPlat:
             entry["position"] = pos
             entry["duration"] = dur
             entry["done"] = done
-            d["recent"] = [entry] + [
+            remaining = _dedupe_history_items([
                 r for r in d["recent"]
-                if r.get("url") != url and not (r.get("site") == site and _history_show_key(r) == new_key)
-            ]
+                if _norm_history_url(r.get("url") or "") != norm_url
+                and not (r.get("site") == site and _history_show_key(r) == new_key)
+            ])
+            d["recent"] = [entry] + remaining
             del d["recent"][RECENT_MAX:]
 
         data = self.store.update(caller.user, change)

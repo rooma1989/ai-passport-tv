@@ -409,9 +409,16 @@ def _handler(options: Options, public: bool):
 NOT_FOUND = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
              "<body style='background:#1c1915;color:#e6dcc8;font:16px/1.6 serif;padding:24px'>"
              "<p>打不开。</p>").encode()
-UNAVAILABLE = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-               "<body style='background:#1c1915;color:#e6dcc8;font:16px/1.6 serif;padding:24px'>"
-               "<p>服务还没准备好，过几秒再刷新一下。</p>").encode()
+UNAVAILABLE = (
+    "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+    "<meta http-equiv='refresh' content='2'>"
+    "<body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
+    "background:#141418;color:#e8e6e3;font:15px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;padding:24px'>"
+    "<div style='text-align:center;max-width:340px'>"
+    "<p style='margin:0 0 8px;font-size:17px;font-weight:600'>正在连接小鼠电视服务…</p>"
+    "<p style='margin:0;color:#9a98a0;font-size:13px'>服务还没准备好，2 秒后自动刷新。</p>"
+    "</div></body>"
+).encode()
 
 
 class _Limited:
