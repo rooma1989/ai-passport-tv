@@ -221,9 +221,11 @@ class HardeningContractTests(unittest.TestCase):
         self.assertNotIn("idleToggleHintItem.keyEquivalentModifierMask = [.command, .shift]", app_src)
         self.assertNotIn("bossKeyItem.keyEquivalentModifierMask = [.command, .shift]", app_src)
 
-        self.assertIn('"0.5.10"', entry_src)
-        self.assertIn('VERSION="0.5.10"', build_src)
-        self.assertIn('NUMERIC_VERSION="0.5.10"', build_src)
+        from desktop import __version__
+
+        self.assertIn(f'"{__version__}"', entry_src)
+        self.assertIn(f'VERSION="{__version__}"', build_src)
+        self.assertIn(f'NUMERIC_VERSION="{__version__}"', build_src)
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS only")

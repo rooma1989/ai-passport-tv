@@ -6283,8 +6283,6 @@ function applySubsSize(sz) {
   for (const [id] of SUBS_SIZES) win.classList.toggle("subs-" + id, id === valid);
 }
 applySubsSize(loadSubsSize());
-{ const s = loadSubStyle(); applySubStyle(s.color, s.bg, false); }
-{ const ps = loadSubPosStroke(); applySubPosStroke(ps.pos, ps.stroke, false); }
 function subsTextTrack() {
   // 只建一次（addTextTrack 建的轨删不掉）：换片、换字幕时清空它的字幕。
   if (!subsTrack) subsTrack = $("watchVideo").addTextTrack("subtitles", "字幕", "zh");
@@ -26390,6 +26388,8 @@ const initLang = currentLocale();
 applyLocaleUi(initLang);
 if (initLang === "en") setLocale("en", false);
 
+{ const s = loadSubStyle(); applySubStyle(s.color, s.bg, false); }
+{ const ps = loadSubPosStroke(); applySubPosStroke(ps.pos, ps.stroke, false); }
 hydrateIcons(document);
 applyLayout(true);
 boot();

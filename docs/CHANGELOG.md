@@ -6,6 +6,10 @@
 
 ## Unreleased
 
+## v0.5.11
+
+- **Fixed black screen on launch caused by top-level TDZ crash in `console.js`** (`server/relay/assets/console.js`, `tests/console_boot_tdz_test.mjs`). Deferred the top-level `applySubStyle(...)` and `applySubPosStroke(...)` initialization calls to run right before `boot()` at the end of `console.js`, after `SUB_COLORS`, `SUB_BGS`, `SUB_POS_LIST`, and `SUB_STROKE_LIST` are initialized, preventing `ReferenceError: Cannot access 'SUB_COLORS' before initialization` from aborting script startup before `boot()` reveals `#app` or `#login`. Added a full-file Node VM boot smoke test (`tests/console_boot_tdz_test.mjs`) that validates real `console.html` IDs/classes and asserts zero uncaught TDZ or DOM errors across both default and custom subtitle preferences.
+
 ## v0.5.10
 
 - **Proxy nested-prefix bypass & dual-stack webhook/subtitle hardening** (`server/front.py`, `webhooks.py`, `subsearch.py`, `static.py`, `dvr.py`, `clipper.py`, `accountfeeds.py`, `admin.py`). Refused nested `/tv/tv/...` and `/TV/cast/tv/...` prefixes in `front.py` so public-tunnel, signup, body-limit, and timeout guards cannot be bypassed when `ManageHandler._path()` strips `/tv`; updated `_PinnedHTTPSHandler` to fall back across all validated global IPs (`AAAA` to `A`) and validated `override_url` types before touching `secrets/webhooks.json`; closed 3xx redirect TLS sockets, pinned direct HTTPS IPs, and permitted domain-only Fake-IP (`198.18.0.0/15`) resolution under active proxy in `subsearch.py`; preserved `Referrer-Policy`, `X-Content-Type-Options`, and `Set-Cookie` on `304` responses in `static.send()`; closed the `DvrManager.start()` spawn cancellation race; added `ClipManager.forget()`, `DismissedContinue.forget()`, `PcProgress.forget_user()` wiring, and full Bilibili/YouTube cursor cleanup in `Feeds._drop()`.
