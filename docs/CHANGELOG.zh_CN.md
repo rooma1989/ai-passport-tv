@@ -6,6 +6,13 @@
 
 ## 未发布
 
+## v0.5.10
+
+- **前置代理嵌套路径绕过修复与双栈 Webhook/字幕加固**（`server/front.py`、`webhooks.py`、`subsearch.py`、`static.py`、`dvr.py`、`clipper.py`、`accountfeeds.py`、`admin.py`）。在 `front.py` 拒绝嵌套 `/tv/tv/...` 与 `/TV/cast/tv/...` 路径，防止双层剥离 `/tv` 绕过公网端口、注册策略、请求体上限与超时门禁；`_PinnedHTTPSHandler` 支持遍历全部已校验公网 IP（`AAAA` 自动回退 `A`）并在写状态前校验 `override_url` 类型；`subsearch.py` 修复 3xx 跳转 TLS 套接字泄漏、直连态固定公网 IP 并在开启代理时兼容域名 Fake-IP（`198.18.0.0/15`）；`static.send()` 在 `304` 下保留默认 `Referrer-Policy`、`X-Content-Type-Options` 与 `Set-Cookie`；消除 `DvrManager.start()` 派生进程窗口取消竞态；补齐 `ClipManager.forget()`、`DismissedContinue.forget()`、`PcProgress.forget_user()` 与 `Feeds._drop()` 历史游标清理。
+- **首页、起播、片库与访客海报全链路保险箱/儿童模式闭环**（`home.py`、`library.py`、`vault.py`、`kids.py`、`libinsights.py`、`playlists.py`、`watchcal.py`、`dlna.py`、`web.py`）。在 `GET /api/home`（含按状态隔离 `_home_cache`）、`POST /api/watch`（`_pc_library`）、`POST /api/play`（`play_tv`）、`GET /api/library`（含 `custom-art` 归属校验）、`GET/HEAD /api/library/file/<id>`、`POST /api/dlna/cast`、播放列表与追剧日历全面补齐服务端保险箱与儿童模式标签校验；修复 12 位剧集/分季键（`s<show_id>-<n>`）的保险箱与儿童模式匹配；完善 `/api/kiosk/art` 自定义封面、分季海报、按需拉取与 `HEAD` 支持；对齐 `health_warn` 的 `bad`/`level` 字段并在异地备份完成后触发 `backup_done`。
+- **前端 Spotlight 竞态、全屏遮罩快捷键锁、i18n 与深链修复**（`console.js`、`console-i18n.js`）。`syncSpotlightFromLib()` 增加 `kids.loaded && vault.loaded` 双门槛，开启儿童模式或收到 403 时立即清空 Spotlight、退出儿童模式自动重载保险箱状态；`#kidsLockOverlay`、`#multiviewOverlay`、`#photoFrameOverlay` 激活时彻底拦截底层播放器/搜索/`⌘K` 快捷键；修复 `console-i18n.js` 切回中文时覆盖运行期动态属性（如播放/暂停）问题；长按倍速松键改为大小写无关匹配；修复 `#/lib/local?open=<id>` 首次刷新冲掉目标及浏览器直开问题；将 `safeSameOriginArt` 扩展至播放器海报、纯享音频封面与播放队列。
+- **macOS 下载覆盖保存、WebContent 崩溃恢复与全屏切换修复**（`macos/RooTVApp/*.swift`、`build.sh`）。`WKDownloadDelegate` 在用户确认覆盖同名文件后先删除旧文件再回调 WebKit；`webViewWebContentProcessDidTerminate` 改为原地 `reload()` 当前同源路由（或重置 `hasLoadedConsole` 重新取票），避免重放一次性登录链接报 404；进入全屏前自动同步退出迷你小窗/画中画并补齐 `CNPlatformWindowController` 全屏过渡保护；状态栏菜单快捷键提示随全局快捷键开关动态同步。
+
 ## v0.5.9
 
 - **前置代理体积上限、超时与公网隧道隔离**（`server/front.py`、`server/edition.py`、`server/relay/web.py`）。补齐 `front.py` 按路由请求体上限（自定义封面 9 MiB、字幕转换 2 MiB + 16 KiB、网站 Cookies 512 KiB、优酷/腾讯 Cookies 256 KiB + 8 KiB、播放列表 128 KiB），长耗时路由上游超时提至 95s；公网端口拦截 `/kiosk*`、`/api/dlna/*`、`/api/local/*` 与 `/api/live/export-clean.m3u` 并注入 `X-Front-Public: 1`；纯净 M3U 导出收紧为管理员专属并在精简版拦截。

@@ -349,6 +349,95 @@ class VaultStoreTests(unittest.TestCase):
         self.assertFalse((self.state_dir / "vault" / "alice.json").exists())
         self.assertFalse(self.store.is_unlocked("alice", "sa"))
 
+    def test_show_and_season_vault_matching_and_custom_meta_art_blocking(self) -> None:
+        import base64
+        import http.client
+        import threading
+        from server.relay import library as library_mod, setup, web
+        from server.relay.state import State
+
+        # 1x1 valid PNG
+        png_1x1 = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+        media_dir = self.state_dir / "media_show"
+        (media_dir / "SecretSeries" / "Season 1").mkdir(parents=True)
+        (media_dir / "SecretSeries" / "Season 1" / "S01E01.mp4").write_bytes(b"\x00" * 64)
+        (media_dir / "SecretSeries" / "Season 2").mkdir(parents=True)
+        (media_dir / "SecretSeries" / "Season 2" / "S02E01.mp4").write_bytes(b"\x00" * 64)
+
+        # Non-tenant selfhost relay to also verify "default" UID vault integration
+        st_obj = State(self.state_dir / "relay-state.json")
+        relay = web.Relay(
+            st_obj, None, self.state_dir / "ch.txt", "/opt/ff", "test-vault-key-1234567890",
+            log=lambda _m: None, clock=self.clock, selfhost=setup.SelfHost(),
+        )
+        lib = library_mod.Library(self.state_dir, log=lambda _m: None, clock=self.clock, background=False)
+        lib.pace = False
+        relay.library = lib
+        library_mod.wired(relay)
+        self.assertTrue(lib.add({"kind": "local", "path": str(media_dir), "name": "剧集"})["ok"])
+
+        ep1 = next(i for i in lib.items() if i.get("season") == 1)
+        show_id = lib.show_key(ep1["show"])
+        lib.art_dir.mkdir(parents=True, exist_ok=True)
+        (lib.art_dir / "douban-999111.png").write_bytes(png_1x1)
+        lib.meta.put(f"s{show_id}-1", {
+            "state": "matched", "id": "999111", "title": "绝密档案 第一季", "poster": "douban-999111.png",
+        })
+        code, art_res = lib.set_custom_art({
+            "key": f"s{show_id}", "slot": "poster", "data": base64.b64encode(png_1x1).decode("ascii"),
+        })
+        self.assertEqual(code, 200)
+        custom_url = "/" + art_res["url"]
+
+        # Hide ONLY by episode ID -> s<show_id>, s<show_id>-1, and show:<show_id> must all match hidden_hashes!
+        ep_hidden = vault_mod.expand_item_hashes(f"lib:{ep1['id']}")
+        self.assertTrue(vault_mod.is_library_item_hidden(lib, ep_hidden, f"s{show_id}"))
+        self.assertTrue(vault_mod.is_library_item_hidden(lib, ep_hidden, f"s{show_id}-1"))
+        self.assertTrue(vault_mod.is_library_item_hidden(lib, ep_hidden, f"show:{show_id}"))
+
+        # Hide ONLY by matched season Douban title -> s<show_id> and s<show_id>-1 must match!
+        title_hidden = vault_mod.expand_item_hashes("", "绝密档案 第一季")
+        self.assertTrue(vault_mod.is_library_item_hidden(lib, title_hidden, f"s{show_id}"))
+        self.assertTrue(vault_mod.is_library_item_hidden(lib, title_hidden, f"s{show_id}-1"))
+
+        streams, manage = web.make_servers(relay, 0, 0)
+        streams.server_close()
+        port = manage.server_address[1]
+        threading.Thread(target=manage.serve_forever, daemon=True).start()
+        try:
+            def _call(method: str, path: str, body: dict | None = None):
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    hdrs = {"X-Key": "test-vault-key-1234567890"}
+                    payload = None
+                    if body is not None:
+                        payload = json.dumps(body).encode("utf-8")
+                        hdrs["Content-Type"] = "application/json"
+                    conn.request(method, path, body=payload, headers=hdrs)
+                    resp = conn.getresponse()
+                    raw = resp.read()
+                    return resp.status, raw
+                finally:
+                    conn.close()
+
+            self.assertEqual(_call("POST", "/api/vault/setup", {"pin": "1234"})[0], 200)
+            self.assertEqual(_call("POST", "/api/vault/items", {
+                "action": "add", "key": f"show:{show_id}", "kind": "show", "title": "SecretSeries",
+            })[0], 200)
+            # While unlocked, meta-art and custom-art are accessible (200)
+            self.assertEqual(_call("GET", f"/api/library/meta-art/s{show_id}-1")[0], 200)
+            self.assertEqual(_call("GET", custom_url)[0], 200)
+
+            # Once locked (under non-tenant "default" UID!), both return 404!
+            self.assertEqual(_call("POST", "/api/vault/lock", {})[0], 200)
+            self.assertEqual(_call("GET", f"/api/library/meta-art/s{show_id}-1")[0], 404)
+            self.assertEqual(_call("GET", custom_url)[0], 404)
+        finally:
+            manage.shutdown()
+            manage.server_close()
+
 
 class WatchPartyHubTests(unittest.TestCase):
     def setUp(self) -> None:

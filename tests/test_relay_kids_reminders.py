@@ -546,6 +546,166 @@ class KidsAndRemindersHttpTests(unittest.TestCase):
             rstore.forget("u1")
             self.assertEqual(rstore.list_all("u1")["items"], [])
 
+    def test_kids_season_anime_library_playback_and_watchcal_enforcement(self):
+        from server import now_playing
+        from server.relay import dlna as dlna_mod, library as library_mod
+        from server.tenancy import files as device_files
+        from test_relay_watch import LIVE_DATA, Popen
+
+        if self.relay.watch is not None:
+            self.relay.watch.popen = Popen(data=LIVE_DATA)
+
+        dev_id = "aaaaaaaaaaa1"
+        row = self.accounts.register_device(dev_id, "xingzhi-cube-154", "s" * 43)
+        self.accounts.bind(row["claim_code"], self.admin)
+        self.relay.sync_devices(force=True)
+        now_playing.write(
+            device_files.device_files(self.root / "devices", dev_id).now,
+            "ch000", True, True, now=self.now, since=self.now,
+        )
+
+        media_dir = self.root / "lib_media"
+        (media_dir / "KidsShow" / "Season 1").mkdir(parents=True)
+        (media_dir / "KidsShow" / "Season 1" / "S01E01.mp4").write_bytes(b"\x00" * 128)
+        (media_dir / "KidsShow" / "Season 2").mkdir(parents=True)
+        (media_dir / "KidsShow" / "Season 2" / "S02E01.mp4").write_bytes(b"\x00" * 128)
+        (media_dir / "HorrorMovie (2023).mp4").write_bytes(b"\x00" * 128)
+        (media_dir / "HorrorMovie (2023).srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nBoo\n", encoding="utf-8")
+        (media_dir / "VaultSecret (2022).mp4").write_bytes(b"\x00" * 128)
+
+        lib = library_mod.Library(self.root, log=lambda _m: None, clock=lambda: self.now, background=False)
+        lib.pace = False
+        self.relay.library = lib
+        library_mod.wired(self.relay)
+        self.assertTrue(lib.add({"kind": "local", "path": str(media_dir), "name": "本地"})["ok"])
+
+        ep_s1 = next(i for i in lib.items() if i.get("kind") == "episode" and i.get("season") == 1)
+        horror = next(i for i in lib.items() if i.get("title") == "HorrorMovie")
+        secret = next(i for i in lib.items() if i.get("title") == "VaultSecret")
+        show_id = lib.show_key(ep_s1["show"])
+
+        # Season-only meta match (s<show_id>-1) + anime category check
+        lib.meta.put(f"s{show_id}-1", {
+            "state": "matched", "id": "200001", "title": "儿童动画 第一季", "genres": ["少儿"],
+        })
+        lib.meta.put("m" + horror["id"], {
+            "state": "matched", "id": "200002", "title": "HorrorMovie", "genres": ["恐怖"],
+        })
+        lib.meta.put("m" + secret["id"], {
+            "state": "matched", "id": "200003", "title": "VaultSecret", "genres": ["少儿"],
+        })
+
+        self.assertTrue(kids.kids_allows_item(lib, ep_s1, {"少儿"}))
+        self.assertTrue(kids.kids_allows_item(lib, {"id": show_id, "kind": "show"}, {"少儿"}))
+        self.assertTrue(kids.kids_allows_item(None, {"category": "anime"}, {"动漫"}))
+        self.assertTrue(kids.kids_allows_item(None, {"category": "anime"}, {"动画"}))
+
+        # Record history for both ep_s1 and horror, plus wishes for watchcal
+        self.relay.pc_progress.put(self.admin, f"lib:{ep_s1['id']}", {
+            "site": "library", "bvid": ep_s1["id"], "title": ep_s1["title"], "position": 60, "duration": 600,
+        })
+        self.relay.pc_progress.put(self.admin, f"lib:{horror['id']}", {
+            "site": "library", "bvid": horror["id"], "title": horror["title"], "position": 60, "duration": 600,
+        })
+        for did, title in (("200001", "儿童动画"), ("200002", "HorrorMovie"), ("200003", "VaultSecret")):
+            lib.boards.wishes._users.setdefault(str(self.admin), []).append({
+                "id": did, "title": title, "year": "2023", "type": "movie", "rating": 8.0,
+                "subtitle": "", "img": "", "at": int(self.now), "got": int(self.now), "seen": False,
+            })
+
+        # Setup Vault, hide VaultSecret, and lock Vault
+        self.assertEqual(self.request_json("POST", "/api/vault/setup", {"pin": "1234"}, cookie=self.cookie)[0], 200)
+        self.assertEqual(self.request_json("POST", "/api/vault/items", {
+            "action": "add", "key": f"lib:{secret['id']}", "kind": "movie", "title": "VaultSecret",
+        }, cookie=self.cookie)[0], 200)
+        self.assertEqual(self.request_json("POST", "/api/vault/lock", {}, cookie=self.cookie)[0], 200)
+
+        # Vault blocks _pc_library / POST /api/watch and play_tv / POST /api/play
+        st_vw, ans_vw = self.request_json("POST", "/api/watch", {"library": secret["id"], "viewer": "v001"}, cookie=self.cookie)
+        self.assertEqual(st_vw, 403)
+        self.assertFalse(ans_vw["ok"])
+        st_vp, ans_vp = self.request_json("POST", "/api/play", {
+            "target": dev_id, "item": {"kind": "library", "id": secret["id"]},
+        }, cookie=self.cookie)
+        self.assertEqual(st_vp, 403)
+        self.assertFalse(ans_vp["ok"])
+
+        caller_obj = web.Caller(user=self.admin, role="admin")
+        self.assertFalse(self.relay._pc_library(caller_obj, "v001", secret["id"], None)["ok"])
+        self.assertFalse(library_mod.play_tv(self.relay, caller_obj, self.relay.devices[0], secret["id"])["ok"])
+
+        # Enable Kids Mode (limit NOT reached!)
+        st_kc, _ = self.request_json("POST", "/api/kids/config", {
+            "enabled": True, "daily_limit_min": 60, "allowed_tags": ["少儿"],
+        }, cookie=self.cookie)
+        self.assertEqual(st_kc, 200)
+
+        # GET /api/library and /api/library/history filter out horror & vault items
+        st_lib, lib_view = self.request_json("GET", "/api/library", cookie=self.cookie)
+        self.assertEqual(st_lib, 200)
+        self.assertEqual(lib_view["movies"], [])
+        self.assertEqual([s["id"] for s in lib_view["shows"]], [show_id])
+
+        st_hist, hist_view = self.request_json("GET", "/api/library/history", cookie=self.cookie)
+        self.assertEqual(st_hist, 200)
+        self.assertEqual([r["id"] for r in hist_view["items"]], [ep_s1["id"]])
+
+        # Sub-endpoints block non-Kids item (details, chapters, preview, subs, file GET & HEAD)
+        for ep_path in (
+            f"/api/library/details/{horror['id']}",
+            f"/api/library/chapters/{horror['id']}",
+            f"/api/library/preview/{horror['id']}?t=5",
+            f"/api/library/subs/{horror['id']}/0.vtt",
+            f"/api/library/file/{horror['id']}",
+        ):
+            st_sub, _ = self.request("GET", ep_path, cookie=self.cookie)
+            self.assertEqual(st_sub, 403, ep_path)
+        self.assertEqual(self.request("HEAD", f"/api/library/file/{horror['id']}", cookie=self.cookie)[0], 403)
+        self.assertEqual(self.request("GET", f"/api/library/file/{ep_s1['id']}", cookie=self.cookie)[0], 200)
+        self.assertEqual(self.request("HEAD", f"/api/library/file/{ep_s1['id']}", cookie=self.cookie)[0], 200)
+
+        # Playback endpoints block raw URL and non-Kids library item, allow Kids library item
+        self.assertEqual(self.request_json("POST", "/api/watch", {"url": "https://www.bilibili.com/video/BV1xx411c7mD"}, cookie=self.cookie)[0], 403)
+        self.assertEqual(self.request_json("POST", "/api/watch", {"library": horror["id"], "viewer": "v002"}, cookie=self.cookie)[0], 403)
+        st_ok_w, ans_ok_w = self.request_json("POST", "/api/watch", {"library": ep_s1["id"], "viewer": "v002"}, cookie=self.cookie)
+        self.assertEqual(st_ok_w, 200)
+        self.assertTrue(ans_ok_w["ok"])
+
+        self.assertEqual(self.request_json("POST", "/api/play", {
+            "target": dev_id, "item": {"kind": "cast", "url": "https://www.bilibili.com/video/BV1xx411c7mD"},
+        }, cookie=self.cookie)[0], 403)
+        self.assertEqual(self.request_json("POST", "/api/play", {
+            "target": dev_id, "item": {"kind": "library", "id": horror["id"]},
+        }, cookie=self.cookie)[0], 403)
+        st_ok_p, ans_ok_p = self.request_json("POST", "/api/play", {
+            "target": dev_id, "item": {"kind": "library", "id": ep_s1["id"]},
+        }, cookie=self.cookie)
+        self.assertEqual(st_ok_p, 200)
+        self.assertTrue(ans_ok_p["ok"])
+
+        # DLNA cast blocks raw URL & non-Kids library item in Kids Mode
+        if self.relay.dlna is not None:
+            self.relay.dlna._devices["dlna_tv1"] = {
+                "id": "dlna_tv1", "name": "TV", "location": "http://192.168.1.20:8200/desc.xml",
+                "av_transport": "http://192.168.1.20:8200/ctl",
+            }
+            self.assertEqual(self.request_json("POST", "/api/dlna/cast", {
+                "device_id": "dlna_tv1", "url": "https://cdn.example.com/a.mp4",
+            }, cookie=self.cookie)[0], 403)
+            self.assertEqual(self.request_json("POST", "/api/dlna/cast", {
+                "device_id": "dlna_tv1", "item": {"kind": "library", "id": horror["id"]},
+            }, cookie=self.cookie)[0], 403)
+        else:
+            dlna_mod  # unused guard
+
+        # Watch calendar filters Vault-hidden & non-Kids wishes and library items
+        st_cal, cal = self.request_json("GET", "/api/updates/calendar", cookie=self.cookie)
+        self.assertEqual(st_cal, 200)
+        cal_titles = [it["title"] for d in cal["days"] for it in d["items"]]
+        self.assertNotIn("HorrorMovie", cal_titles)
+        self.assertNotIn("VaultSecret", cal_titles)
+        self.assertIn("儿童动画", cal_titles)
+
 
 if __name__ == "__main__":
     unittest.main()

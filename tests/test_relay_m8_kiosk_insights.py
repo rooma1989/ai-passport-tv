@@ -652,6 +652,157 @@ class Milestone8HttpTests(unittest.TestCase):
         self.relay.kiosk.forget("host-x")
         self.assertEqual(self.relay.kiosk.list_sessions("host-x")["sessions"], [])
 
+        # Kiosk forget(0) removes uid "0", while forget(None)/forget("") target "default"
+        self.relay.kiosk.create(0, label="ZeroHost")
+        self.relay.kiosk.create("default", label="DefaultHost")
+        self.relay.kiosk.forget(0)
+        self.assertEqual(self.relay.kiosk.list_sessions(0)["sessions"], [])
+        self.assertEqual(len(self.relay.kiosk.list_sessions("default")["sessions"]), 1)
+        self.relay.kiosk.forget(None)
+        self.assertEqual(self.relay.kiosk.list_sessions("default")["sessions"], [])
+
+    def test_kiosk_custom_and_season_art_head_lazy_poster_and_person_kids_role_counts(self) -> None:
+        import base64
+        from server.relay import library as library_mod
+
+        png_1x1 = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+        media_dir = self.root / "kiosk_media"
+        (media_dir / "SeasonShow" / "Season 1").mkdir(parents=True)
+        (media_dir / "SeasonShow" / "Season 1" / "S01E01.mp4").write_bytes(b"\x00" * 64)
+        (media_dir / "SeasonShow" / "Season 2").mkdir(parents=True)
+        (media_dir / "SeasonShow" / "Season 2" / "S02E01.mp4").write_bytes(b"\x00" * 64)
+        (media_dir / "KidsAnim (2021).720p.mp4").write_bytes(b"\x00" * 64)
+        (media_dir / "AdultFilm (2022).720p.mp4").write_bytes(b"\x00" * 64)
+
+        lib = library_mod.Library(self.root, log=lambda _m: None, clock=self.clock, background=False)
+        lib.pace = False
+        lib.douban.image = lambda _url: ("png", png_1x1)
+        self.relay.library = lib
+        library_mod.wired(self.relay)
+        self.assertTrue(lib.add({"kind": "local", "path": str(media_dir), "name": "KioskLib"})["ok"])
+
+        ep_s1 = next(i for i in lib.items() if i.get("kind") == "episode" and i.get("season") == 1)
+        kids_movie = next(i for i in lib.items() if i.get("title") == "KidsAnim")
+        adult_movie = next(i for i in lib.items() if i.get("title") == "AdultFilm")
+        show_id = lib.show_key(ep_s1["show"])
+
+        # Season-1 matched meta WITHOUT pre-cached poster file on disk (tests lazy library._poster fallback!)
+        lib.meta.put(f"s{show_id}-1", {
+            "state": "matched",
+            "id": "888001",
+            "title": "分季匹配剧 第一季",
+            "year": 2023,
+            "rating": 8.9,
+            "img": "https://img1.doubanio.com/view/photo/s_ratio_poster/public/p888001.jpg",
+            "genres": ["动画"],
+            "actors": ["张伟"],
+        })
+        lib.meta.put("m" + kids_movie["id"], {
+            "state": "matched",
+            "id": "888002",
+            "title": "KidsAnim",
+            "year": 2021,
+            "rating": 8.5,
+            "genres": ["动画"],
+            "directors": ["张伟"],
+        })
+        lib.meta.put("m" + adult_movie["id"], {
+            "state": "matched",
+            "id": "888003",
+            "title": "AdultFilm",
+            "year": 2022,
+            "rating": 8.7,
+            "genres": ["惊悚"],
+            "directors": ["张伟"],
+            "actors": ["张伟"],
+        })
+
+        # Set custom poster on KidsAnim
+        code, custom_res = lib.set_custom_art({
+            "key": "m" + kids_movie["id"],
+            "slot": "poster",
+            "data": base64.b64encode(png_1x1).decode("ascii"),
+        })
+        self.assertEqual(code, 200)
+        custom_name = custom_res["url"].rsplit("/", 1)[-1]
+
+        movies, shows = libinsights.safe_kiosk_library(self.relay, hidden_hashes=set())
+        kids_row = next(m for m in movies if m["id"] == kids_movie["id"])
+        self.assertEqual(kids_row["art"], f"/tv/api/kiosk/art?kind=custom&id={custom_name}")
+        self.assertEqual(shows[0]["art"], f"/tv/api/kiosk/art?kind=meta&id=s{show_id}-1")
+
+        # Create kiosk session and test GET & HEAD /api/kiosk/art (no session cookie!)
+        st, _, raw = self._req("POST", "/api/kiosk/create", {"label": "ArtTest"}, {"Cookie": self.cookie})
+        self.assertEqual(st, 200)
+        token = json.loads(raw)["session"]["url"].split("?t=", 1)[1]
+
+        # Invalid token on HEAD -> 401
+        st_bad_h, _, body_bad_h = self._req("HEAD", f"/api/kiosk/art?kind=custom&id={custom_name}&t=bad")
+        self.assertEqual(st_bad_h, 401)
+        self.assertEqual(body_bad_h, b"")
+
+        # Valid HEAD & GET on custom art + verify NO duplicate X-Content-Type-Options header
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.request("GET", f"/api/kiosk/art?kind=custom&id={custom_name}&t={token}")
+            resp = conn.getresponse()
+            raw_list_hdrs = resp.getheaders()
+            body_get = resp.read()
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(body_get, png_1x1)
+            xcto = [v for k, v in raw_list_hdrs if k.lower() == "x-content-type-options"]
+            self.assertEqual(xcto, ["nosniff"])
+        finally:
+            conn.close()
+
+        st_head_c, hdr_head_c, body_head_c = self._req("HEAD", f"/api/kiosk/art?kind=custom&id={custom_name}&t={token}")
+        self.assertEqual(st_head_c, 200)
+        self.assertEqual(body_head_c, b"")
+        self.assertEqual(int(hdr_head_c.get("Content-Length") or hdr_head_c.get("content-length") or 0), len(png_1x1))
+
+        # HEAD on season meta art triggers lazy _poster() fetch and succeeds with 200
+        st_head_m, hdr_head_m, body_head_m = self._req("HEAD", f"/api/kiosk/art?kind=meta&id=s{show_id}-1&t={token}")
+        self.assertEqual(st_head_m, 200)
+        self.assertEqual(body_head_m, b"")
+        self.assertEqual(int(hdr_head_m.get("Content-Length") or hdr_head_m.get("content-length") or 0), len(png_1x1))
+
+        # Unmatched meta entry must 404 even if poster field is forged
+        lib.meta.put("m" + adult_movie["id"], {
+            "state": "miss", "poster": "douban-888001.png",
+        })
+        self.assertEqual(
+            self._req("GET", f"/api/kiosk/art?kind=meta&id=m{adult_movie['id']}&t={token}")[0], 404,
+        )
+        # Restore adult_movie meta for person test
+        lib.meta.put("m" + adult_movie["id"], {
+            "state": "matched", "id": "888003", "title": "AdultFilm", "year": 2022, "rating": 8.7,
+            "genres": ["惊悚"], "directors": ["张伟"], "actors": ["张伟"],
+        })
+
+        # Person filmography recomputes role_counts after Kids Mode filtering!
+        st_p0, _, raw_p0 = self._req(
+            "GET", "/api/library/person?name=%E5%BC%A0%E4%BC%9F", headers={"Cookie": self.cookie},
+        )
+        self.assertEqual(st_p0, 200)
+        p0 = json.loads(raw_p0)
+        self.assertEqual(p0["role_counts"], {"director": 2, "actor": 2})
+        self.assertEqual(p0["total"], 3)
+
+        self.assertEqual(self._req("POST", "/api/kids/config", {
+            "enabled": True, "allowed_tags": ["动画"],
+        }, {"Cookie": self.cookie})[0], 200)
+        st_p1, _, raw_p1 = self._req(
+            "GET", "/api/library/person?name=%E5%BC%A0%E4%BC%9F", headers={"Cookie": self.cookie},
+        )
+        self.assertEqual(st_p1, 200)
+        p1 = json.loads(raw_p1)
+        self.assertEqual([m["title"] for m in p1["movies"]], ["KidsAnim"])
+        self.assertEqual([s["title"] for s in p1["shows"]], ["分季匹配剧 第一季"])
+        self.assertEqual(p1["role_counts"], {"director": 1, "actor": 1})
+        self.assertEqual(p1["total"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

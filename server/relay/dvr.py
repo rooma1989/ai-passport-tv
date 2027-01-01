@@ -353,12 +353,18 @@ class DvrManager:
         deadline = time.monotonic() + duration_min * 60 + WATCH_GRACE_S
         rc: int | None = None
         stop_reason: str | None = None
+        cancelled = False
         while True:
             try:
                 rc = proc.poll()
             except Exception:  # noqa: BLE001
                 rc = None
             if rc is not None:
+                break
+            with self._lock:
+                cancelled = rec_id not in self._items or rec_id in self._stop_requested
+            if cancelled:
+                rc = _terminate_proc(proc)
                 break
             if time.monotonic() >= deadline:
                 stop_reason = "录制超时，已自动停止"
@@ -394,7 +400,7 @@ class DvrManager:
             done_item = self._finalize_locked(
                 rec_id,
                 rc,
-                forced_stop=stop_reason is not None,
+                forced_stop=stop_reason is not None or cancelled,
                 error=stop_reason,
             )
         if done_item is not None and self.on_done is not None:
@@ -501,9 +507,38 @@ class DvrManager:
             self._unlink_file(filename)
             return {"ok": False, "error": "无法启动录制进程"}, 503
 
+        abort_spawn = False
         with self._lock:
-            self._procs[rec_id] = proc
-            public = self._public(item)
+            cur = self._items.get(rec_id)
+            if cur is None or cur["status"] != _ACTIVE_STATUS or rec_id in self._stop_requested:
+                self._stop_requested.discard(rec_id)
+                self._procs.pop(rec_id, None)
+                abort_spawn = True
+            else:
+                self._procs[rec_id] = proc
+                public = self._public(cur)
+
+        if abort_spawn:
+            rc = _terminate_proc(proc)
+            with self._lock:
+                cur = self._items.get(rec_id)
+                self._procs.pop(rec_id, None)
+                self._stop_requested.discard(rec_id)
+                if cur is None:
+                    deleted = True
+                    stopped_view = None
+                else:
+                    deleted = False
+                    if cur["status"] == _ACTIVE_STATUS:
+                        self._finalize_locked(rec_id, rc, forced_stop=True)
+                    else:
+                        cur["size"] = self._file_size_and_chmod(cur["file"], fix_mode=True)
+                        self._save_locked()
+                    stopped_view = self._public(self._items[rec_id])
+            if deleted:
+                self._unlink_file(filename)
+                return {"ok": False, "error": "录制任务已取消"}, 409
+            return {"ok": True, "item": stopped_view}, 200
 
         watcher = threading.Thread(
             target=self._watch_proc,

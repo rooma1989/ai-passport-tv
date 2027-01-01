@@ -216,17 +216,66 @@ def _meta_art_of(library, key: str, entry: dict | None) -> str:
     return f"api/library/meta-art/{key}"
 
 
-def _movie_art_of(library, item: dict, key: str, matched: dict | None) -> str:
+def _custom_art_map(library) -> dict:
+    fn = getattr(library, "_load_custom_art", None)
+    if callable(fn):
+        try:
+            got = fn()
+            return got if isinstance(got, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def _custom_poster_of(library, key: str, custom_art: dict | None = None) -> str:
+    if not key or not hasattr(library, "_custom_art_url"):
+        return ""
+    try:
+        return str(library._custom_art_url(key, "poster", custom_art) or "")
+    except Exception:
+        return ""
+
+
+def _movie_art_of(
+    library,
+    item: dict,
+    key: str,
+    matched: dict | None,
+    custom_art: dict | None = None,
+) -> str:
+    custom = _custom_poster_of(library, key, custom_art)
+    if custom:
+        return custom
     if item.get("poster"):
         return f"api/library/art/{item['id']}"
     return _meta_art_of(library, key, matched)
 
 
-def _show_art_of(library, episodes: list[dict], key: str, matched: dict | None) -> str:
+def _show_art_of(
+    library,
+    episodes: list[dict],
+    key: str,
+    matched: dict | None,
+    *,
+    meta_key: str = "",
+    custom_art: dict | None = None,
+) -> str:
+    custom = _custom_poster_of(library, key, custom_art)
+    if custom:
+        return custom
+    if meta_key and meta_key != key:
+        custom_meta = _custom_poster_of(library, meta_key, custom_art)
+        if custom_meta:
+            return custom_meta
+    seasons = sorted({int(ep.get("season") or 1) for ep in episodes})
+    for n in seasons:
+        custom_season = _custom_poster_of(library, f"{key}-{n}", custom_art)
+        if custom_season:
+            return custom_season
     for ep in episodes:
         if ep.get("poster"):
             return f"api/library/art/{ep['id']}"
-    return _meta_art_of(library, key, matched)
+    return _meta_art_of(library, meta_key or key, matched)
 
 
 def _matched_entry(entry) -> dict | None:
@@ -235,16 +284,41 @@ def _matched_entry(entry) -> dict | None:
     return None
 
 
-def _show_meta_entry(entries: dict, show_id: str, episodes: list[dict]) -> dict | None:
-    main = _matched_entry(entries.get("s" + show_id))
+def _show_meta_with_key(entries: dict, show_id: str, episodes: list[dict]) -> tuple[str, dict | None]:
+    base_key = "s" + show_id
+    main = _matched_entry(entries.get(base_key))
     if main is not None:
-        return main
+        return base_key, main
     seasons = sorted({int(ep.get("season") or 1) for ep in episodes})
     for n in seasons:
-        season_entry = _matched_entry(entries.get(f"s{show_id}-{n}"))
+        skey = f"s{show_id}-{n}"
+        season_entry = _matched_entry(entries.get(skey))
         if season_entry is not None:
-            return season_entry
-    return None
+            return skey, season_entry
+    return base_key, None
+
+
+def _show_meta_entry(entries: dict, show_id: str, episodes: list[dict]) -> dict | None:
+    return _show_meta_with_key(entries, show_id, episodes)[1]
+
+
+def _collect_genres(matched: dict | None, *items: dict | None) -> list[str]:
+    out: list[str] = []
+    sources = [s for s in (matched, *items) if isinstance(s, dict)]
+    for src in sources:
+        for field in ("genres", "tags", "category"):
+            val = src.get(field)
+            if isinstance(val, str):
+                for part in re.split(r"[,，/、]", val):
+                    p = part.strip()
+                    if p and p not in out:
+                        out.append(p)
+            elif isinstance(val, (list, tuple, set)):
+                for raw in val:
+                    p = str(raw or "").strip()
+                    if p and p not in out:
+                        out.append(p)
+    return out
 
 
 def _names_list(value) -> list[str]:
@@ -371,6 +445,7 @@ def upgrade_radar(
     threshold = max(0.0, min(10.0, threshold))
 
     entries = _meta_entries(library)
+    custom_art = _custom_art_map(library)
     movies, shows = _group_library(library)
     results: list[dict] = []
 
@@ -381,7 +456,9 @@ def upgrade_radar(
         is_movie = item.get("kind") == "movie" or matched is not None
         if not is_movie:
             continue
-        if _is_hidden(hidden_hashes, _movie_hidden_candidates(item, key, matched)):
+        if _is_hidden(hidden_hashes, _movie_hidden_candidates(item, key, matched)) or _library_item_hidden(
+            library, hidden_hashes, item
+        ):
             continue
         title = (
             (str(matched.get("title") or "") if matched and not item.get("nfo") else "")
@@ -415,7 +492,8 @@ def upgrade_radar(
             "user_rating": user_rating,
             "resolution": res_label,
             "height": height,
-            "art": _movie_art_of(library, item, key, matched),
+            "genres": _collect_genres(matched, item),
+            "art": _movie_art_of(library, item, key, matched, custom_art=custom_art),
             "suggest_query": suggest,
         })
 
@@ -423,9 +501,11 @@ def upgrade_radar(
         if not episodes:
             continue
         key = "s" + show_id
-        matched = _show_meta_entry(entries, show_id, episodes)
+        meta_key, matched = _show_meta_with_key(entries, show_id, episodes)
         raw_show = str(episodes[0].get("show") or "").strip()
-        if _is_hidden(hidden_hashes, _show_hidden_candidates(show_id, key, raw_show, episodes, matched)):
+        if _is_hidden(hidden_hashes, _show_hidden_candidates(show_id, key, raw_show, episodes, matched)) or _library_item_hidden(
+            library, hidden_hashes, key
+        ):
             continue
         nfo_show = any(ep.get("nfo_show") for ep in episodes)
         title = (
@@ -434,7 +514,7 @@ def upgrade_radar(
         ).strip()
         year = _int_year((matched or {}).get("year") or next((ep.get("year") for ep in episodes if ep.get("year")), None))
         rating = _float_rating((matched or {}).get("rating") or next((ep.get("rating") for ep in episodes if ep.get("rating")), None))
-        user_rating = _user_rating_of(user_tags, key, show_id, f"lib:{show_id}", f"lib:{key}")
+        user_rating = _user_rating_of(user_tags, key, meta_key, show_id, f"lib:{show_id}", f"lib:{key}")
         if not (rating >= threshold or user_rating >= 4):
             continue
 
@@ -463,7 +543,8 @@ def upgrade_radar(
             "user_rating": user_rating,
             "resolution": res_label,
             "height": best_height,
-            "art": _show_art_of(library, episodes, key, matched),
+            "genres": _collect_genres(matched, *episodes),
+            "art": _show_art_of(library, episodes, key, matched, meta_key=meta_key, custom_art=custom_art),
             "suggest_query": suggest,
         })
 
@@ -506,6 +587,7 @@ def person_filmography(
         }
 
     entries = _meta_entries(library)
+    custom_art = _custom_art_map(library)
     raw_movies, raw_shows = _group_library(library)
     movies_out: list[dict] = []
     shows_out: list[dict] = []
@@ -516,7 +598,9 @@ def person_filmography(
         iid = str(item.get("id") or "")
         key = "m" + iid
         matched = _matched_entry(entries.get(key))
-        if _is_hidden(hidden_hashes, _movie_hidden_candidates(item, key, matched)):
+        if _is_hidden(hidden_hashes, _movie_hidden_candidates(item, key, matched)) or _library_item_hidden(
+            library, hidden_hashes, item
+        ):
             continue
         directors, actors = _collect_people(matched, item)
         roles: list[str] = []
@@ -543,7 +627,8 @@ def person_filmography(
             "title": title,
             "year": year,
             "rating": rating if rating > 0 else None,
-            "art": _movie_art_of(library, item, key, matched),
+            "genres": _collect_genres(matched, item),
+            "art": _movie_art_of(library, item, key, matched, custom_art=custom_art),
             "roles": roles,
         })
 
@@ -551,9 +636,11 @@ def person_filmography(
         if not episodes:
             continue
         key = "s" + show_id
-        matched = _show_meta_entry(entries, show_id, episodes)
+        meta_key, matched = _show_meta_with_key(entries, show_id, episodes)
         raw_show = str(episodes[0].get("show") or "").strip()
-        if _is_hidden(hidden_hashes, _show_hidden_candidates(show_id, key, raw_show, episodes, matched)):
+        if _is_hidden(hidden_hashes, _show_hidden_candidates(show_id, key, raw_show, episodes, matched)) or _library_item_hidden(
+            library, hidden_hashes, key
+        ):
             continue
         directors, actors = _collect_people(matched, episodes[0])
         roles = []
@@ -581,7 +668,8 @@ def person_filmography(
             "title": title,
             "year": year,
             "rating": rating if rating > 0 else None,
-            "art": _show_art_of(library, episodes, key, matched),
+            "genres": _collect_genres(matched, *episodes),
+            "art": _show_art_of(library, episodes, key, matched, meta_key=meta_key, custom_art=custom_art),
             "roles": roles,
         })
 
@@ -787,6 +875,7 @@ def safe_kiosk_library(relay, *, hidden_hashes: set[str] | None = None) -> tuple
     if library is None:
         return [], []
     entries = _meta_entries(library)
+    custom_art = _custom_art_map(library)
     raw_movies, raw_shows = _group_library(library)
     movies: list[dict] = []
     shows: list[dict] = []
@@ -797,13 +886,15 @@ def safe_kiosk_library(relay, *, hidden_hashes: set[str] | None = None) -> tuple
         matched = _matched_entry(entries.get(key))
         if item.get("kind") != "movie" and matched is None:
             continue
-        if _is_hidden(hidden_hashes, _movie_hidden_candidates(item, key, matched)):
+        if _is_hidden(hidden_hashes, _movie_hidden_candidates(item, key, matched)) or _library_item_hidden(
+            library, hidden_hashes, item
+        ):
             continue
         title = (
             (str(matched.get("title") or "") if matched and not item.get("nfo") else "")
             or str(item.get("title") or "")
         ).strip()
-        art_url = _kiosk_art_url(_movie_art_of(library, item, key, matched))
+        art_url = _kiosk_art_url(_movie_art_of(library, item, key, matched, custom_art=custom_art))
         movies.append({
             "id": iid,
             "key": key,
@@ -819,16 +910,20 @@ def safe_kiosk_library(relay, *, hidden_hashes: set[str] | None = None) -> tuple
         if not episodes:
             continue
         key = "s" + show_id
-        matched = _show_meta_entry(entries, show_id, episodes)
+        meta_key, matched = _show_meta_with_key(entries, show_id, episodes)
         raw_show = str(episodes[0].get("show") or "").strip()
-        if _is_hidden(hidden_hashes, _show_hidden_candidates(show_id, key, raw_show, episodes, matched)):
+        if _is_hidden(hidden_hashes, _show_hidden_candidates(show_id, key, raw_show, episodes, matched)) or _library_item_hidden(
+            library, hidden_hashes, key
+        ):
             continue
         nfo_show = any(ep.get("nfo_show") for ep in episodes)
         title = (
             (str(matched.get("title") or "") if matched and not nfo_show else "")
             or raw_show
         ).strip()
-        art_url = _kiosk_art_url(_show_art_of(library, episodes, key, matched))
+        art_url = _kiosk_art_url(
+            _show_art_of(library, episodes, key, matched, meta_key=meta_key, custom_art=custom_art)
+        )
         shows.append({
             "id": show_id,
             "key": key,

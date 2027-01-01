@@ -500,10 +500,19 @@ def run_smoke() -> dict:
             data = _decode_json(hdrs, raw)
             assert data.get("ok") is True and "测试" in data.get("content", "")
 
-            for pub_path in ("/tv/kiosk", "/tv/api/kiosk/catalog", "/tv/api/live/export-clean.m3u", "/tv/api/dlna/devices"):
+            for pub_path in (
+                "/tv/kiosk",
+                "/tv/api/kiosk/catalog",
+                "/tv/api/live/export-clean.m3u",
+                "/tv/api/dlna/devices",
+                "/tv/tv/api/admin/webhooks",
+                "/TV/cast/tv/admin",
+            ):
                 st_p, _, _ = _http_req(front_pub_port, "GET", pub_path, headers=auth_hdr)
                 assert st_p == 404, f"expected 404 on public port for {pub_path}, got {st_p}"
-            return ">64KB subs 200 + public port blocks"
+            st_nest_lan, _, _ = _http_req(front_lan_port, "GET", "/tv/tv/api/admin/webhooks", headers=auth_hdr)
+            assert st_nest_lan == 404, f"expected 404 on nested /tv/tv path, got {st_nest_lan}"
+            return ">64KB subs 200 + public & nested /tv/tv blocks"
 
         def chk_vault_all_hashes():
             st, hdrs, raw = _http_req(port, "GET", "/api/vault/all-hashes", headers=auth_hdr)

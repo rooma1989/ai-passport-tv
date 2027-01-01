@@ -31,6 +31,12 @@ _MAX_GUEST_NAME_LEN = 32
 _MAX_TOKEN_LEN = 256
 
 
+def _norm_uid(uid) -> str:
+    if isinstance(uid, bool) or uid is None or uid == "":
+        return "default"
+    return str(uid)
+
+
 def _clean_text(value, limit: int) -> str:
     text = _CTRL_RE.sub(" ", str(value or ""))
     return " ".join(text.split())[:limit]
@@ -100,12 +106,12 @@ class KioskStore:
 
     def create(
         self,
-        host_uid: str,
+        host_uid: str | int,
         *,
         label: str = "客厅派对",
         ttl_hours: int = DEFAULT_TTL_HOURS,
     ) -> dict:
-        uid = str(host_uid or "default")
+        uid = _norm_uid(host_uid)
         safe_label = _clean_text(label, _MAX_LABEL_LEN) or "客厅派对"
         hours = _clamp_ttl_hours(ttl_hours)
         now = float(self.clock())
@@ -136,8 +142,8 @@ class KioskStore:
             self._sessions[sid] = session
             return {"ok": True, "session": _public_session(session, include_url=True)}
 
-    def list_sessions(self, host_uid: str) -> dict:
-        uid = str(host_uid or "default")
+    def list_sessions(self, host_uid: str | int) -> dict:
+        uid = _norm_uid(host_uid)
         now = float(self.clock())
         with self._lock:
             self._prune_locked(now)
@@ -145,8 +151,8 @@ class KioskStore:
             mine.sort(key=lambda s: (-s["created_at"], s["id"]))
             return {"ok": True, "sessions": [_public_session(s, include_url=True) for s in mine]}
 
-    def revoke(self, host_uid: str, session_id: str) -> dict:
-        uid = str(host_uid or "default")
+    def revoke(self, host_uid: str | int, session_id: str) -> dict:
+        uid = _norm_uid(host_uid)
         sid = str(session_id or "").strip()
         if not sid:
             return {"ok": False, "error": "缺少会话编号"}
@@ -159,9 +165,9 @@ class KioskStore:
             self._sessions.pop(sid, None)
             return {"ok": True, "removed": True, "id": sid}
 
-    def forget(self, uid: str) -> None:
+    def forget(self, uid: str | int | None) -> None:
         """移除指定房主创建的全部访客点播台会话。"""
-        target = str(uid or "default")
+        target = _norm_uid(uid)
         with self._lock:
             gone = [sid for sid, sess in self._sessions.items() if sess["host_uid"] == target]
             for sid in gone:

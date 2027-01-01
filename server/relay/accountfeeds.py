@@ -1594,16 +1594,23 @@ class Feeds:
                 self._bili_dyn_cursor.pop(user, None)
                 self._bili_rec_seen.pop(user, None)
                 self._bili_rec_idx.pop(user, None)
+                self._history_more.pop(user, None)
                 self._updates_pages.pop(user, None)
+                self._updates_locks.pop(user, None)
+                for key in [k for k in self._reported if isinstance(k, tuple) and k and k[0] == user]:
+                    self._reported.pop(key, None)
                 for book_map in (self._pages, self._page_locks):
                     for k in [k for k in book_map if k == user or (isinstance(k, tuple) and k and k[0] == user)]:
                         book_map.pop(k, None)
             if not prefix or prefix == "yt":
                 self._yt_pages.pop(user, None)
+                self._yt_page_locks.pop(user, None)
                 self._yt_pool_extra.pop(user, None)
                 self._yt_pool_cursor.pop(user, None)
                 self._yt_hist_pages.pop(user, None)
+                self._yt_hist_locks.pop(user, None)
                 self._updates_pages.pop(user, None)
+                self._updates_locks.pop(user, None)
 
     def forget(self, user: int) -> None:
         """删用户：他的设置、关注和缓存都删掉。"""

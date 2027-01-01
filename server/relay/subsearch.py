@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import ipaddress
 import json
@@ -24,6 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 
 from . import library
@@ -60,6 +62,7 @@ _ASS_DRAWING_RE = re.compile(r"\{[^}]*\\p[1-9][^}]*\}.*?(?:\{[^}]*\\p0[^}]*\}|$)
 _TIME_PARTS_RE = re.compile(r"^(?:(\d{1,3}):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?$")
 _SUB_EXTS = (".srt", ".ass", ".ssa", ".vtt")
 _LOCAL_HOSTNAMES = frozenset({"localhost", "localhost.localdomain", "metadata.google.internal"})
+_FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
 
 
 # ---------------------------------------------------------------- 密钥存储
@@ -189,31 +192,60 @@ def _is_safe_download_url(url: str) -> bool:
     return not _is_blocked_ip(addr)
 
 
-def _host_resolves_public(url: str) -> bool:
-    """在线下载前检查 DNS 解析结果均不是内网/回环/保留地址。"""
+def _resolve_public_ips(url: str, *, allow_fake_ip: bool = False) -> list[str]:
+    """解析 URL 主机名并返回已验证的公网 IP 列表；任一解析结果受限时返回空列表。"""
+    if not _is_safe_download_url(url):
+        return []
     parsed = urllib.parse.urlsplit(url)
     host = (parsed.hostname or "").strip()
     if not host or "%" in host:
-        return False
+        return []
     try:
-        ipaddress.ip_address(host)
-        return _is_safe_download_url(url)
+        literal = ipaddress.ip_address(host)
     except ValueError:
-        pass
+        literal = None
+    if literal is not None:
+        return [] if _is_blocked_ip(literal) else [str(literal)]
     try:
         infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
     except OSError:
-        return False
+        return []
     if not infos:
-        return False
+        return []
+    ips: list[str] = []
     for info in infos:
-        sockaddr = info[4]
-        if not sockaddr:
+        try:
+            sockaddr = info[4]
+            if not sockaddr:
+                return []
+            ip_str = str(sockaddr[0])
+        except (IndexError, TypeError):
+            return []
+        if "%" in ip_str:
+            return []
+        try:
+            addr = ipaddress.ip_address(ip_str)
+        except ValueError:
+            return []
+        if allow_fake_ip and isinstance(addr, ipaddress.IPv4Address) and addr in _FAKE_IP_NET:
+            norm = str(addr)
+            if norm not in ips:
+                ips.append(norm)
             continue
-        ip_str = str(sockaddr[0])
-        if _is_blocked_ip(ip_str):
-            return False
-    return True
+        if _is_blocked_ip(addr):
+            return []
+        norm = str(addr)
+        if norm not in ips:
+            ips.append(norm)
+    return ips
+
+
+def _host_resolves_public(url: str, *, allow_fake_ip: bool = False) -> bool:
+    """在线下载前检查 DNS 解析结果均不是内网/回环/保留地址（代理模式下允许域名解析为 Fake-IP）。"""
+    return bool(_resolve_public_ips(url, allow_fake_ip=allow_fake_ip))
+
+
+_DEFAULT_HOST_RESOLVES_PUBLIC = _host_resolves_public
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -221,13 +253,92 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _build_opener(proxy: str) -> urllib.request.OpenerDirector:
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection pinned to pre-validated IP address(es) with original TLS SNI."""
+
+    def __init__(self, host, port=None, *, pinned_ips: Sequence[str] | str = (), **kwargs):
+        if isinstance(pinned_ips, str):
+            ips = (pinned_ips,) if pinned_ips else ()
+        else:
+            ips = tuple(str(ip) for ip in pinned_ips if ip)
+        self._pinned_ips = ips
+        self._pinned_ip = ips[0] if ips else ""
+        super().__init__(host, port=port, **kwargs)
+        self._orig_host = self.host
+
+    def connect(self):
+        if not self._pinned_ips:
+            raise OSError("未提供已验证的目标 IP")
+        raw_sock = None
+        last_err: OSError | None = None
+        for ip in self._pinned_ips:
+            try:
+                raw_sock = socket.create_connection(
+                    (ip, self.port),
+                    self.timeout,
+                    self.source_address,
+                )
+                break
+            except OSError as err:
+                last_err = err
+        if raw_sock is None:
+            assert last_err is not None
+            raise last_err
+        try:
+            if self._tunnel_host:
+                self.sock = raw_sock
+                self._tunnel()
+            server_hostname = self._tunnel_host if self._tunnel_host else self._orig_host
+            self.sock = self._context.wrap_socket(raw_sock, server_hostname=server_hostname)
+        except BaseException:
+            raw_sock.close()
+            raise
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    """HTTPS handler connecting strictly to validated global IP(s) to stop DNS rebinding."""
+
+    def __init__(self, pinned_ips: Sequence[str] | str, context=None):
+        super().__init__(context=context)
+        if isinstance(pinned_ips, str):
+            ips = (pinned_ips,) if pinned_ips else ()
+        else:
+            ips = tuple(str(ip) for ip in pinned_ips if ip)
+        self._pinned_ips = ips
+        self._pinned_ip = ips[0] if ips else ""
+
+    def https_open(self, req):
+        pinned_ips = self._pinned_ips
+
+        def _factory(host, **kwargs):
+            return _PinnedHTTPSConnection(host, pinned_ips=pinned_ips, **kwargs)
+
+        return self.do_open(_factory, req, context=self._context)
+
+
+def _build_opener(proxy: str, pinned_ips: Sequence[str] = ()) -> urllib.request.OpenerDirector:
     handlers: list = [_NoRedirect()]
     if proxy:
         handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
     else:
         handlers.append(urllib.request.ProxyHandler({}))
+        if pinned_ips:
+            handlers.append(_PinnedHTTPSHandler(pinned_ips))
     return urllib.request.build_opener(*handlers)
+
+
+def _prepare_hop_opener(url: str, proxy: str, *, blocked_msg: str) -> urllib.request.OpenerDirector:
+    if proxy:
+        if not _host_resolves_public(url, allow_fake_ip=True):
+            raise ValueError(blocked_msg)
+        return _build_opener(proxy)
+    if _host_resolves_public is not _DEFAULT_HOST_RESOLVES_PUBLIC:
+        if not _host_resolves_public(url):
+            raise ValueError(blocked_msg)
+    ips = _resolve_public_ips(url, allow_fake_ip=False)
+    if not ips:
+        raise ValueError(blocked_msg)
+    return _build_opener("", pinned_ips=ips)
 
 
 def _read_capped(resp, limit: int = MAX_BYTES) -> bytes:
@@ -239,15 +350,17 @@ def _read_capped(resp, limit: int = MAX_BYTES) -> bytes:
 
 def _default_fetch_json(relay, method: str, url: str, headers: dict, body: bytes | None = None) -> dict:
     proxy = library._proxy(relay)
-    opener = _build_opener(proxy)
     cur_url = url
     cur_method = method
     cur_body = body
-    for _ in range(MAX_REDIRECTS + 1):
+    for hop in range(MAX_REDIRECTS + 1):
         if not _is_safe_download_url(cur_url):
-            raise ValueError("不安全的请求地址")
-        if not _host_resolves_public(cur_url):
-            raise ValueError("请求地址解析到受限网络")
+            raise ValueError("不安全的跳转地址" if hop else "不安全的请求地址")
+        opener = _prepare_hop_opener(
+            cur_url,
+            proxy,
+            blocked_msg="跳转地址解析到受限网络" if hop else "请求地址解析到受限网络",
+        )
         req = urllib.request.Request(cur_url, data=cur_body, headers=headers, method=cur_method)
         try:
             with opener.open(req, timeout=TIMEOUT_S) as resp:
@@ -255,42 +368,50 @@ def _default_fetch_json(relay, method: str, url: str, headers: dict, body: bytes
                 parsed = json.loads(raw.decode("utf-8", errors="replace"))
                 return parsed if isinstance(parsed, dict) else {}
         except urllib.error.HTTPError as err:
-            if err.code in (301, 302, 303, 307, 308):
-                loc = err.headers.get("Location") or ""
-                nxt = urllib.parse.urljoin(cur_url, loc)
-                if not _is_safe_download_url(nxt):
-                    raise ValueError("不安全的跳转地址") from None
-                if not _host_resolves_public(nxt):
-                    raise ValueError("跳转地址解析到受限网络") from None
-                if err.code in (301, 302, 303) and cur_method != "GET":
-                    cur_method = "GET"
-                    cur_body = None
-                cur_url = nxt
-                continue
-            raise
+            try:
+                if err.code in (301, 302, 303, 307, 308):
+                    loc = (err.headers.get("Location") if err.headers else "") or ""
+                    nxt = urllib.parse.urljoin(cur_url, loc)
+                    if not loc or not _is_safe_download_url(nxt):
+                        raise ValueError("不安全的跳转地址") from None
+                    if err.code in (301, 302, 303) and cur_method != "GET":
+                        cur_method = "GET"
+                        cur_body = None
+                    cur_url = nxt
+                    continue
+                raise
+            finally:
+                err.close()
     raise ValueError("跳转次数过多")
 
 
 def _default_download_bytes(relay, url: str) -> bytes:
     proxy = library._proxy(relay)
-    opener = _build_opener(proxy)
     cur_url = url
-    for _ in range(MAX_REDIRECTS + 1):
+    for hop in range(MAX_REDIRECTS + 1):
         if not _is_safe_download_url(cur_url):
-            raise ValueError("不安全的下载地址")
-        if not _host_resolves_public(cur_url):
-            raise ValueError("下载地址解析到受限网络")
+            raise ValueError("不安全的跳转地址" if hop else "不安全的下载地址")
+        opener = _prepare_hop_opener(
+            cur_url,
+            proxy,
+            blocked_msg="跳转地址解析到受限网络" if hop else "下载地址解析到受限网络",
+        )
         req = urllib.request.Request(cur_url, headers={"User-Agent": UA}, method="GET")
         try:
             with opener.open(req, timeout=TIMEOUT_S) as resp:
                 return _read_capped(resp, MAX_BYTES)
         except urllib.error.HTTPError as err:
-            if err.code in (301, 302, 303, 307, 308):
-                loc = err.headers.get("Location") or ""
-                nxt = urllib.parse.urljoin(cur_url, loc)
-                cur_url = nxt
-                continue
-            raise
+            try:
+                if err.code in (301, 302, 303, 307, 308):
+                    loc = (err.headers.get("Location") if err.headers else "") or ""
+                    nxt = urllib.parse.urljoin(cur_url, loc)
+                    if not loc or not _is_safe_download_url(nxt):
+                        raise ValueError("不安全的跳转地址") from None
+                    cur_url = nxt
+                    continue
+                raise
+            finally:
+                err.close()
     raise ValueError("跳转次数过多")
 
 

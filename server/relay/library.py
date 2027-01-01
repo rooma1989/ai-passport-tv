@@ -90,6 +90,7 @@ from .libraryfull import FullCache
 from .librarypre import PreRead
 from .librarythumb import Thumbs
 from . import libdouban, libmeta, libversions
+from .kids import kids_allows_item
 from .vault import is_library_item_hidden
 from .table import CAST_ID
 
@@ -2884,16 +2885,34 @@ class Library:
             return "tv"
         return "other"
 
+    def _kids_allows(self, item: dict, kids_tags: set[str] | None, user_tags: dict | None) -> bool:
+        if kids_tags is None:
+            return True
+        probe = item
+        if not item.get("category"):
+            folder = str(item.get("folder") or str(item.get("path") or "").rpartition("/")[0])
+            if self._infer_category(str(item.get("kind") or ""), None, folder) == "anime":
+                probe = dict(item, category="anime")
+        return kids_allows_item(self, probe, kids_tags, user_tags=user_tags)
+
     def view(self, recent: dict[str, int] | None = None, recent_ver: dict[str, str] | None = None,
-             *, hidden_hashes: set[str] | None = None) -> dict:
+             *, hidden_hashes: set[str] | None = None,
+             kids_tags: set[str] | None = None, user_tags: dict | None = None) -> dict:
         """GET /api/library：来源（没有地址）、扫描状态，电影、剧（带各集）、其他视频。有好几季的剧带 season_rows（每季
         的键、集数、资料、海报）；recent（剧的键 → 看这个页面的人最近看的是第几季）给 now_season，卡片用那一季的海报。"""
         sources = self._load_sources()
         names = {s["id"]: s.get("name") or "" for s in sources}
-        counts = self._counts()
         all_items = self.items()
         if hidden_hashes:
             all_items = [i for i in all_items if not is_library_item_hidden(self, hidden_hashes, i)]
+        if kids_tags is not None:
+            all_items = [i for i in all_items if self._kids_allows(i, kids_tags, user_tags)]
+        if hidden_hashes or kids_tags is not None:
+            counts: dict[str, int] = {}
+            for i in all_items:
+                counts[i["source"]] = counts.get(i["source"], 0) + 1
+        else:
+            counts = self._counts()
         items = sorted(all_items, key=lambda i: (-(i.get("added") or 0), i["path"]))
         more = len(items) > VIEW_MAX
         items = items[:VIEW_MAX]
@@ -3052,10 +3071,21 @@ class Library:
         row["custom_backdrop"] = bool(custom_b)
         return row
 
-    def recent(self, limit: int = RECENT_MAX) -> list[dict]:
+    def recent(
+        self,
+        limit: int = RECENT_MAX,
+        *,
+        hidden_hashes: set[str] | None = None,
+        kids_tags: set[str] | None = None,
+        user_tags: dict | None = None,
+    ) -> list[dict]:
         """首页「我的片库」：最近加进来的（剧只放一张，按剧）。"""
         rows, seen = [], set()
         for item in sorted(self.items(), key=lambda i: (-(i.get("added") or 0), i["path"])):
+            if hidden_hashes and is_library_item_hidden(self, hidden_hashes, item):
+                continue
+            if kids_tags is not None and not self._kids_allows(item, kids_tags, user_tags):
+                continue
             if item["kind"] == "episode":
                 key = self.show_key(item.get("show") or "")
                 if key in seen:
@@ -6402,15 +6432,33 @@ def _tv_cast(relay, dev: dict, library: "Library", item: dict, position: float =
     return video
 
 
-def play_tv(relay, caller, dev: dict, iid) -> dict:
+def play_tv(relay, caller, dev: dict, iid, *, session_id: str = "") -> dict:
     """POST /api/play 播到小电视（home.play）：放进它的投屏位，从上次看到的地方接着放（电脑上、小电视上看的都算），
     快放完了的从头放。访客不行。"""
     library = wired(relay)
     if library is None or caller.guest or caller.user is None:
         return {"ok": False, "reason": "failed", "error": "片库只给家里人看"}
+    uid = str(caller.user) if getattr(relay, "tenant", False) else "default"
+    vault_store = getattr(relay, "vault", None)
+    if vault_store is not None:
+        hidden = vault_store.all_hidden_hashes(exclude_unlocked_for=(uid, session_id))
+        if hidden and isinstance(iid, str) and is_library_item_hidden(library, hidden, iid):
+            return {"ok": False, "reason": "failed", "error": "内容已隐藏或保险箱已锁定"}
     item = library.item(iid) if isinstance(iid, str) else None
     if item is None:
         return {"ok": False, "reason": "failed", "error": "片库里没有这个视频（可能刚重新扫描过，刷新一下）"}
+    if vault_store is not None and hidden and is_library_item_hidden(library, hidden, item):
+        return {"ok": False, "reason": "failed", "error": "内容已隐藏或保险箱已锁定"}
+    kids_store = getattr(relay, "kids", None)
+    if kids_store is not None:
+        kr = kids_store.restriction(uid)
+        if kr["enabled"]:
+            if kr["limit_reached"]:
+                return {"ok": False, "reason": "failed", "error": "今日观影时长已达上限"}
+            libtags = getattr(relay, "libtags", None)
+            utags = libtags.user_map(uid) if libtags is not None else None
+            if not library._kids_allows(item, kr["allowed_tags"], utags):
+                return {"ok": False, "reason": "failed", "error": "儿童模式下不允许播放该内容"}
     if not Library.playable(item):
         return {"ok": False, "reason": "failed", "error": "这个文件放不了（里面没有画面也没有声音）"}
     key = "lib:" + item["id"]
@@ -6597,7 +6645,7 @@ def _hidden_hashes_for(handler, relay, caller) -> set[str]:
     if getattr(relay, "tenant", False) and caller.user is not None:
         uid = str(caller.user)
     elif not getattr(relay, "tenant", False):
-        uid = "local"
+        uid = "default"
     sid = handler._session_id() if hasattr(handler, "_session_id") else ""
     try:
         return all_fn(exclude_unlocked_for=(uid, sid) if uid else None)
@@ -6611,13 +6659,34 @@ def get(handler, relay, caller, path: str) -> bool:
     if path != "/api/library" and not path.startswith("/api/library/"):
         return False
     library = getattr(relay, "library", None)
-    if library is None or caller is None or caller.guest or caller.user is None:
+    if library is None or caller is None or caller.guest or (getattr(relay, "tenant", False) and caller.user is None):
         handler._not_found()
         return True
     hidden = _hidden_hashes_for(handler, relay, caller)
+    uid = str(caller.user) if (getattr(relay, "tenant", False) and caller.user is not None) else "default"
+    kids_store = getattr(relay, "kids", None)
+    kr = kids_store.restriction(uid) if kids_store is not None else {"enabled": False, "limit_reached": False, "allowed_tags": set()}
+    kids_on = bool(kr.get("enabled"))
+    kids_tags = kr["allowed_tags"] if kids_on else None
+    libtags = getattr(relay, "libtags", None)
+    user_tags = libtags.user_map(uid) if (kids_on and libtags is not None) else None
+
+    def _kids_blocks_id(iid: str) -> bool:
+        if not kids_on:
+            return False
+        found = library.item(iid)
+        if found is None:
+            return False
+        return not library._kids_allows(found, kids_tags, user_tags)
+
     if path == "/api/library":
         fresh = handler._query().get("open") == "1" and library.freshen()
-        answer = library.view(*_recent_seasons(relay, library, caller.user), hidden_hashes=hidden)
+        answer = library.view(
+            *_recent_seasons(relay, library, caller.user if caller.user is not None else 0),
+            hidden_hashes=hidden,
+            kids_tags=kids_tags,
+            user_tags=user_tags,
+        )
         if fresh:
             # 后台线程可能刚把它从队里取走、还没标「正在扫」：照样告诉页面「排上了」，页面才会接着刷新。
             answer["scan"]["queued"] = max(1, answer["scan"].get("queued") or 0)
@@ -6628,7 +6697,7 @@ def get(handler, relay, caller, path: str) -> bool:
         handler._json(answer)
         return True
     if path == "/api/library/history":
-        handler._json(history(relay, caller, hidden_hashes=hidden))
+        handler._json(history(relay, caller, hidden_hashes=hidden, kids_tags=kids_tags, user_tags=user_tags))
         return True
     if path == "/api/library/cache":
         handler._json(library.cache_view(hidden_hashes=hidden))
@@ -6640,6 +6709,9 @@ def get(handler, relay, caller, path: str) -> bool:
     if match:
         if hidden and is_library_item_hidden(library, hidden, match.group(1)):
             handler._json({"ok": False, "error": "没有这个视频"}, 404)
+            return True
+        if _kids_blocks_id(match.group(1)):
+            handler._json({"ok": False, "error": "儿童模式下不允许访问该内容"}, 403)
             return True
         detail = wired(relay).details_view(match.group(1))
         if detail is None:
@@ -6653,6 +6725,9 @@ def get(handler, relay, caller, path: str) -> bool:
         if hidden and is_library_item_hidden(library, hidden, iid):
             handler._not_found()
             return True
+        if _kids_blocks_id(iid):
+            handler._json({"ok": False, "error": "儿童模式下不允许访问该内容"}, 403)
+            return True
         handler._json({"ok": True, "id": iid, "chapters": wired(relay).chapters(iid)})
         return True
     match = _PREVIEW.match(path)
@@ -6660,22 +6735,34 @@ def get(handler, relay, caller, path: str) -> bool:
         if hidden and is_library_item_hidden(library, hidden, match.group(1)):
             handler._not_found()
             return True
+        if _kids_blocks_id(match.group(1)):
+            handler._json({"ok": False, "error": "儿童模式下不允许访问该内容"}, 403)
+            return True
         wired(relay).serve_preview(handler, match.group(1), handler._query().get("t"))
         return True
     match = _CUSTOM_ART.match(path)
     if match:
-        library.serve_custom_art(handler, match.group(1))
+        art_name = match.group(1)
+        if hidden:
+            mapping = library._load_custom_art()
+            for owner_key, slots in mapping.items():
+                if isinstance(slots, dict) and art_name in slots.values():
+                    if is_library_item_hidden(library, hidden, owner_key):
+                        handler._not_found()
+                        return True
+        library.serve_custom_art(handler, art_name)
         return True
     match = _FILE.match(path)
     if match:
         if hidden and is_library_item_hidden(library, hidden, match.group(1)):
             handler._not_found()
             return True
-        if relay.kids is not None:
-            uid = str(caller.user) if getattr(relay, "tenant", False) else "local"
-            kr = relay.kids.restriction(uid)
-            if kr["enabled"] and kr["limit_reached"]:
+        if kids_on:
+            if kr["limit_reached"]:
                 handler._json({"ok": False, "error": "今日观影时长已达上限"}, 403)
+                return True
+            if _kids_blocks_id(match.group(1)):
+                handler._json({"ok": False, "error": "儿童模式下不允许播放该内容"}, 403)
                 return True
         library.serve_file(handler, match.group(1))
         return True
@@ -6707,6 +6794,9 @@ def get(handler, relay, caller, path: str) -> bool:
     if match:
         if hidden and is_library_item_hidden(library, hidden, match.group(1)):
             handler._not_found()
+            return True
+        if _kids_blocks_id(match.group(1)):
+            handler._json({"ok": False, "error": "儿童模式下不允许访问该内容"}, 403)
             return True
         after = handler._query().get("after")
         try:
@@ -6771,13 +6861,20 @@ def cache_post(handler, relay, caller, path: str) -> bool:
     return True
 
 
-def home_rows(relay, caller) -> list[dict]:
+def home_rows(
+    relay,
+    caller,
+    *,
+    hidden_hashes: set[str] | None = None,
+    kids_tags: set[str] | None = None,
+    user_tags: dict | None = None,
+) -> list[dict]:
     """首页「我的片库」那一排：最近加进来的。"""
     library = getattr(relay, "library", None)
     if library is None or caller.guest or caller.user is None:
         return []
     rows = []
-    for item in library.recent():
+    for item in library.recent(hidden_hashes=hidden_hashes, kids_tags=kids_tags, user_tags=user_tags):
         episode = item["kind"] == "episode"
         shown = library.shown(item)
         folder = item["path"].rpartition("/")[0]
@@ -6798,7 +6895,14 @@ def home_rows(relay, caller) -> list[dict]:
 
 # ---------------------------------------------------------------- 片库的播放历史
 
-def history(relay, caller, *, hidden_hashes: set[str] | None = None) -> dict:
+def history(
+    relay,
+    caller,
+    *,
+    hidden_hashes: set[str] | None = None,
+    kids_tags: set[str] | None = None,
+    user_tags: dict | None = None,
+) -> dict:
     """GET /api/library/history：这个人在片库里看过的（pc-progress.json 的 lib:<id>：电脑上、小电视上看的都记在那里），
     最近的在前，一集一行（「继续观看」一部剧只留最近的那一集，这里不合并）。条目不在片库里了的不显示，记录留着（重新
     扫描回来了照旧）。每行：id、kind（movie / episode / video）、name（剧名或片名，对上豆瓣的用豆瓣的，shown）；
@@ -6817,6 +6921,8 @@ def history(relay, caller, *, hidden_hashes: set[str] | None = None) -> dict:
         if item is None:
             continue
         if hidden_hashes and is_library_item_hidden(library, hidden_hashes, item):
+            continue
+        if kids_tags is not None and not library._kids_allows(item, kids_tags, user_tags):
             continue
         position, duration = float(rec.get("position") or 0), float(rec.get("duration") or 0)
         done = item["id"] in (rec.get("done") or [])

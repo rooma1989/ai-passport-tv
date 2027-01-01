@@ -322,6 +322,96 @@ class HomeTests(unittest.TestCase):
         self.call("POST", "/api/play", body={"target": ALICE_DEVICE, "item": {"kind": "live", "channel": "ch001"}})
         self.assertIsNot(home.home(self.relay, web.Caller(user=self.alice, role="user")), first)
 
+    def test_home_vault_kids_filtering_and_cache_isolation(self):
+        if not self.selfhost:
+            return
+        from server.relay import library as library_mod
+
+        media_dir = self.root / "media"
+        media_dir.mkdir()
+        (media_dir / "KidsMovie (2022).mp4").write_bytes(b"\x00" * 64)
+        (media_dir / "SecretMovie (2021).mp4").write_bytes(b"\x00" * 64)
+        (media_dir / "AdultDrama (2020).mp4").write_bytes(b"\x00" * 64)
+
+        lib = library_mod.Library(self.root, log=lambda _m: None, clock=lambda: self.now, background=False)
+        lib.pace = False
+        self.relay.library = lib
+        library_mod.wired(self.relay)
+        added = lib.add({"kind": "local", "path": str(media_dir), "name": "电影"})
+        self.assertTrue(added["ok"], added)
+
+        items_by_title = {it["title"]: it for it in lib.items()}
+        kids_item = items_by_title["KidsMovie"]
+        secret_item = items_by_title["SecretMovie"]
+        drama_item = items_by_title["AdultDrama"]
+
+        lib.meta.put("m" + kids_item["id"], {
+            "state": "matched", "id": "100001", "title": "KidsMovie", "year": 2022, "genres": ["动画"],
+        })
+        lib.meta.put("m" + secret_item["id"], {
+            "state": "matched", "id": "100002", "title": "SecretMovie", "year": 2021, "genres": ["动画"],
+        })
+        lib.meta.put("m" + drama_item["id"], {
+            "state": "matched", "id": "100003", "title": "AdultDrama", "year": 2020, "genres": ["剧情"],
+        })
+
+        for did, title in (("100001", "KidsMovie"), ("100002", "SecretMovie"), ("100003", "AdultDrama")):
+            lib.boards.wishes._users.setdefault(str(self.alice), []).append({
+                "id": did, "title": title, "year": "2022", "type": "movie", "rating": 8.0,
+                "subtitle": "", "img": "", "at": int(self.now), "got": int(self.now), "seen": False,
+            })
+
+        for idx, it in enumerate((kids_item, secret_item, drama_item), 1):
+            self.relay.pc_progress.put(self.alice, f"lib:{it['id']}", {
+                "site": "library", "bvid": it["id"], "title": it["title"],
+                "position": 120 + idx * 10, "duration": 1200,
+            })
+
+        class FakeCN:
+            @staticmethod
+            def recent_for_home(_caller, limit=12):
+                return [{
+                    "id": "yk1", "site": "youku", "site_label": "优酷",
+                    "title": "优酷独播剧", "url": "https://v.youku.com/v_show/id_1.html",
+                    "position": 90, "duration": 1800, "at": 500,
+                }]
+
+        self.relay.cnplat = FakeCN()
+
+        sess_unlocked = "tvs=" + self.accounts.new_session(self.alice, "pc")
+        sess_locked = "tvs=" + self.accounts.new_session(self.alice, "phone")
+        self.cookies["alice_u"] = sess_unlocked
+        self.cookies["alice_l"] = sess_locked
+
+        self.assertEqual(self.call("POST", "/api/vault/setup", "alice_u", {"pin": "1234"})[0], 200)
+        self.assertEqual(self.call("POST", "/api/vault/items", "alice_u", {
+            "action": "add", "key": f"lib:{secret_item['id']}", "kind": "movie", "title": "SecretMovie",
+        })[0], 200)
+
+        home_unlocked = self.call("GET", "/api/home", "alice_u")[1]
+        home_locked = self.call("GET", "/api/home", "alice_l")[1]
+        self.assertIn("SecretMovie", [r["title"] for r in home_unlocked["library_recent"]])
+        self.assertIn("SecretMovie", [r["title"] for r in home_unlocked["continue"]])
+        self.assertIn("SecretMovie", [r["title"] for r in home_unlocked["library_wished"]])
+
+        self.assertNotIn("SecretMovie", [r["title"] for r in home_locked["library_recent"]])
+        self.assertNotIn("SecretMovie", [r["title"] for r in home_locked["continue"]])
+        self.assertNotIn("SecretMovie", [r["title"] for r in home_locked["library_wished"]])
+
+        self.assertEqual(self.call("POST", "/api/vault/lock", "alice_u", {})[0], 200)
+        home_after_lock = self.call("GET", "/api/home", "alice_u")[1]
+        self.assertNotIn("SecretMovie", [r["title"] for r in home_after_lock["library_recent"]])
+        self.assertIn("AdultDrama", [r["title"] for r in home_after_lock["library_recent"]])
+        self.assertIn("优酷独播剧", [r["title"] for r in home_after_lock["continue"]])
+
+        self.assertEqual(self.call("POST", "/api/kids/config", "alice_u", {
+            "enabled": True, "allowed_tags": ["动画"],
+        })[0], 200)
+        home_kids = self.call("GET", "/api/home", "alice_u")[1]
+        self.assertEqual([r["title"] for r in home_kids["library_recent"]], ["KidsMovie"])
+        self.assertEqual([r["title"] for r in home_kids["continue"]], ["KidsMovie"])
+        self.assertEqual([r["title"] for r in home_kids["library_wished"]], ["KidsMovie"])
+
     def test_missing_bilibili_covers_are_fetched_again_in_the_background(self):
         # The cover and face addresses live only in the Bilibili client's memory (the lists themselves are
         # saved), so after a restart "UP 主更新" and "剧集追更" were placeholders until each channel was
@@ -1178,6 +1268,16 @@ class UnifiedContinueTests(unittest.TestCase):
             self.assertEqual(len(ids), home.DISMISSED_CONTINUE_MAX)
             self.assertNotIn("cn:qq:https://v.qq.com/x/0.html", ids)
             self.assertIn(f"cn:qq:https://v.qq.com/x/{home.DISMISSED_CONTINUE_MAX + 24}.html", ids)
+
+            # forget() removes only the target user's dismissed entries (including 0 / None)
+            store.add(2, "cn:qq:https://v.qq.com/x/other.html")
+            store.add(0, "cn:qq:https://v.qq.com/x/zero.html")
+            store.forget(1)
+            after_forget = home.DismissedContinue(path)
+            self.assertEqual(after_forget.ids(1), set())
+            self.assertEqual(after_forget.ids(2), {"cn:qq:https://v.qq.com/x/other.html"})
+            after_forget.forget(None)
+            self.assertEqual(home.DismissedContinue(path).ids(0), set())
 
 
 if __name__ == "__main__":

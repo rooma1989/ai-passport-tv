@@ -1906,6 +1906,13 @@ class Relay:
     def forget_home(self, caller: Caller) -> None:
         with self._home_lock:
             self._home_cache.pop(caller.key, None)
+            stale = [k for k in self._home_cache if isinstance(k, tuple) and len(k) == 2 and k[0] == caller.key]
+            for k in stale:
+                self._home_cache.pop(k, None)
+
+    def clear_home_cache(self) -> None:
+        with self._home_lock:
+            self._home_cache.clear()
 
     def pc_sync(self, user: int | None) -> None:
         """把这个用户电脑上每一路看到的位置记进 pc-progress.json（变化不大时不写）。"""
@@ -2187,7 +2194,7 @@ class Relay:
                     sources.append(source)
         return {"ok": True, **self.watch.prepare(sources)}
 
-    def watch_direct(self, caller: Caller, device: str | None, body: dict) -> dict:
+    def watch_direct(self, caller: Caller, device: str | None, body: dict, *, session_id: str = "") -> dict:
         """电脑版「在电脑上看」一个台，不经小电视（没有小电视、小电视没在线、或者只想在电脑上看）。
 
         body：viewer（页面编号）和下面之一——
@@ -2208,6 +2215,12 @@ class Relay:
             raise NotFound("watch")
         if caller.guest or caller.user is None:
             return {"ok": False, "error": "访客不能在电脑上看，请用家里人的账号登录"}
+        kr = _kids_restriction(self, caller)
+        if kr["enabled"]:
+            if kr["limit_reached"]:
+                return {"ok": False, "error": "今日观影时长已达上限"}
+            if body.get("url") is not None:
+                return {"ok": False, "error": "儿童模式下不支持外部链接投屏播放"}
         viewer = body.get("viewer")
         if not isinstance(viewer, str) or not _VIEWER.match(viewer):
             viewer = "0"
@@ -2223,7 +2236,8 @@ class Relay:
         if body.get("library") is not None:
             # caps：页面能不能放 HEVC（MediaSource、<video>）；remux：直接放出了错，要求换一种放法；audio：选定的音轨序号。
             return self._pc_library(caller, viewer, body.get("library"), start, body.get("caps"),
-                                    body.get("remux") is True, body.get("why"), body.get("audio"))
+                                    body.get("remux") is True, body.get("why"), body.get("audio"),
+                                    session_id=session_id)
         if body.get("bililive") is not None:
             room = str(body.get("bililive") or "").strip()
             title = str(body.get("title") or f"B 站直播 {room}")
@@ -2353,7 +2367,7 @@ class Relay:
                 **self._watch_answer(stream, duration, start=source.start if native else None), **extra}
 
     def _pc_library(self, caller: Caller, viewer: str, iid, start: float | None, caps=None,
-                    remux: bool = False, why=None, audio=None) -> dict:
+                    remux: bool = False, why=None, audio=None, *, session_id: str = "") -> dict:
         """片库里的一个视频在电脑上放（library.py）。先看探测的结果（第一次放时探测，缓存在索引里）和页面报的能力
         （caps）定怎么放（library.plan）：
         - 直接放：浏览器按 Range 取 api/library/file/<id>（同源，带登录的 cookie），不经 vod.py 的那一路；
@@ -2362,9 +2376,27 @@ class Relay:
         进度和别的视频一样记在 pc-progress.json（键 lib:<id>），继续观看、「接着上次看的地方」照旧；剧集给选集
         （parts，每集带 id）；字幕菜单是 subs（library.Library.subs_view）。"""
         library = library_api.wired(self)
+        uid = _pc_user_key(caller)
+        hidden = _vault_hidden_hashes_for(self, uid, session_id, all_users=False)
+        if hidden and isinstance(iid, str) and vault_mod.is_library_item_hidden(library, hidden, iid):
+            return {"ok": False, "error": "内容已隐藏或保险箱已锁定"}
         found = library.item(iid) if library is not None and isinstance(iid, str) else None
         if found is None:
             return {"ok": False, "error": "片库里没有这个视频（可能刚重新扫描过，刷新一下）"}
+        if hidden and vault_mod.is_library_item_hidden(library, hidden, found):
+            return {"ok": False, "error": "内容已隐藏或保险箱已锁定"}
+        kr = _kids_restriction(self, caller)
+        if kr["enabled"]:
+            if kr["limit_reached"]:
+                return {"ok": False, "error": "今日观影时长已达上限"}
+            utags = self.libtags.user_map(uid) if self.libtags is not None else None
+            probe = found
+            if not found.get("category") and callable(getattr(library, "_infer_category", None)):
+                folder = str(found.get("folder") or str(found.get("path") or "").rpartition("/")[0])
+                if library._infer_category(str(found.get("kind") or ""), None, folder) == "anime":
+                    probe = dict(found, category="anime")
+            if not kids_mod.kids_allows_item(library, probe, kr["allowed_tags"], user_tags=utags):
+                return {"ok": False, "error": "儿童模式下不允许播放该内容"}
         media = library.with_order(found["id"], library.media_of(found["id"]))
         remote = library.remote(found)
         audio_idx = audio if isinstance(audio, int) and not isinstance(audio, bool) and audio >= 0 else None
@@ -4275,6 +4307,9 @@ def _manage_handler(relay: Relay):
                 return
             if dlna.media(self, relay, path, head_only=True):
                 return
+            if path == "/api/kiosk/art":
+                self._serve_kiosk_art(head_only=True)
+                return
             caller = self._caller()
             if caller is None or caller.guest or (relay.tenant and caller.user is None):
                 self._head_empty(404)
@@ -4311,91 +4346,135 @@ def _manage_handler(relay: Relay):
                     self._head_empty(404)
                     return
                 kr = _kids_restriction(relay, caller)
-                if kr["enabled"] and kr["limit_reached"]:
-                    self._head_empty(403)
-                    return
+                if kr["enabled"]:
+                    if kr["limit_reached"]:
+                        self._head_empty(403)
+                        return
+                    f_item = lib.item(lib_match.group(1))
+                    if f_item is not None:
+                        utags = relay.libtags.user_map(uid) if relay.libtags is not None else None
+                        probe = f_item
+                        if not f_item.get("category") and callable(getattr(lib, "_infer_category", None)):
+                            folder = str(f_item.get("folder") or str(f_item.get("path") or "").rpartition("/")[0])
+                            if lib._infer_category(str(f_item.get("kind") or ""), None, folder) == "anime":
+                                probe = dict(f_item, category="anime")
+                        if not kids_mod.kids_allows_item(lib, probe, kr["allowed_tags"], user_tags=utags):
+                            self._head_empty(403)
+                            return
                 lib.serve_file(self, lib_match.group(1), head_only=True)
                 return
             self._head_empty(404)
 
-        def _serve_kiosk_art(self) -> None:
+        def _serve_kiosk_art(self, head_only: bool = False) -> None:
+            def _fail(status: int = 404) -> None:
+                if head_only:
+                    self._head_empty(status)
+                elif status == 401:
+                    self._json({"ok": False, "error": "访客链接无效或已过期"}, 401)
+                else:
+                    self._not_found()
+
             if getattr(relay, "kiosk", None) is None or not self._is_lan_direct():
-                self._not_found()
+                _fail(404)
                 return
             if relay.kiosk.verify_token(_kiosk_token_of(self)) is None:
-                self._json({"ok": False, "error": "访客链接无效或已过期"}, 401)
+                _fail(401)
                 return
             library = getattr(relay, "library", None)
             if library is None:
-                self._not_found()
+                _fail(404)
                 return
             q = self._query()
             kind = (q.get("kind") or "").strip().lower()
             art_id = (q.get("id") or q.get("key") or "").strip()
             if kind not in ("art", "meta", "custom") or not art_id or "/" in art_id or "\\" in art_id or ".." in art_id or "\x00" in art_id:
-                self._not_found()
+                _fail(404)
                 return
             hidden = _vault_hidden_hashes_for(relay, all_users=True)
             data: bytes | None = None
             ctype = "image/jpeg"
             if kind == "art":
                 if not library_api._ID.match(art_id):
-                    self._not_found()
+                    _fail(404)
                     return
                 if hidden and vault_mod.is_library_item_hidden(library, hidden, art_id):
-                    self._not_found()
+                    _fail(404)
                     return
                 item = library.item(art_id)
                 if not isinstance(item, dict) or not item.get("poster"):
-                    self._not_found()
+                    _fail(404)
                     return
                 src = next((s for s in library._load_sources() if s["id"] == item.get("source")), None)
                 if src is None:
-                    self._not_found()
+                    _fail(404)
                     return
                 ctype = library_api.IMAGE_TYPES.get(library_api._ext(item["poster"]), "image/jpeg")
                 data = library._art_bytes(src, item["poster"])
             elif kind == "meta":
                 if not library_api._META_KEY.match(art_id):
-                    self._not_found()
+                    _fail(404)
                     return
                 if hidden and vault_mod.is_library_item_hidden(library, hidden, art_id):
-                    self._not_found()
+                    _fail(404)
                     return
-                entry = library.meta.get(art_id) if getattr(library, "meta", None) is not None else None
-                poster = entry.get("poster") if isinstance(entry, dict) else ""
-                if not poster or not library_api._POSTER_FILE.match(str(poster)):
-                    self._not_found()
+                meta_obj = getattr(library, "meta", None)
+                entry = None
+                if meta_obj is not None:
+                    getter = getattr(meta_obj, "get", None)
+                    if callable(getter):
+                        entry = getter(art_id)
+                    elif callable(getattr(meta_obj, "all", None)):
+                        all_entries = meta_obj.all()
+                        if isinstance(all_entries, dict):
+                            entry = all_entries.get(art_id)
+                if not isinstance(entry, dict) or entry.get("state") != "matched":
+                    _fail(404)
                     return
+                poster = str(entry.get("poster") or "")
                 root_real = os.path.realpath(str(library.art_dir))
-                fpath = os.path.realpath(str(Path(library.art_dir) / str(poster)))
-                if not library_api._inside(root_real, fpath) or not os.path.isfile(fpath):
-                    self._not_found()
-                    return
-                ctype = library_api.IMAGE_TYPES.get(library_api._ext(str(poster)), "image/jpeg")
+                fpath = (
+                    os.path.realpath(str(Path(library.art_dir) / poster))
+                    if (poster and library_api._POSTER_FILE.match(poster))
+                    else ""
+                )
+                if not (fpath and library_api._inside(root_real, fpath) and os.path.isfile(fpath)):
+                    poster = ""
+                    if hasattr(library, "_poster"):
+                        poster = str(library._poster(entry) or "")
+                        if poster and hasattr(meta_obj, "put"):
+                            meta_obj.put(art_id, dict(entry, poster=poster))
+                    if not poster or not library_api._POSTER_FILE.match(poster):
+                        _fail(404)
+                        return
+                    root_real = os.path.realpath(str(library.art_dir))
+                    fpath = os.path.realpath(str(Path(library.art_dir) / poster))
+                    if not library_api._inside(root_real, fpath) or not os.path.isfile(fpath):
+                        _fail(404)
+                        return
+                ctype = library_api.IMAGE_TYPES.get(library_api._ext(poster), "image/jpeg")
                 try:
                     data = Path(fpath).read_bytes()
                 except OSError:
                     data = None
             else:
                 if not library_api._CUSTOM_ART_NAME.match(art_id):
-                    self._not_found()
+                    _fail(404)
                     return
                 if hidden and hasattr(library, "_load_custom_art"):
                     mapping = library._load_custom_art()
                     for owner_key, slots in mapping.items():
                         if isinstance(slots, dict) and art_id in slots.values():
                             if vault_mod.is_library_item_hidden(library, hidden, owner_key):
-                                self._not_found()
+                                _fail(404)
                                 return
                 root_real = os.path.realpath(str(library.custom_art_dir))
                 raw_path = Path(library.custom_art_dir) / art_id
                 if raw_path.is_symlink():
-                    self._not_found()
+                    _fail(404)
                     return
                 fpath = os.path.realpath(str(raw_path))
                 if not library_api._inside(root_real, fpath) or not os.path.isfile(fpath):
-                    self._not_found()
+                    _fail(404)
                     return
                 ctype = library_api.IMAGE_TYPES.get(library_api._ext(art_id), "image/jpeg")
                 try:
@@ -4403,11 +4482,19 @@ def _manage_handler(relay: Relay):
                 except OSError:
                     data = None
             if not data:
-                self._not_found()
+                _fail(404)
+                return
+            if head_only:
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "private, max-age=300")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
                 return
             self._send(200, data, ctype, {
                 "Cache-Control": "private, max-age=300",
-                "X-Content-Type-Options": "nosniff",
             })
 
         def do_GET(self):
@@ -4551,8 +4638,15 @@ def _manage_handler(relay: Relay):
                     return
                 _wc_q = self._query()
                 _wc_days = watchcal._clamp_days(_wc_q.get("days")) if "days" in _wc_q and _wc_q.get("days") not in (None, "") else watchcal.DEFAULT_DAYS
-                _wc_hidden = _vault_hidden_hashes_for(relay, _pc_user_key(_wc_caller), self._session_id(), all_users=False)
-                self._json(watchcal.calendar(relay, _wc_caller, days=_wc_days, hidden_hashes=_wc_hidden))
+                _wc_uid = _pc_user_key(_wc_caller)
+                _wc_hidden = _vault_hidden_hashes_for(relay, _wc_uid, self._session_id(), all_users=False)
+                _wc_kr = _kids_restriction(relay, _wc_caller)
+                _wc_kids = _wc_kr["allowed_tags"] if _wc_kr["enabled"] else None
+                _wc_utags = relay.libtags.user_map(_wc_uid) if (_wc_kids is not None and relay.libtags is not None) else None
+                self._json(watchcal.calendar(
+                    relay, _wc_caller, days=_wc_days,
+                    hidden_hashes=_wc_hidden, kids_tags=_wc_kids, user_tags=_wc_utags,
+                ))
                 return
             # 电脑版和扫码登录（阶段 2）：页面、票据、登录列表……见 console.py；总后台（阶段 3）见 admin.py。
             if relay.tenant and (console.get(self, relay, path) or admin.get(self, relay, path)
@@ -4728,7 +4822,12 @@ def _manage_handler(relay: Relay):
                     user_tags = relay.libtags.user_map(uid) if relay.libtags is not None else None
                     ans["movies"] = [m for m in ans.get("movies") or [] if kids_mod.kids_allows_item(lib, m, kr["allowed_tags"], user_tags=user_tags)]
                     ans["shows"] = [s for s in ans.get("shows") or [] if kids_mod.kids_allows_item(lib, s, kr["allowed_tags"], user_tags=user_tags)]
-                    ans["total"] = len(ans["movies"]) + len(ans["shows"])
+                    combined = ans["movies"] + ans["shows"]
+                    ans["role_counts"] = {
+                        "director": sum(1 for row in combined if "director" in (row.get("roles") or ())),
+                        "actor": sum(1 for row in combined if "actor" in (row.get("roles") or ())),
+                    }
+                    ans["total"] = len(combined)
                 self._json(ans, 200 if ans.get("ok") else 400)
                 return
             if path == "/api/live/health":
@@ -5034,26 +5133,43 @@ def _manage_handler(relay: Relay):
                     now=relay.clock(),
                 )
                 _overall = str(_health_summary.get("overall") or _health_summary.get("status") or "").lower()
-                if _overall in ("warn", "error") and relay.webhooks is not None and callable(getattr(relay.webhooks, "dispatch_async", None)):
-                    _warn_checks = sorted(
-                        f"{c.get('name') or c.get('id') or ''}:{c.get('status') or ''}:{c.get('detail') or c.get('message') or ''}"
-                        for c in (_health_summary.get("checks") or [])
-                        if isinstance(c, dict) and str(c.get("status") or "").lower() in ("warn", "error")
-                    )
-                    _sig = "|".join(_warn_checks) or _overall
+                if (
+                    _overall in ("warn", "bad", "error")
+                    and relay.webhooks is not None
+                    and callable(getattr(relay.webhooks, "dispatch_async", None))
+                ):
+                    _bad_items: list[tuple[str, str, str]] = []
+                    for _c in (_health_summary.get("checks") or []):
+                        if not isinstance(_c, dict):
+                            continue
+                        _lvl = str(_c.get("level") or _c.get("status") or "").lower()
+                        if _lvl in ("warn", "bad", "error"):
+                            _cid = str(_c.get("id") or _c.get("name") or "")
+                            _title = str(_c.get("title") or _c.get("name") or _cid)
+                            _detail = str(_c.get("detail") or _c.get("message") or _lvl)
+                            _bad_items.append((_cid, _lvl, f"{_title}: {_detail}" if _title else _detail))
+                    _sig = "|".join(sorted(f"{cid}:{lvl}" for cid, lvl, _ in _bad_items)) or _overall
+                    _msg = "；".join(msg for _, _, msg in _bad_items)[:300] or f"当前状态：{_overall}"
                     _now_ts = float(relay.clock())
                     _should_send = False
                     with relay._health_warn_lock:
+                        _expired = [k for k, ts in relay._health_warn_sent.items() if (_now_ts - ts) >= 6 * 3600.0]
+                        for _k in _expired:
+                            relay._health_warn_sent.pop(_k, None)
                         _last_ts = relay._health_warn_sent.get(_sig)
                         if _last_ts is None or (_now_ts - _last_ts) >= 6 * 3600.0:
-                            relay._health_warn_sent[_sig] = _now_ts
                             _should_send = True
                     if _should_send:
-                        relay.webhooks.dispatch_async(
+                        if relay.webhooks.dispatch_async(
                             "health_warn",
                             f"系统健康告警（{_overall}）",
-                            "；".join(_warn_checks)[:300] or f"当前状态：{_overall}",
-                        )
+                            _msg,
+                        ):
+                            with relay._health_warn_lock:
+                                relay._health_warn_sent[_sig] = _now_ts
+                                while len(relay._health_warn_sent) > 64:
+                                    _oldest = min(relay._health_warn_sent, key=relay._health_warn_sent.get)
+                                    relay._health_warn_sent.pop(_oldest, None)
                 self._json(_health_summary)
             elif path == "/api/listen/time":
                 # 用手机听的对时（NTP 式，网页取往返最短的一次）：和电视服务同一台机器、同一个时钟。
@@ -5095,7 +5211,28 @@ def _manage_handler(relay: Relay):
                 ))
             elif path == "/api/home":
                 # 电脑版首页的几排（home.py）：按调用者，访客只有直播。
-                self._json(home.home(relay, caller))
+                _hm_uid = _pc_user_key(caller)
+                _hm_sid = self._session_id()
+                _hm_hidden = _vault_hidden_hashes_for(relay, _hm_uid, _hm_sid, all_users=False) if not caller.guest else set()
+                _hm_kr = _kids_restriction(relay, caller)
+                _hm_kids_on = bool(_hm_kr["enabled"])
+                _hm_kids_tags = _hm_kr["allowed_tags"] if _hm_kids_on else None
+                _hm_utags = relay.libtags.user_map(_hm_uid) if (_hm_kids_on and relay.libtags is not None) else None
+                _hm_extra = (
+                    self._vault_cache_sig(_hm_uid, _hm_sid) if not caller.guest else (),
+                    _hm_kids_on,
+                    tuple(sorted(_hm_kids_tags)) if _hm_kids_tags is not None else (),
+                    relay.libtags.mtime_ns() if (_hm_kids_on and relay.libtags is not None) else 0,
+                )
+                self._json(home.home(
+                    relay,
+                    caller,
+                    hidden_hashes=_hm_hidden,
+                    kids_enabled=_hm_kids_on,
+                    kids_tags=_hm_kids_tags,
+                    user_tags=_hm_utags,
+                    cache_extra=_hm_extra,
+                ))
             elif path == "/api/targets":
                 # 「播放到」：能遥控的小电视，和（家庭服务器、电脑客户端上）这台电脑。
                 self._json(home.targets(relay, caller))
@@ -5320,6 +5457,12 @@ def _manage_handler(relay: Relay):
                 if relay.accounts is not None:
                     relay.accounts.audit("backup.export_offsite", caller.user, self._ip(), "backup", "", target_dir[:80])
                 relay.log(f"异地备份导出完成（含登录态={'是' if logins else '否'}）")
+                if relay.webhooks is not None and callable(getattr(relay.webhooks, "dispatch_async", None)):
+                    relay.webhooks.dispatch_async(
+                        "backup_done",
+                        "备份已完成",
+                        f"异地备份已导出：{result.get('filename') or 'backup.zip'}（共 {result.get('files', 0)} 个文件）",
+                    )
                 self._json(result)
                 return
             if relay.tenant and (path == "/api/pansou" or path.startswith("/api/pansou/")
@@ -5553,10 +5696,14 @@ def _manage_handler(relay: Relay):
                         data, status = _combo9_unwrap(relay.vault.setup(
                             uid, sid, pin=pin, old_pin=old_pin, auto_lock_min=auto_lock,
                         ))
+                        if data.get("ok"):
+                            relay.clear_home_cache()
                         self._json(data, status)
                         return
                     if path == "/api/vault/disable":
                         data, status = _combo9_unwrap(relay.vault.disable(uid, body.get("pin")))
+                        if data.get("ok"):
+                            relay.clear_home_cache()
                         self._json(data, status)
                         return
                     if path == "/api/vault/unlock":
@@ -5566,12 +5713,15 @@ def _manage_handler(relay: Relay):
                         else:
                             res = relay.vault.unlock(uid, sid, body.get("pin"))
                         data, status = _combo9_unwrap(res)
+                        if data.get("ok"):
+                            relay.clear_home_cache()
                         self._json(data, status)
                         return
                     if path == "/api/vault/lock":
                         target_sid = None if (body.get("all") or body.get("all_sessions")) else sid
                         data = relay.vault.lock(uid, session_id=target_sid)
                         out, status = _combo9_unwrap(data)
+                        relay.clear_home_cache()
                         self._json(out, status)
                         return
                     if path == "/api/vault/biometric-enroll":
@@ -5592,6 +5742,7 @@ def _manage_handler(relay: Relay):
                             return
                         if action in ("remove", "delete"):
                             removed = relay.vault.remove_item(uid, sid, key)
+                            relay.clear_home_cache()
                             if isinstance(removed, bool):
                                 self._json({"ok": removed, "removed": removed}, 200 if removed else 404)
                             else:
@@ -5605,6 +5756,7 @@ def _manage_handler(relay: Relay):
                                 title=str(body.get("title") or ""),
                                 cover=str(body.get("cover") or ""),
                             )
+                            relay.clear_home_cache()
                             if isinstance(added, dict) and "ok" not in added:
                                 self._json({"ok": True, "item": added}, 200)
                             else:
@@ -5761,13 +5913,20 @@ def _manage_handler(relay: Relay):
                         pin=body.get("pin"),
                         new_pin=body["new_pin"] if "new_pin" in body else None,
                     )
+                    if data.get("ok"):
+                        relay.forget_home(caller)
                     self._json(data, status)
                     return
                 if path == "/api/kids/heartbeat":
-                    self._json(relay.kids.heartbeat(uid, body.get("delta_sec", 0)))
+                    hb = relay.kids.heartbeat(uid, body.get("delta_sec", 0))
+                    if hb.get("limit_reached"):
+                        relay.forget_home(caller)
+                    self._json(hb)
                     return
                 if path == "/api/kids/reset-today":
                     data, status = relay.kids.reset_today(uid, pin=body.get("pin"))
+                    if data.get("ok"):
+                        relay.forget_home(caller)
                     self._json(data, status)
                     return
             if path.startswith("/api/epg/reminders/") and relay.reminders is not None and not caller.guest:
@@ -5862,13 +6021,43 @@ def _manage_handler(relay: Relay):
                 self._json(relay.listen(caller, device))
                 return
             if path == "/api/watch":
+                _w_sid = self._session_id()
+                _w_uid = _pc_user_key(caller)
                 _kr = _kids_restriction(relay, caller)
-                if _kr["enabled"] and _kr["limit_reached"]:
-                    self._json({"ok": False, "error": "今日观影时长已达上限"}, 403)
-                    return
+                if body.get("library") is not None and not caller.guest:
+                    _w_lib = getattr(relay, "library", None)
+                    _w_hidden = _vault_hidden_hashes_for(relay, _w_uid, _w_sid, all_users=False)
+                    _w_iid = body.get("library")
+                    _w_item = _w_lib.item(_w_iid) if (_w_lib is not None and isinstance(_w_iid, str)) else None
+                    if _w_hidden and vault_mod.is_library_item_hidden(
+                        _w_lib, _w_hidden, _w_item if _w_item is not None else _w_iid
+                    ):
+                        self._json({"ok": False, "error": "内容已隐藏或保险箱已锁定"}, 403)
+                        return
+                if _kr["enabled"]:
+                    if _kr["limit_reached"]:
+                        self._json({"ok": False, "error": "今日观影时长已达上限"}, 403)
+                        return
+                    if body.get("url") is not None:
+                        self._json({"ok": False, "error": "儿童模式下不支持外部链接投屏播放"}, 403)
+                        return
+                    if body.get("library") is not None and not caller.guest:
+                        _w_lib = getattr(relay, "library", None)
+                        _w_iid = body.get("library")
+                        _w_item = _w_lib.item(_w_iid) if (_w_lib is not None and isinstance(_w_iid, str)) else None
+                        if _w_item is not None:
+                            _w_utags = relay.libtags.user_map(_w_uid) if relay.libtags is not None else None
+                            _w_probe = _w_item
+                            if not _w_item.get("category") and callable(getattr(_w_lib, "_infer_category", None)):
+                                _w_folder = str(_w_item.get("folder") or str(_w_item.get("path") or "").rpartition("/")[0])
+                                if _w_lib._infer_category(str(_w_item.get("kind") or ""), None, _w_folder) == "anime":
+                                    _w_probe = dict(_w_item, category="anime")
+                            if not kids_mod.kids_allows_item(_w_lib, _w_probe, _kr["allowed_tags"], user_tags=_w_utags):
+                                self._json({"ok": False, "error": "儿童模式下不允许播放该内容"}, 403)
+                                return
                 if any(body.get(k) is not None for k in ("channel", "url", "video", "library")):
                     # 直接看一个台（不经小电视）、片库里的一个视频，见 Relay.watch_direct。
-                    self._json(relay.watch_direct(caller, device, body))
+                    self._json(relay.watch_direct(caller, device, body, session_id=_w_sid))
                 else:
                     self._json(relay.watch_start(caller, device, body.get("viewer"), body.get("start"),
                                                  prefer=_prefer(body)))
@@ -5920,12 +6109,45 @@ def _manage_handler(relay: Relay):
                 self._json(relay.pause(caller, device))
                 return
             if path == "/api/play":
+                _p_sid = self._session_id()
+                _p_uid = _pc_user_key(caller)
+                _p_item = body.get("item") if isinstance(body.get("item"), dict) else None
+                if _p_item is not None and _p_item.get("kind") == "library" and not caller.guest:
+                    _p_lib = getattr(relay, "library", None)
+                    _p_hidden = _vault_hidden_hashes_for(relay, _p_uid, _p_sid, all_users=False)
+                    _p_iid = _p_item.get("id")
+                    _p_found = _p_lib.item(_p_iid) if (_p_lib is not None and isinstance(_p_iid, str)) else None
+                    if _p_hidden and vault_mod.is_library_item_hidden(
+                        _p_lib, _p_hidden, _p_found if _p_found is not None else _p_iid
+                    ):
+                        self._json({"ok": False, "reason": "failed", "error": "内容已隐藏或保险箱已锁定"}, 403)
+                        return
                 _kr = _kids_restriction(relay, caller)
-                if _kr["enabled"] and _kr["limit_reached"]:
-                    self._json({"ok": False, "error": "今日观影时长已达上限"}, 403)
-                    return
+                if _kr["enabled"]:
+                    if _kr["limit_reached"]:
+                        self._json({"ok": False, "error": "今日观影时长已达上限"}, 403)
+                        return
+                    if _p_item is not None:
+                        _p_kind = _p_item.get("kind")
+                        if _p_kind in ("cast", "cnplat") or isinstance(_p_item.get("url"), str):
+                            self._json({"ok": False, "reason": "failed", "error": "儿童模式下不支持外部链接投屏播放"}, 403)
+                            return
+                        if _p_kind == "library":
+                            _p_lib = getattr(relay, "library", None)
+                            _p_iid = _p_item.get("id")
+                            _p_found = _p_lib.item(_p_iid) if (_p_lib is not None and isinstance(_p_iid, str)) else None
+                            if _p_found is not None:
+                                _p_utags = relay.libtags.user_map(_p_uid) if relay.libtags is not None else None
+                                _p_probe = _p_found
+                                if not _p_found.get("category") and callable(getattr(_p_lib, "_infer_category", None)):
+                                    _p_folder = str(_p_found.get("folder") or str(_p_found.get("path") or "").rpartition("/")[0])
+                                    if _p_lib._infer_category(str(_p_found.get("kind") or ""), None, _p_folder) == "anime":
+                                        _p_probe = dict(_p_found, category="anime")
+                                if not kids_mod.kids_allows_item(_p_lib, _p_probe, _kr["allowed_tags"], user_tags=_p_utags):
+                                    self._json({"ok": False, "reason": "failed", "error": "儿童模式下不允许播放该内容"}, 403)
+                                    return
                 # 电脑版「播放到」：一个入口，按目标和节目分到换台、订阅、选集、投屏、在电脑上看（home.py）。
-                self._json(home.play(relay, caller, body))
+                self._json(home.play(relay, caller, body, session_id=_p_sid))
                 return
             if path == "/api/home/continue/remove":
                 self._json(home.remove_continue(relay, caller, body))
@@ -5958,6 +6180,11 @@ def _manage_handler(relay: Relay):
                 self._json(relay.add_series(url, name, caller))
                 return
             if path in ("/api/creators", "/api/cast"):
+                if path == "/api/cast":
+                    _c_kr = _kids_restriction(relay, caller)
+                    if _c_kr["enabled"]:
+                        self._json({"ok": False, "error": "儿童模式下不支持外部链接投屏播放"}, 403)
+                        return
                 url = body.get("url")
                 if not isinstance(url, str):
                     self._json({"ok": False, "error": "请求格式不对"}, 400)

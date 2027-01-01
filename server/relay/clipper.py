@@ -277,3 +277,21 @@ class ClipManager:
             except (BrokenPipeError, ConnectionResetError):
                 pass
         return True
+
+    def forget(self, uid) -> None:
+        """删除用户：清理该用户的全部导出片段及临时文件。"""
+        if uid is None:
+            return
+        uid_str = str(uid)
+        paths: list[str] = []
+        with self._lock:
+            gone = [
+                cid for cid, entry in self._items.items()
+                if entry.get("uid") == uid or str(entry.get("uid")) == uid_str
+            ]
+            for cid in gone:
+                entry = self._items.pop(cid, None)
+                if entry is not None and entry.get("path"):
+                    paths.append(entry["path"])
+        for path in paths:
+            _unlink_quiet(path)

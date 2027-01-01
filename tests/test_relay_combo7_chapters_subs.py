@@ -436,6 +436,107 @@ class SubtitleHelpersTests(unittest.TestCase):
                 subsearch._default_fetch_json(object(), "GET", "https://api.opensubtitles.com/api/v1/subtitles", {})
             self.assertGreaterEqual(mock_check.call_count, 2)
 
+    def test_fake_ip_under_proxy_and_redirect_socket_close_and_ip_pinning(self):
+        import email.message
+        import socket
+        import urllib.error
+
+        def _addrinfo(ip: str):
+            fam = socket.AF_INET6 if ":" in ip else socket.AF_INET
+            return [(fam, socket.SOCK_STREAM, 0, "", (ip, 443))]
+
+        # Fake-IP 198.18.0.0/15 allowed ONLY for domain names when allow_fake_ip=True
+        for fake_ip in ("198.18.0.42", "198.19.255.200"):
+            with mock.patch.object(subsearch.socket, "getaddrinfo", return_value=_addrinfo(fake_ip)):
+                self.assertFalse(subsearch._host_resolves_public("https://api.opensubtitles.com/api/v1/subtitles"))
+                self.assertTrue(
+                    subsearch._host_resolves_public(
+                        "https://api.opensubtitles.com/api/v1/subtitles",
+                        allow_fake_ip=True,
+                    )
+                )
+            # Literal Fake-IP URL is NEVER allowed, even with allow_fake_ip=True
+            self.assertFalse(subsearch._is_safe_download_url(f"https://{fake_ip}/sub.srt"))
+            self.assertFalse(subsearch._host_resolves_public(f"https://{fake_ip}/sub.srt", allow_fake_ip=True))
+
+        # Private / loopback / link-local / CGNAT / IPv6 non-global remain strictly blocked even with allow_fake_ip=True
+        for blocked_ip in (
+            "10.0.0.5",
+            "172.16.0.1",
+            "192.168.1.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+            "::ffff:198.18.0.42",
+        ):
+            with mock.patch.object(subsearch.socket, "getaddrinfo", return_value=_addrinfo(blocked_ip)):
+                self.assertFalse(
+                    subsearch._host_resolves_public("https://api.opensubtitles.com/api/v1/subtitles", allow_fake_ip=True),
+                    f"Must block {blocked_ip} even under allow_fake_ip=True",
+                )
+
+        # Redirect HTTPError closes underlying fp in BOTH _default_fetch_json and _default_download_bytes,
+        # and direct mode resolves DNS once per hop and pins IPs via _PinnedHTTPSHandler.
+        closed_fps: list[str] = []
+
+        class _TrackFP(io.BytesIO):
+            def __init__(self, tag: str):
+                super().__init__(b"")
+                self.tag = tag
+
+            def close(self):
+                closed_fps.append(self.tag)
+                super().close()
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                self.close()
+
+        pinned_seen: list[tuple[str, ...]] = []
+
+        def _fake_build_opener(proxy: str, pinned_ips=()):
+            pinned_seen.append(tuple(pinned_ips))
+
+            class _Opener:
+                def open(self, req, timeout=None):
+                    if "step1.example.com" in req.full_url:
+                        hdrs = email.message.Message()
+                        hdrs["Location"] = "https://step2.example.com/final"
+                        fp = _TrackFP(f"redir:{req.full_url}")
+                        raise urllib.error.HTTPError(req.full_url, 302, "Found", hdrs, fp)
+                    return _FakeResp(b'{"ok": true}')
+
+            return _Opener()
+
+        dns_calls: list[str] = []
+
+        def _fake_getaddrinfo(host, port, type=0):
+            dns_calls.append(host)
+            ip = "93.184.216.34" if host == "step1.example.com" else "93.184.216.35"
+            return _addrinfo(ip)
+
+        with mock.patch.object(subsearch.library, "_proxy", return_value=""), \
+             mock.patch.object(subsearch.socket, "getaddrinfo", side_effect=_fake_getaddrinfo), \
+             mock.patch.object(subsearch, "_build_opener", side_effect=_fake_build_opener):
+            out_json = subsearch._default_fetch_json(object(), "GET", "https://step1.example.com/start", {})
+            self.assertEqual(out_json, {"ok": True})
+            out_bytes = subsearch._default_download_bytes(object(), "https://step1.example.com/start")
+            self.assertEqual(out_bytes, b'{"ok": true}')
+
+        self.assertEqual(len(closed_fps), 2, "Both redirect HTTPErrors must close their underlying socket fp")
+        # Direct mode resolves DNS exactly once per hop (2 hops * 2 calls = 4) and pins each hop's IP
+        self.assertEqual(dns_calls, ["step1.example.com", "step2.example.com", "step1.example.com", "step2.example.com"])
+        self.assertEqual(
+            pinned_seen,
+            [("93.184.216.34",), ("93.184.216.35",), ("93.184.216.34",), ("93.184.216.35",)],
+        )
+
 
 class SubSearchRoutesTests(unittest.TestCase):
     def setUp(self):

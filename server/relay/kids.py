@@ -483,13 +483,28 @@ def kids_allows_item(library, item: dict, allowed_tags: set[str] | None, user_ta
 
     for field in ("genres", "tags", "category"):
         _collect(item.get(field))
+    if "anime" in candidates:
+        candidates.extend(("动漫", "动画"))
     meta_obj = item.get("meta")
     if isinstance(meta_obj, dict) and meta_obj.get("state") == "matched":
         _collect(meta_obj.get("genres"))
 
     iid = str(item.get("id") or "").strip()
+    raw_key = str(item.get("key") or "").strip()
     show_id = str(item.get("show_id") or "").strip()
     show_name = str(item.get("show") or "").strip()
+    kind = str(item.get("kind") or "").strip()
+    season_num: int | None = None
+    raw_season = item.get("season")
+    if raw_season is not None and not isinstance(raw_season, bool):
+        try:
+            season_num = int(raw_season)
+        except (TypeError, ValueError):
+            season_num = None
+
+    if not show_id and kind == "show" and iid:
+        show_id = iid[1:] if re.fullmatch(r"s[0-9a-f]{12}", iid) else iid
+
     if library is not None:
         if not show_id and show_name and callable(getattr(library, "show_key", None)):
             try:
@@ -498,31 +513,90 @@ def kids_allows_item(library, item: dict, allowed_tags: set[str] | None, user_ta
                 pass
         meta_store = getattr(library, "meta", None)
         if meta_store is not None:
-            meta_keys = []
-            if item.get("kind") == "episode" or (show_id and item.get("kind") == "show"):
+            all_entries: dict | None = None
+            all_fn = getattr(meta_store, "all", None)
+            if callable(all_fn):
+                try:
+                    got = all_fn()
+                    if isinstance(got, dict):
+                        all_entries = got
+                except Exception:  # noqa: BLE001
+                    all_entries = None
+
+            def _get_meta(mkey: str):
+                getter = getattr(meta_store, "get", None)
+                if callable(getter):
+                    try:
+                        return getter(mkey)
+                    except Exception:  # noqa: BLE001
+                        pass
+                return all_entries.get(mkey) if isinstance(all_entries, dict) else None
+
+            meta_keys: list[str] = []
+            if kind == "episode":
                 if show_id:
                     meta_keys.append(f"s{show_id}")
-            elif item.get("kind") == "show" and iid:
-                meta_keys.append(f"s{iid}")
+                    if season_num is not None:
+                        meta_keys.append(f"s{show_id}-{season_num}")
+                    else:
+                        meta_keys.append(f"s{show_id}-1")
+            elif kind == "show":
+                eff_sid = show_id or iid
+                if eff_sid:
+                    meta_keys.append(f"s{eff_sid}")
+                    if season_num is not None:
+                        meta_keys.append(f"s{eff_sid}-{season_num}")
+                    if isinstance(all_entries, dict):
+                        prefix = f"s{eff_sid}-"
+                        for mk in all_entries:
+                            if isinstance(mk, str) and mk.startswith(prefix) and mk not in meta_keys:
+                                meta_keys.append(mk)
             elif iid:
                 meta_keys.append(f"m{iid}")
+
             for mkey in meta_keys:
-                try:
-                    entry = meta_store.get(mkey)
-                except Exception:  # noqa: BLE001
-                    entry = None
+                entry = _get_meta(mkey)
                 if isinstance(entry, dict) and entry.get("state") == "matched":
                     _collect(entry.get("genres"))
 
     if isinstance(user_tags, dict):
         table = user_tags.get("items") if isinstance(user_tags.get("items"), dict) else user_tags
-        for ukey in (iid, f"lib:{iid}" if iid else "", f"m{iid}" if iid else "", f"s{iid}" if iid else "",
-                     show_id, f"lib:{show_id}" if show_id else "", f"s{show_id}" if show_id else ""):
-            if not ukey:
-                continue
-            uent = table.get(ukey)
-            if isinstance(uent, dict):
-                _collect(uent.get("tags"))
+        if isinstance(table, dict):
+            ukeys: list[str] = [
+                iid,
+                f"lib:{iid}" if iid else "",
+                f"m{iid}" if iid else "",
+                f"s{iid}" if iid else "",
+                raw_key,
+                f"lib:{raw_key}" if raw_key else "",
+                show_id,
+                f"lib:{show_id}" if show_id else "",
+                f"show:{show_id}" if show_id else "",
+                f"s{show_id}" if show_id else "",
+                f"lib:s{show_id}" if show_id else "",
+            ]
+            if show_id and season_num is not None:
+                ukeys.append(f"s{show_id}-{season_num}")
+                ukeys.append(f"lib:s{show_id}-{season_num}")
+            elif show_id and kind == "episode":
+                ukeys.append(f"s{show_id}-1")
+                ukeys.append(f"lib:s{show_id}-1")
+            if kind == "show" and show_id:
+                prefixes = (f"s{show_id}-", f"lib:s{show_id}-")
+                for tk in table:
+                    if isinstance(tk, str) and tk.startswith(prefixes):
+                        ukeys.append(tk)
+            seen_uk: set[str] = set()
+            for ukey in ukeys:
+                if not ukey or ukey in seen_uk:
+                    continue
+                seen_uk.add(ukey)
+                uent = table.get(ukey)
+                if isinstance(uent, dict):
+                    _collect(uent.get("tags"))
+
+    if "anime" in candidates and "动漫" not in candidates:
+        candidates.extend(("动漫", "动画"))
 
     if not candidates:
         return False

@@ -327,6 +327,87 @@ class HealthWebIntegrationTests(unittest.TestCase):
         self.assertEqual(data["metrics"]["cache_limit_bytes"], 100)
         self.assertNotIn("MUST_NOT_APPEAR", body.decode("utf-8"))
 
+    def test_health_warn_bad_level_webhook_dedup_and_backup_done_webhook(self):
+        from server.tenancy.accounts import Accounts
+
+        dispatched: list[tuple[str, str, str]] = []
+        enabled_flag = [False]
+
+        class _SpyWebhooks:
+            @staticmethod
+            def dispatch_async(event: str, title: str, message: str) -> bool:
+                if not enabled_flag[0]:
+                    return False
+                dispatched.append((event, title, message))
+                return True
+
+        self.relay.webhooks = _SpyWebhooks()
+
+        # 1. While webhooks disabled (dispatch_async returns False), _health_warn_sent MUST NOT lock out future sends!
+        with mock.patch.object(
+            shutil, "disk_usage", return_value=_Usage(50 * health.GIB, 49 * health.GIB, 512 * health.MIB)
+        ):
+            status, body, _ = self._get("/api/health/summary", headers={"X-Key": KEY})
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["overall"], "bad")
+            self.assertEqual(dispatched, [])
+            self.assertEqual(self.relay._health_warn_sent, {})
+
+            # 2. Enable webhooks -> immediate next request dispatches health_warn for "bad" overall with check titles!
+            enabled_flag[0] = True
+            status, _, _ = self._get("/api/health/summary", headers={"X-Key": KEY})
+            self.assertEqual(status, 200)
+            self.assertEqual(len(dispatched), 1)
+            self.assertEqual(dispatched[0][0], "health_warn")
+            self.assertIn("bad", dispatched[0][1])
+            self.assertIn("磁盘空间", dispatched[0][2])
+
+        # 3. Minor free-space fluctuation with same id:level signature does NOT spam duplicate alerts within 6h
+        with mock.patch.object(
+            shutil, "disk_usage", return_value=_Usage(50 * health.GIB, 49 * health.GIB, 400 * health.MIB)
+        ):
+            self._get("/api/health/summary", headers={"X-Key": KEY})
+            self.assertEqual(len(dispatched), 1)
+
+        # 4. POST /api/admin/backup/offsite dispatches backup_done webhook
+        with tempfile.TemporaryDirectory() as offsite_td, tempfile.TemporaryDirectory() as acc_td:
+            acc_root = Path(acc_td)
+            accounts = Accounts(acc_root / "tv.db")
+            try:
+                admin_uid = accounts.create_user("管理员", "admin")
+                tok = accounts.new_session(admin_uid, "pc")
+                r2 = web.Relay(
+                    None, None, None, "/opt/ff", KEY,
+                    accounts=accounts, devices_dir=acc_root / "devices",
+                    log=lambda _m: None, selfhost=web.setup.SelfHost(),
+                )
+                r2.selfhost_data = acc_root
+                r2.webhooks = _SpyWebhooks()
+                s2, m2 = web.make_servers(r2, 0, 0)
+                s2.server_close()
+                threading.Thread(target=m2.serve_forever, daemon=True).start()
+                try:
+                    conn = http.client.HTTPConnection("127.0.0.1", m2.server_address[1], timeout=10)
+                    try:
+                        payload = json.dumps({"target_dir": offsite_td, "logins": False}).encode("utf-8")
+                        conn.request(
+                            "POST", "/api/admin/backup/offsite", body=payload,
+                            headers={"Cookie": f"tvs={tok}", "Content-Type": "application/json"},
+                        )
+                        resp = conn.getresponse()
+                        resp_data = json.loads(resp.read())
+                        self.assertEqual(resp.status, 200)
+                        self.assertTrue(resp_data["ok"])
+                    finally:
+                        conn.close()
+                finally:
+                    m2.shutdown()
+                    m2.server_close()
+            finally:
+                accounts.close()
+            self.assertEqual(dispatched[-1][0], "backup_done")
+            self.assertEqual(dispatched[-1][1], "备份已完成")
+
 
 if __name__ == "__main__":
     unittest.main()

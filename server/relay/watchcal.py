@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 import hashlib
 import time
 
-from . import accountfeeds, home, vault as vault_mod
+from . import accountfeeds, home, kids as kids_mod, vault as vault_mod
 
 PATH = "/api/updates/calendar"
 DEFAULT_DAYS = 14
@@ -131,9 +131,28 @@ def _add_item(buckets: dict[date, list[dict]], seen: set[str], day: date, item: 
     buckets.setdefault(day, []).append(item)
 
 
+def _item_kids_allowed(
+    library,
+    item: dict,
+    kids_tags: set[str] | None,
+    user_tags: dict | None,
+) -> bool:
+    if kids_tags is None:
+        return True
+    probe = item
+    if not item.get("category") and library is not None and callable(getattr(library, "_infer_category", None)):
+        folder = str(item.get("folder") or str(item.get("path") or "").rpartition("/")[0])
+        cat = library._infer_category(str(item.get("kind") or ""), None, folder)
+        if cat == "anime":
+            probe = dict(item, category="anime")
+    return kids_mod.kids_allows_item(library, probe, kids_tags, user_tags=user_tags)
+
+
 def _gather_library(relay, today: date, oldest: date, now_ts: float,
                     buckets: dict[date, list[dict]], seen: set[str],
-                    hidden_hashes: set[str] | None = None) -> None:
+                    hidden_hashes: set[str] | None = None,
+                    kids_tags: set[str] | None = None,
+                    user_tags: dict | None = None) -> None:
     library = getattr(relay, "library", None)
     if library is None:
         return
@@ -147,6 +166,8 @@ def _gather_library(relay, today: date, oldest: date, now_ts: float,
         if not isinstance(item, dict) or not item.get("id"):
             continue
         if hidden_hashes and vault_mod.is_library_item_hidden(library, hidden_hashes, item):
+            continue
+        if not _item_kids_allowed(library, item, kids_tags, user_tags):
             continue
         added = _ts(item.get("added"))
         if added <= 0:
@@ -347,7 +368,9 @@ def _gather_cached_feeds(relay, caller, today: date, oldest: date, now_ts: float
 
 def _gather_wishes(relay, caller, today: date, oldest: date, now_ts: float,
                    buckets: dict[date, list[dict]], seen: set[str],
-                   hidden_hashes: set[str] | None = None) -> None:
+                   hidden_hashes: set[str] | None = None,
+                   kids_tags: set[str] | None = None,
+                   user_tags: dict | None = None) -> None:
     library = getattr(relay, "library", None)
     if library is None:
         return
@@ -370,8 +393,46 @@ def _gather_wishes(relay, caller, today: date, oldest: date, now_ts: float,
     for row in rows:
         if not isinstance(row, dict) or not row.get("title"):
             continue
-        if hidden_hashes and vault_mod.is_library_item_hidden(library, hidden_hashes, row):
-            continue
+        have = row.get("have") if isinstance(row.get("have"), dict) else {}
+        have_item = str(have.get("item") or "").strip()
+        have_show = str(have.get("show") or "").strip()
+        play_obj = row.get("play") if isinstance(row.get("play"), dict) else {}
+        play_id = str(play_obj.get("id") or "").strip()
+        if hidden_hashes:
+            if vault_mod.is_library_item_hidden(library, hidden_hashes, row):
+                continue
+            if have_item and vault_mod.is_library_item_hidden(library, hidden_hashes, have_item):
+                continue
+            if have_show and vault_mod.is_library_item_hidden(library, hidden_hashes, f"show:{have_show}"):
+                continue
+            if play_id and vault_mod.is_library_item_hidden(library, hidden_hashes, play_id):
+                continue
+        if kids_tags is not None:
+            target = None
+            item_fn = getattr(library, "item", None)
+            if have_item and callable(item_fn):
+                try:
+                    target = item_fn(have_item)
+                except Exception:  # noqa: BLE001
+                    target = None
+            elif play_id and callable(item_fn):
+                try:
+                    target = item_fn(play_id)
+                except Exception:  # noqa: BLE001
+                    target = None
+            elif have_show:
+                target = {
+                    "id": have_show,
+                    "show_id": have_show,
+                    "kind": "show",
+                    "title": str(row.get("title") or ""),
+                }
+                if have.get("season") is not None:
+                    target["season"] = have.get("season")
+            else:
+                target = row
+            if not isinstance(target, dict) or not _item_kids_allowed(library, target, kids_tags, user_tags):
+                continue
         ts = _ts(row.get("got") or row.get("at") or row.get("added"))
         if ts > 0:
             day = _local_date(ts)
@@ -402,6 +463,8 @@ def calendar(
     days: int = DEFAULT_DAYS,
     *,
     hidden_hashes: set[str] | None = None,
+    kids_tags: set[str] | None = None,
+    user_tags: dict | None = None,
 ) -> dict:
     """聚合最近 days（1..30）天的更新日历，纯本地/缓存读取，不发任何外网请求。"""
     n_days = max(MIN_DAYS, min(MAX_DAYS, int(days or DEFAULT_DAYS)))
@@ -413,10 +476,17 @@ def calendar(
     buckets: dict[date, list[dict]] = {}
     seen: set[str] = set()
 
-    _gather_library(relay, today, oldest, now_ts, buckets, seen, hidden_hashes=hidden_hashes)
-    _gather_account_rows(relay, caller, today, oldest, now_ts, buckets, seen)
-    _gather_cached_feeds(relay, caller, today, oldest, now_ts, buckets, seen)
-    _gather_wishes(relay, caller, today, oldest, now_ts, buckets, seen, hidden_hashes=hidden_hashes)
+    _gather_library(
+        relay, today, oldest, now_ts, buckets, seen,
+        hidden_hashes=hidden_hashes, kids_tags=kids_tags, user_tags=user_tags,
+    )
+    if kids_tags is None:
+        _gather_account_rows(relay, caller, today, oldest, now_ts, buckets, seen)
+        _gather_cached_feeds(relay, caller, today, oldest, now_ts, buckets, seen)
+    _gather_wishes(
+        relay, caller, today, oldest, now_ts, buckets, seen,
+        hidden_hashes=hidden_hashes, kids_tags=kids_tags, user_tags=user_tags,
+    )
 
     days_out: list[dict] = []
     all_items: list[dict] = []
@@ -468,5 +538,14 @@ def get(handler, relay, path: str) -> bool:
         return True
     query = handler._query()
     days = _clamp_days(query.get("days")) if "days" in query and query.get("days") not in (None, "") else DEFAULT_DAYS
-    handler._json(calendar(relay, caller, days=days))
+    uid = str(caller.user) if caller.user is not None else "default"
+    sid = handler._session_id() if hasattr(handler, "_session_id") else ""
+    vault = getattr(relay, "vault", None)
+    hidden = vault.all_hidden_hashes(exclude_unlocked_for=(uid, sid)) if vault is not None else set()
+    kids_store = getattr(relay, "kids", None)
+    kr = kids_store.restriction(uid) if kids_store is not None else {"enabled": False, "allowed_tags": set()}
+    kids_tags = kr["allowed_tags"] if kr.get("enabled") else None
+    libtags = getattr(relay, "libtags", None)
+    utags = libtags.user_map(uid) if (kids_tags is not None and libtags is not None) else None
+    handler._json(calendar(relay, caller, days=days, hidden_hashes=hidden, kids_tags=kids_tags, user_tags=utags))
     return True

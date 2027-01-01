@@ -29,6 +29,7 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape as xml_escape
 
 from ..tenancy.lanauth import is_lan_ip
+from .kids import kids_allows_item
 from .vault import is_library_item_hidden
 
 PREFIX = "/api/dlna"
@@ -907,26 +908,38 @@ def post(handler, relay, path: str) -> bool:
         if body is None:
             handler._json({"ok": False, "error": "请求格式不对"}, 400)
             return True
-        uid = str(caller.user) if getattr(relay, "tenant", False) else "local"
+        uid = str(caller.user) if (getattr(relay, "tenant", False) and caller.user is not None) else "default"
+        item = body.get("item") if isinstance(body.get("item"), dict) else None
+        play = item.get("play") if isinstance(item, dict) and isinstance(item.get("play"), dict) else {}
+        kind = str((item or {}).get("kind") or play.get("kind") or "").strip().lower()
+        site = str((item or {}).get("site") or play.get("site") or "").strip().lower()
+        lib_id = str((item or {}).get("id") or play.get("id") or "").strip().lower()
+        is_lib_item = bool(item is not None and (kind == "library" or site == "library") and _LIB_ID_RE.match(lib_id))
+        library = getattr(relay, "library", None)
+        if is_lib_item:
+            vault = getattr(relay, "vault", None)
+            if vault is not None:
+                sid = handler._session_id() if hasattr(handler, "_session_id") else ""
+                hidden = vault.all_hidden_hashes(exclude_unlocked_for=(uid, sid))
+                if hidden and is_library_item_hidden(library, hidden, lib_id):
+                    handler._json({"ok": False, "error": "该内容已在隐私保险箱中锁定"}, 403)
+                    return True
         kids_store = getattr(relay, "kids", None)
         if kids_store is not None:
             kr = kids_store.restriction(uid)
-            if kr["enabled"] and kr["limit_reached"]:
-                handler._json({"ok": False, "error": "今日观影时长已达上限"}, 403)
-                return True
-        item = body.get("item") if isinstance(body.get("item"), dict) else None
-        if item is not None:
-            play = item.get("play") if isinstance(item.get("play"), dict) else {}
-            kind = str(item.get("kind") or play.get("kind") or "").strip().lower()
-            site = str(item.get("site") or play.get("site") or "").strip().lower()
-            lib_id = str(item.get("id") or play.get("id") or "").strip().lower()
-            if (kind == "library" or site == "library") and _LIB_ID_RE.match(lib_id):
-                vault = getattr(relay, "vault", None)
-                if vault is not None:
-                    sid = handler._session_id() if hasattr(handler, "_session_id") else ""
-                    hidden = vault.all_hidden_hashes(exclude_unlocked_for=(uid, sid))
-                    if hidden and is_library_item_hidden(getattr(relay, "library", None), hidden, lib_id):
-                        handler._json({"ok": False, "error": "该内容已在隐私保险箱中锁定"}, 403)
+            if kr["enabled"]:
+                if kr["limit_reached"]:
+                    handler._json({"ok": False, "error": "今日观影时长已达上限"}, 403)
+                    return True
+                if not is_lib_item:
+                    handler._json({"ok": False, "error": "儿童模式下不支持外部链接投屏播放"}, 403)
+                    return True
+                lib_item = library.item(lib_id) if library is not None else None
+                if lib_item is not None:
+                    libtags = getattr(relay, "libtags", None)
+                    utags = libtags.user_map(uid) if libtags is not None else None
+                    if not kids_allows_item(library, lib_item, kr["allowed_tags"], user_tags=utags):
+                        handler._json({"ok": False, "error": "儿童模式下不允许播放该内容"}, 403)
                         return True
         code, payload = relay.dlna.cast(body)
         handler._json(payload, code)

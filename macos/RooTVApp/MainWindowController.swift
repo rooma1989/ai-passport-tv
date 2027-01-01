@@ -269,6 +269,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     }
 
     func windowWillEnterFullScreen(_ notification: Notification) {
+        if isMiniModeActive {
+            setMiniFloatingMode(false, animate: false)
+        }
+        if isPipActive {
+            setNativePip(false, aspect: 16.0 / 9.0, animate: false)
+        }
         isTransitioningFullScreen = true
         updateFullScreenClass(true)
     }
@@ -705,6 +711,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
             let isFull = win.styleMask.contains(.fullScreen)
             let want = (body["on"] as? Bool) ?? !isFull
             if want != isFull {
+                if want {
+                    if isMiniModeActive {
+                        setMiniFloatingMode(false, animate: false)
+                    }
+                    if isPipActive {
+                        setNativePip(false, aspect: 16.0 / 9.0, animate: false)
+                    }
+                }
                 isTransitioningFullScreen = true
                 win.toggleFullScreen(nil)
             }
@@ -1540,9 +1554,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         isAppReady = false
         appReadyFallbackWorkItem?.cancel()
         appReadyFallbackWorkItem = nil
-        if let url = currentConsoleURL {
-            loadConsoleURL(url)
+        if hasLoadedConsole, let activeURL = webView.url, isSameOriginTVURL(activeURL), activeURL.path != "/tv/local-login" {
+            consoleNavigation = webView.reload()
         } else {
+            hasLoadedConsole = false
+            consoleNavigation = nil
             onRequestReloadOrReconnect?()
         }
     }
@@ -1683,11 +1699,19 @@ extension MainWindowController: WKDownloadDelegate {
         let cleanName = suggestedFilename.trimmingCharacters(in: .whitespacesAndNewlines)
         panel.nameFieldStringValue = cleanName.isEmpty ? "download" : cleanName
         let handler: (NSApplication.ModalResponse) -> Void = { modal in
-            if modal == .OK, let dest = panel.url {
-                completionHandler(dest)
-            } else {
+            guard modal == .OK, let dest = panel.url else {
                 completionHandler(nil)
+                return
             }
+            if FileManager.default.fileExists(atPath: dest.path) {
+                do {
+                    try FileManager.default.removeItem(at: dest)
+                } catch {
+                    completionHandler(nil)
+                    return
+                }
+            }
+            completionHandler(dest)
         }
         if let win = window, win.isVisible {
             panel.beginSheetModal(for: win, completionHandler: handler)

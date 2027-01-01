@@ -391,6 +391,12 @@ class DismissedContinue:
                 self._data[uid] = dict(keep)
             self._save()
 
+    def forget(self, user: int | str | None) -> None:
+        uid = str(user if user is not None else 0)
+        with self.lock:
+            if self._data.pop(uid, None) is not None:
+                self._save()
+
     def _save(self) -> None:
         if self.path is None:
             return
@@ -581,12 +587,47 @@ def _pc_body(item: dict) -> dict | None:
     return None
 
 
-def play(relay, caller: Caller, body: dict) -> dict:
+def play(relay, caller: Caller, body: dict, *, session_id: str = "") -> dict:
     item = body.get("item")
     target = body.get("target")
     if not isinstance(item, dict) or not isinstance(item.get("kind"), str) or \
             (target is not None and not isinstance(target, str)):
         return _bad()
+    uid = str(caller.user) if caller.user is not None else "default"
+    kind_norm = item["kind"]
+    if kind_norm == "library":
+        vault_store = getattr(relay, "vault", None)
+        if vault_store is not None and not caller.guest:
+            from .vault import is_library_item_hidden
+            hidden = vault_store.all_hidden_hashes(exclude_unlocked_for=(uid, session_id))
+            lib = getattr(relay, "library", None)
+            lib_id = item.get("id")
+            lib_item = lib.item(lib_id) if (lib is not None and isinstance(lib_id, str)) else None
+            if hidden and is_library_item_hidden(lib, hidden, lib_item if lib_item is not None else lib_id):
+                return {"ok": False, "reason": "failed", "error": "内容已隐藏或保险箱已锁定"}
+    kids_store = getattr(relay, "kids", None)
+    if kids_store is not None and not caller.guest:
+        kr = kids_store.restriction(uid)
+        if kr["enabled"]:
+            if kr["limit_reached"]:
+                return {"ok": False, "reason": "failed", "error": "今日观影时长已达上限"}
+            if kind_norm in ("cast", "cnplat") or isinstance(item.get("url"), str):
+                return {"ok": False, "reason": "failed", "error": "儿童模式下不支持外部链接投屏播放"}
+            if kind_norm == "library":
+                from .kids import kids_allows_item
+                lib = getattr(relay, "library", None)
+                lib_id = item.get("id")
+                lib_item = lib.item(lib_id) if (lib is not None and isinstance(lib_id, str)) else None
+                if lib_item is not None:
+                    libtags = getattr(relay, "libtags", None)
+                    utags = libtags.user_map(uid) if libtags is not None else None
+                    probe = lib_item
+                    if not lib_item.get("category") and callable(getattr(lib, "_infer_category", None)):
+                        folder = str(lib_item.get("folder") or str(lib_item.get("path") or "").rpartition("/")[0])
+                        if lib._infer_category(str(lib_item.get("kind") or ""), None, folder) == "anime":
+                            probe = dict(lib_item, category="anime")
+                    if not kids_allows_item(lib, probe, kr["allowed_tags"], user_tags=utags):
+                        return {"ok": False, "reason": "failed", "error": "儿童模式下不允许播放该内容"}
     if target == "pc":
         if edition.is_lite():
             return {"ok": False, "reason": "off", "error": edition.OFF_MESSAGE, "edition": "lite"}
@@ -600,7 +641,13 @@ def play(relay, caller: Caller, body: dict) -> dict:
         # 片库：caps 是页面能不能放 HEVC（library.plan）。
         request.update({k: body[k] for k in ("vod", "quality", "dash", "ytq", "caps") if k in body})
         device = body.get("device") if isinstance(body.get("device"), str) and body.get("device") else None
-        answer = relay.watch_direct(caller, device, request)
+        if session_id:
+            try:
+                answer = relay.watch_direct(caller, device, request, session_id=session_id)
+            except TypeError:
+                answer = relay.watch_direct(caller, device, request)
+        else:
+            answer = relay.watch_direct(caller, device, request)
         answer["target"] = "pc"
         if not answer.get("ok"):
             answer["reason"] = _reason(answer.get("error", ""))
@@ -647,7 +694,10 @@ def play(relay, caller: Caller, body: dict) -> dict:
     elif kind == "library":
         # 我的片库：放进小电视的投屏位，从上次看到的地方接着放（library.play_tv；访客不行）。
         from .library import play_tv as library_tv
-        answer = library_tv(relay, caller, dev, item.get("id"))
+        if session_id:
+            answer = library_tv(relay, caller, dev, item.get("id"), session_id=session_id)
+        else:
+            answer = library_tv(relay, caller, dev, item.get("id"))
         cid = table.CAST_ID
     else:
         return _bad()
@@ -725,7 +775,44 @@ def _live_rows(relay, caller: Caller, dev: dict, account) -> list[dict]:
     return rows
 
 
-def _continue_rows(relay, caller: Caller, account) -> list[dict]:
+def _any_hidden(library, hidden_hashes: set[str] | None, candidates) -> bool:
+    if not hidden_hashes:
+        return False
+    from .vault import is_library_item_hidden
+    for raw in candidates:
+        val = str(raw or "").strip()
+        if val and is_library_item_hidden(library, hidden_hashes, val):
+            return True
+    return False
+
+
+def _continue_item_kids_allowed(
+    library,
+    item: dict,
+    kids_tags: set[str] | None,
+    user_tags: dict | None,
+) -> bool:
+    from .kids import kids_allows_item
+    eff_tags = set() if kids_tags is None else set(kids_tags)
+    probe = item
+    if not item.get("category") and library is not None and callable(getattr(library, "_infer_category", None)):
+        folder = str(item.get("folder") or str(item.get("path") or "").rpartition("/")[0])
+        if library._infer_category(str(item.get("kind") or ""), None, folder) == "anime":
+            probe = dict(item, category="anime")
+    return kids_allows_item(library, probe, eff_tags, user_tags=user_tags)
+
+
+def _continue_rows(
+    relay,
+    caller: Caller,
+    account,
+    *,
+    hidden_hashes: set[str] | None = None,
+    kids_enabled: bool = False,
+    kids_tags: set[str] | None = None,
+    user_tags: dict | None = None,
+) -> list[dict]:
+    from .vault import is_library_item_hidden
     candidates: list[tuple[dict, tuple]] = []
     store = getattr(relay, "pc_progress", None)
     names = {}
@@ -751,6 +838,10 @@ def _continue_rows(relay, caller: Caller, account) -> list[dict]:
                 found = library.item(key[4:]) if library is not None else None
                 if found is None:
                     continue
+                if hidden_hashes and is_library_item_hidden(library, hidden_hashes, found):
+                    continue
+                if kids_enabled and not _continue_item_kids_allowed(library, found, kids_tags, user_tags):
+                    continue
                 episode = found["kind"] == "episode"
                 if episode:
                     show = library.meta_key(found)
@@ -766,6 +857,8 @@ def _continue_rows(relay, caller: Caller, account) -> list[dict]:
                                                  "updated_at": rec.get("at") or 0},
                                     "play": {"kind": "library", "id": found["id"]}},
                                    ("lib", str(found["id"]))))
+                continue
+            if kids_enabled:
                 continue
             bvid = str(rec.get("bvid") or "")
             if key.startswith("v:"):
@@ -800,6 +893,10 @@ def _continue_rows(relay, caller: Caller, account) -> list[dict]:
             if key.startswith("v:") and title.strip().isdigit() and rec.get("name"):
                 # 番剧、电视剧的集名常常只是「1」：标题用剧名，下面写第几集。
                 title, subtitle = rec["name"], f"第 {title.strip()} 集"
+            if _any_hidden(library, hidden_hashes, (
+                row_id, key, bvid, rec.get("item"), rec.get("title"), rec.get("name"), title, subtitle,
+            )):
+                continue
             # 放的时候记下的封面（rec 的 cover）；旧记录没有：内存里知道就补进去，不知道就后台取一次（CoverWarm）。
             art = stored_cover(rec.get("cover"), site)
             if not art:
@@ -822,32 +919,37 @@ def _continue_rows(relay, caller: Caller, account) -> list[dict]:
                                 "play": play},
                                dedup_key))
     # 小电视那边看到一半的（存着进度的视频）：按主人的状态，设备名写「小电视」。
-    with account.lock:
-        for c in creators:
-            for n, video in enumerate(c.videos, 1):
-                row_id = f"tv:{c.id}:{n}"
-                if row_id in dismissed:
-                    continue
-                position = c.positions.get(video.bvid)
-                if position is None or position < PROGRESS_MIN_S:
-                    continue
-                if video.duration and position > video.duration - PROGRESS_END_S:
-                    continue
-                series = c.kind == "series"
-                candidates.append(({"id": row_id, "kind": "episode" if series else "video",
-                                    "title": video.title, "subtitle": f"{c.name} · 第 {n} 集" if series else c.name,
-                                    "source": c.site,
-                                    "art": {"url": thumb(raw_cover(relay, c.site, video.bvid,
-                                                                   c.source if series and not is_fav(c.id) else "")),
-                                            "ratio": "wide"},
-                                    "progress": {"position": int(position), "duration": int(video.duration or 0),
-                                                 "device": "小电视", "updated_at": 0},
-                                    "play": {"kind": "episode", "channel": c.id, "episode": n} if series
-                                    else {"kind": "video", "channel": c.id, "index": n}},
-                                   ("media", c.site, video.bvid) if video.bvid else ()))
-    # 优酷 / 腾讯视频 / 爱奇艺 / 芒果TV 最近观看（不阻塞；异常或接口缺失时静默跳过）。
+    if not kids_enabled:
+        with account.lock:
+            for c in creators:
+                for n, video in enumerate(c.videos, 1):
+                    row_id = f"tv:{c.id}:{n}"
+                    if row_id in dismissed:
+                        continue
+                    position = c.positions.get(video.bvid)
+                    if position is None or position < PROGRESS_MIN_S:
+                        continue
+                    if video.duration and position > video.duration - PROGRESS_END_S:
+                        continue
+                    if _any_hidden(library, hidden_hashes, (
+                        row_id, c.id, c.source, c.name, video.bvid, video.title,
+                    )):
+                        continue
+                    series = c.kind == "series"
+                    candidates.append(({"id": row_id, "kind": "episode" if series else "video",
+                                        "title": video.title, "subtitle": f"{c.name} · 第 {n} 集" if series else c.name,
+                                        "source": c.site,
+                                        "art": {"url": thumb(raw_cover(relay, c.site, video.bvid,
+                                                                       c.source if series and not is_fav(c.id) else "")),
+                                                "ratio": "wide"},
+                                        "progress": {"position": int(position), "duration": int(video.duration or 0),
+                                                     "device": "小电视", "updated_at": 0},
+                                        "play": {"kind": "episode", "channel": c.id, "episode": n} if series
+                                        else {"kind": "video", "channel": c.id, "index": n}},
+                                       ("media", c.site, video.bvid) if video.bvid else ()))
+    # 优酷 / 腾讯视频 / 爱奇艺 / 芒果TV 最近观看（不阻塞；异常或接口缺失时静默跳过；儿童模式下不显示）。
     cnplat = getattr(relay, "cnplat", None)
-    if cnplat is not None and not caller.guest and hasattr(cnplat, "recent_for_home"):
+    if not kids_enabled and cnplat is not None and not caller.guest and hasattr(cnplat, "recent_for_home"):
         try:
             cn_items = cnplat.recent_for_home(caller, limit=12) or []
         except Exception:  # noqa: BLE001
@@ -863,6 +965,8 @@ def _continue_rows(relay, caller: Caller, account) -> list[dict]:
             item_id = r.get("url") or r.get("id")
             row_id = f"cn:{site}:{item_id}"
             if row_id in dismissed:
+                continue
+            if _any_hidden(library, hidden_hashes, (row_id, url, r.get("id"), title)):
                 continue
             position = _safe_int(r.get("position"))
             duration = _safe_int(r.get("duration"))
@@ -883,11 +987,11 @@ def _continue_rows(relay, caller: Caller, account) -> list[dict]:
                                 "play": {"kind": "cnplat", "site": site,
                                          "id": r.get("id") or url, "url": url, "title": title}},
                                ("cn", site, _norm_title(title), _norm_url(url))))
-    # 内存里已有的 B 站 / YouTube 观看历史缓存（严格零网络 I/O）。
+    # 内存里已有的 B 站 / YouTube 观看历史缓存（严格零网络 I/O；儿童模式下不显示）。
     feeds = getattr(relay, "account_feeds", None)
     if feeds is None:
         feeds = getattr(relay, "feeds", None)
-    if feeds is not None and not caller.guest and caller.user is not None:
+    if not kids_enabled and feeds is not None and not caller.guest and caller.user is not None:
         cache = getattr(feeds, "_cache", None)
         lock = getattr(feeds, "lock", None)
         if isinstance(cache, dict):
@@ -921,6 +1025,10 @@ def _continue_rows(relay, caller: Caller, account) -> list[dict]:
                         continue
                     row = feed_media(rid, e)
                     if row["id"] in dismissed:
+                        continue
+                    if _any_hidden(library, hidden_hashes, (
+                        row["id"], e.get("id"), f"v:{e['site']}:{e['id']}", e.get("title"),
+                    )):
                         continue
                     candidates.append((row, ("media", str(e["site"]), str(e["id"]))))
 
@@ -1111,14 +1219,83 @@ def remove_continue(relay, caller: Caller, body: dict) -> dict:
         return {"ok": False, "error": "请求格式不对"}
     with relay._home_lock:
         relay._home_cache.pop(caller.key, None)
+        stale = [k for k in relay._home_cache if isinstance(k, tuple) and len(k) == 2 and k[0] == caller.key]
+        for k in stale:
+            relay._home_cache.pop(k, None)
     return {"ok": True, "removed": removed}
 
 
-def home(relay, caller: Caller) -> dict:
+def _filter_wished_rows(
+    library,
+    rows: list[dict],
+    *,
+    hidden_hashes: set[str] | None,
+    kids_enabled: bool,
+    kids_tags: set[str] | None,
+    user_tags: dict | None,
+) -> list[dict]:
+    if not rows or (not hidden_hashes and not kids_enabled):
+        return rows
+    from .vault import is_library_item_hidden
+    out: list[dict] = []
+    item_fn = getattr(library, "item", None)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        have = row.get("have") if isinstance(row.get("have"), dict) else {}
+        have_item = str(have.get("item") or "").strip()
+        have_show = str(have.get("show") or "").strip()
+        title = str(row.get("title") or "").strip()
+        if hidden_hashes:
+            if is_library_item_hidden(library, hidden_hashes, row):
+                continue
+            if have_item and is_library_item_hidden(library, hidden_hashes, have_item):
+                continue
+            if have_show and is_library_item_hidden(library, hidden_hashes, f"show:{have_show}"):
+                continue
+            if title and is_library_item_hidden(library, hidden_hashes, title):
+                continue
+        if kids_enabled:
+            target = None
+            if have_item and callable(item_fn):
+                try:
+                    target = item_fn(have_item)
+                except Exception:  # noqa: BLE001
+                    target = None
+            elif have_show:
+                target = {
+                    "id": have_show,
+                    "show_id": have_show,
+                    "kind": "show",
+                    "title": title,
+                }
+                if have.get("season") is not None:
+                    target["season"] = have.get("season")
+            else:
+                target = row
+            if not isinstance(target, dict) or not _continue_item_kids_allowed(
+                library, target, kids_tags, user_tags
+            ):
+                continue
+        out.append(row)
+    return out
+
+
+def home(
+    relay,
+    caller: Caller,
+    *,
+    hidden_hashes: set[str] | None = None,
+    kids_enabled: bool = False,
+    kids_tags: set[str] | None = None,
+    user_tags: dict | None = None,
+    cache_extra=None,
+) -> dict:
     cache = relay._home_cache
+    cache_key = caller.key if cache_extra is None else (caller.key, cache_extra)
     now = time.monotonic()
     with relay._home_lock:
-        hit = cache.get(caller.key)
+        hit = cache.get(cache_key)
         if hit is not None and now - hit[0] < HOME_CACHE_S:
             return hit[1]
     dev = relay.target(caller)
@@ -1135,21 +1312,56 @@ def home(relay, caller: Caller) -> dict:
             relay.pc_sync(caller.user)
         from .detail import Marks
         marks = Marks(relay, caller, account)
-        creators = _creator_rows(relay, account, marks)
-        series = _series_rows(relay, account, marks)
-        answer.update(**{"continue": _continue_rows(relay, caller, account) if caller.user is not None or
-                         not relay.tenant else [],
-                         "creator_updates": creators, "series_updates": series,
-                         "hero": _hero(series, live, creators)})
+        creators = [] if kids_enabled else _creator_rows(relay, account, marks)
+        series = [] if kids_enabled else _series_rows(relay, account, marks)
+        eff_kids_tags = (set() if kids_tags is None else set(kids_tags)) if kids_enabled else None
+        answer.update(**{
+            "continue": _continue_rows(
+                relay,
+                caller,
+                account,
+                hidden_hashes=hidden_hashes,
+                kids_enabled=kids_enabled,
+                kids_tags=eff_kids_tags,
+                user_tags=user_tags,
+            ) if caller.user is not None or not relay.tenant else [],
+            "creator_updates": creators,
+            "series_updates": series,
+            "hero": _hero(series, live, creators),
+        })
         library = getattr(relay, "library", None)
         if library is not None and not caller.guest and caller.user is not None:
             # 我的片库（library.py）：最近加进来的；还没有来源时页面放一个「去添加」。
             from .library import home_rows
-            answer["library_recent"] = _library_recent_rows(library, home_rows(relay, caller))
-            answer["library"] = {"enabled": True, "count": len(library.items()), "admin": caller.role == "admin"}
+            recent_rows = home_rows(
+                relay,
+                caller,
+                hidden_hashes=hidden_hashes,
+                kids_tags=eff_kids_tags,
+                user_tags=user_tags,
+            )
+            answer["library_recent"] = _library_recent_rows(library, recent_rows)
+            if hidden_hashes or kids_enabled:
+                from .vault import is_library_item_hidden
+                visible_count = sum(
+                    1
+                    for it in library.items()
+                    if not (hidden_hashes and is_library_item_hidden(library, hidden_hashes, it))
+                    and (not kids_enabled or _continue_item_kids_allowed(library, it, eff_kids_tags, user_tags))
+                )
+            else:
+                visible_count = len(library.items())
+            answer["library"] = {"enabled": True, "count": visible_count, "admin": caller.role == "admin"}
             # 想看的片子到了（libdouban.py）：豆瓣「想看」里的，片库后来有了，没点开过的。
             from .libdouban import home_rows as wished_rows
-            answer["library_wished"] = wished_rows(relay, caller)
+            answer["library_wished"] = _filter_wished_rows(
+                library,
+                wished_rows(relay, caller),
+                hidden_hashes=hidden_hashes,
+                kids_enabled=kids_enabled,
+                kids_tags=eff_kids_tags,
+                user_tags=user_tags,
+            )
         warm = getattr(relay, "_cover_warm", None)
         if warm is not None and warm.pending():
             # 正在后台补封面：页面过几秒再问一次（console.js 的 loadHome）。
@@ -1157,7 +1369,7 @@ def home(relay, caller: Caller) -> dict:
     else:
         answer["hero"] = _hero([], live, [])[:1]
     with relay._home_lock:
-        cache[caller.key] = (now, answer)
+        cache[cache_key] = (now, answer)
         if len(cache) > 200:
             for key in [k for k, (at, _) in cache.items() if now - at >= HOME_CACHE_S]:
                 cache.pop(key, None)

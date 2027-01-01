@@ -641,6 +641,39 @@ if ($("notifyUpdatesSw")) $("notifyUpdatesSw").onclick = () => {
   toast(next ? "已开启新剧更新桌面通知" : "已关闭新剧更新桌面通知");
   if (next && route === "lib" && libTab === "calendar") renderCalendar();
 };
+function libHasOpenTarget() {
+  const d = lib.data;
+  if (!d) return false;
+  if (lib.show) return Array.isArray(d.shows) && d.shows.some((s) => s && s.id === lib.show);
+  if (lib.item) {
+    return (Array.isArray(d.movies) && d.movies.some((c) => c && c.id === lib.item))
+      || (Array.isArray(d.videos) && d.videos.some((c) => c && c.id === lib.item));
+  }
+  return false;
+}
+function applyLibOpenId(rawId) {
+  let id = String(rawId || "");
+  if (!id) return false;
+  try { id = decodeURIComponent(id); } catch (_) {}
+  id = id.trim();
+  if (!id) return false;
+  if (id.startsWith("show:")) {
+    lib.show = id.slice(5);
+    lib.item = "";
+  } else {
+    lib.item = id.startsWith("lib:") ? id.slice(4) : id;
+    lib.show = "";
+  }
+  if (!lib.show && !lib.item) return false;
+  lib.season = 0;
+  lib.match = null;
+  lib.more = false;
+  lib.ver = "";
+  lib.asg = null;
+  lib.vadj = null;
+  lib.going = true;
+  return true;
+}
 window.addEventListener("rootv-navigate", (e) => {
   const raw = e && e.detail && e.detail.route ? String(e.detail.route) : "";
   if (!raw) return;
@@ -649,20 +682,12 @@ window.addEventListener("rootv-navigate", (e) => {
   const act = parseActionRoute("#/" + clean);
   if (act) { runActionRoute(act); return; }
   const libOpen = clean.match(/^lib\/local\?open=([^&]+)/);
-  if (libOpen) {
-    let id = "";
-    try { id = decodeURIComponent(libOpen[1]); } catch (_) { id = libOpen[1]; }
-    if (id) {
-      if (id.startsWith("show:")) { lib.show = id.slice(5); lib.item = ""; }
-      else { lib.item = id.startsWith("lib:") ? id.slice(4) : id; lib.show = ""; }
-      lib.season = 0; lib.match = null; lib.more = false;
-      location.hash = "#/lib/local";
-      if (route === "lib" && libTab === "local") {
-        if (lib.data) renderLib();
-        else loadLib(true);
-      }
-      return;
-    }
+  if (libOpen && applyLibOpenId(libOpen[1])) {
+    const needReload = !libHasOpenTarget();
+    location.hash = "#/lib/local";
+    if (route === "lib" && libTab === "local" && lib.data) renderLib();
+    if (needReload) loadLib(true);
+    return;
   }
   location.hash = "#/" + clean;
 });
@@ -1139,7 +1164,9 @@ const CN_SITES = ["qq", "youku", "iqiyi", "mgtv"];
 const isCNSite = (s) => CN_SITES.includes(s);
 let lastTabInd = null;
 function routeParts() {
-  const h = decodeURIComponent(location.hash.slice(1)) || "/home";
+  let raw = location.hash.slice(1);
+  try { raw = decodeURIComponent(raw); } catch (_) {}
+  const h = raw || "/home";
   return h.split("?")[0].split("/").filter(Boolean);
 }
 function parseRoute() { return routeParts()[0] || "home"; }
@@ -2242,6 +2269,11 @@ $("homeHintOk").onclick = () => {
 let lastFocus = null;
 const SHEETS = ["sheet", "rsheet", "drawer", "allsheet", "psSheet", "cnSheet", "plSheet", "homeLayoutSheet", "subSearchSheet", "tonightSheet", "cmdkSheet", "personSheet", "kioskHostSheet", "keyMapSheet", "vaultSheet", "partySheet", "kidsSheet"];
 function anyOverlay() { return SHEETS.some((id) => !$(id).hidden) || !$("modal").hidden; }
+function anyFullOverlay() {
+  return !!(($("multiviewOverlay") && !$("multiviewOverlay").hidden)
+    || ($("photoFrameOverlay") && !$("photoFrameOverlay").hidden)
+    || ($("kidsLockOverlay") && !$("kidsLockOverlay").hidden));
+}
 function openSheet(node) {
   if (!anyOverlay()) lastFocus = document.activeElement;
   for (const id of SHEETS) if ($(id) !== node) $(id).hidden = true;
@@ -4386,7 +4418,8 @@ function openingIs(n) { return !!opening && opening.n === n; }
 function setPoster(url) {
   const img = $("pcPoster");
   if (!img) return;
-  if (url) { if (img.getAttribute("src") !== url) img.src = url; img.hidden = false; }
+  const safe = safeSameOriginArt(url);
+  if (safe) { if (img.getAttribute("src") !== safe) img.src = safe; img.hidden = false; }
   else if (!img.hidden) { img.hidden = true; img.removeAttribute("src"); }
 }
 function ytIdOfItem(item) {
@@ -7687,7 +7720,7 @@ function syncAudioOnlyCover() {
   if (!on) return;
   const title = (typeof watchHeadline === "function" ? watchHeadline() : "") || (watching && (watching.title || watching.name)) || "正在播放";
   const sub = (watching && watching.label) || "纯音频播放中 · 节省电量";
-  const rawArt = (typeof sideCurrentArt === "function" ? sideCurrentArt() : "") || (watching && watching.poster) || "";
+  const rawArt = safeSameOriginArt((typeof sideCurrentArt === "function" ? sideCurrentArt() : "") || (watching && watching.poster) || "");
   const titleEl = $("pcAudioTitle");
   const subEl = $("pcAudioSub");
   const artEl = $("pcAudioArt");
@@ -7704,7 +7737,8 @@ function syncAudioOnlyCover() {
     }
   }
   if (bgEl) {
-    bgEl.style.backgroundImage = rawArt ? `url("${rawArt.replace(/"/g, '\\"')}")` : "none";
+    const cssArt = rawArt ? rawArt.replace(/\\/g, "\\\\").replace(/[\r\n\f]/g, "").replace(/"/g, '\\"') : "";
+    bgEl.style.backgroundImage = cssArt ? `url("${cssArt}")` : "none";
   }
 }
 function applyAudioOnly(flag, fromUser) {
@@ -9375,7 +9409,7 @@ function holdSpeedCanRun() {
 }
 function startHoldSpeed(source, ptrId) {
   holdSpeed.timer = 0;
-  if (holdSpeed.active || !holdSpeedCanRun()) { holdSpeed.source = ""; return; }
+  if (holdSpeed.active || !holdSpeedCanRun()) { holdSpeed.source = ""; holdSpeed.key = ""; return; }
   const v = $("watchVideo");
   holdSpeed.active = true;
   holdSpeed.source = source;
@@ -9895,7 +9929,7 @@ $("pcKeys").addEventListener("click", (event) => { if (event.target === $("pcKey
 // 播放器的键（表在上面的 pcKeyAction）。先于整页的方向键焦点引擎（捕获阶段），用掉的键不再往下传。
 // Esc：先关菜单 / 选集 / 快捷键表 / 取消下一集；都没有时不管——全屏时浏览器自己退出，放大时整页的处理缩小。
 addEventListener("keydown", (event) => {
-  if (!watching || $("pcwin").hidden || $("app").hidden || anyOverlay() || !$("gpop").hidden) return;
+  if (!watching || $("pcwin").hidden || $("app").hidden || anyOverlay() || anyFullOverlay() || !$("gpop").hidden) return;
   const a = document.activeElement, box = $("pcBox"), full = pcIsFull();
   const big = $("pcwin").classList.contains("big") && !(a && a.closest && a.closest("#top, #mini, #tabs"));
   const target = pcKeyTarget(event);
@@ -9954,7 +9988,11 @@ addEventListener("keyup", (event) => {
   event.preventDefault(); event.stopPropagation();
 }, true);
 addEventListener("keyup", (event) => {
-  if ((event.key !== holdSpeed.key && event.key !== "ArrowRight") || holdSpeed.source !== "key") return;
+  const sameHoldKey = !!holdSpeed.key && (
+    event.key === holdSpeed.key
+    || (event.key.length === 1 && holdSpeed.key.length === 1 && event.key.toLowerCase() === holdSpeed.key.toLowerCase())
+  );
+  if ((!sameHoldKey && event.key !== "ArrowRight") || holdSpeed.source !== "key") return;
   event.preventDefault(); event.stopPropagation();
   const wasActive = holdSpeed.active;
   const hadTimer = !!holdSpeed.timer;
@@ -18216,7 +18254,7 @@ function openPlaylists() {
 function safeSameOriginArt(u) {
   const s = String(u || "").trim();
   if (!s) return "";
-  if (/^(api\/|\/tv\/|data:image\/(png|jpe?g|webp|gif|avif|bmp|ico);)/i.test(s)) return s;
+  if (/^(?:\/?api\/|\/tv\/|data:image\/(png|jpe?g|webp|gif|avif|bmp|ico);)/i.test(s)) return s;
   return "";
 }
 function plCoverHTML(covers) {
@@ -18227,6 +18265,7 @@ function plCoverHTML(covers) {
 }
 function plPlayItem(it, queueAfter) {
   if (!it) return;
+  const safeArt = safeSameOriginArt(it.art);
   const playObj = it.play && typeof it.play === "object" ? it.play : null;
   if (playObj && playObj.kind === "cnplat") {
     playCNItem({
@@ -18235,7 +18274,7 @@ function plPlayItem(it, queueAfter) {
       site: it.site,
       title: it.title,
       subtitle: it.subtitle,
-      art: it.art,
+      art: safeArt,
       url: it.url || playObj.url || "",
       episodes: [],
     }, 0, canCastCNToPc() ? "pc_cn" : "official");
@@ -18243,14 +18282,17 @@ function plPlayItem(it, queueAfter) {
   }
   if (!playObj) { toast("该条目缺少播放信息", true); return; }
   if (Array.isArray(queueAfter) && queueAfter.length) {
-    playCtx.list = queueAfter.map((q) => ({
-      id: "pl:" + q.key, title: q.title, subtitle: q.subtitle || plSiteLabel(q.site),
-      art: q.art ? { url: q.art, ratio: q.ratio || "wide" } : undefined,
-      play: q.play,
-    }));
+    playCtx.list = queueAfter.map((q) => {
+      const qArt = safeSameOriginArt(q && q.art);
+      return {
+        id: "pl:" + q.key, title: q.title, subtitle: q.subtitle || plSiteLabel(q.site),
+        art: qArt ? { url: qArt, ratio: q.ratio || "wide" } : undefined,
+        play: q.play,
+      };
+    });
     playCtx.current = playCtx.list[0];
   }
-  play(playObj, null, it.title, it.art || "");
+  play(playObj, null, it.title, safeArt);
 }
 function renderPlaylists() {
   const box = $("plBox");
@@ -18738,7 +18780,7 @@ if ($("bmBox")) {
       }
       if (bm.play && typeof bm.play === "object") {
         pendingBookmarkSeek = { key: bm.key, position: Number(bm.position) || 0 };
-        play(bm.play, PC, bm.title || "", bm.art || "");
+        play(bm.play, PC, bm.title || "", safeSameOriginArt(bm.art));
       } else {
         toast("该书签没有可直接播放的链接", true);
       }
@@ -18905,6 +18947,14 @@ const libHist = { rows: [], ok: false, off: false, failed: false, busy: false, a
 let libTab = "", libNavHTML = "", histTimer = 0;
 function libNav() {
   if (!me) return;
+  const hashOpen = String(location.hash || "").match(/^#\/?lib\/local\?open=([^&]+)/);
+  let forceLibReload = false;
+  if (hashOpen && applyLibOpenId(hashOpen[1])) {
+    forceLibReload = !libHasOpenTarget();
+    try {
+      history.replaceState(null, "", location.pathname + location.search + "#/lib/local");
+    } catch (_) {}
+  }
   const want = route === "lib" ? routeParts()[1] || "" : "";
   const tabs = kids.enabled ? LIB_TABS.filter(([id]) => id !== "vault") : LIB_TABS;
   const cur = tabs.some(([id]) => id === want) ? want : "local";
@@ -18926,7 +18976,7 @@ function libNav() {
   if (cur === "vault") { openVaultTab(); }
   if (cur === "web") { webOpen(); loadWebLib(false); }
   if (cur === "local") {
-    renderLib(); loadLib(false); loadDrive();
+    renderLib(); loadLib(forceLibReload); loadDrive();
     if (lib.view === "folders") loadLibBrowse(lib.browse.source, lib.browse.dir, lib.browse.sort);
     if (lib.view === "recent") loadLibRecent(false);
     if (lib.view === "collections") loadLibCollections(false);
@@ -22800,7 +22850,7 @@ function goBack() {
   if (route !== "home") location.hash = "#/home";
 }
 document.addEventListener("keydown", (event) => {
-  if ($("app").hidden) return;
+  if ($("app").hidden || anyFullOverlay()) return;
   const tag = (event.target.tagName || "").toLowerCase();
   const isEditable = !!(event.target && event.target.isContentEditable);
   const typing = isEditable || (["input", "select", "textarea"].includes(tag) && event.target.type !== "range" && event.target.type !== "checkbox" && event.target.type !== "radio");
@@ -23384,8 +23434,13 @@ async function loadVaultStatus(quiet) {
       call("GET", "api/vault/status"),
       call("GET", "api/vault/hidden-hashes"),
     ]);
-    if (st && st.ok !== false) vault.status = Object.assign({}, vault.status, st);
-    vault.hiddenSet = new Set(Array.isArray(hh && hh.hashes) ? hh.hashes : []);
+    if (!st || st.ok === false || !hh || hh.ok === false) {
+      vault.loaded = false;
+      clearSpotlightBridge();
+      return;
+    }
+    vault.status = Object.assign({}, vault.status, st);
+    vault.hiddenSet = new Set(Array.isArray(hh.hashes) ? hh.hashes : []);
     vault.loaded = true;
     if (vault.status.unlocked) {
       const li = await call("GET", "api/vault/items");
@@ -24083,6 +24138,7 @@ function cmdkRunAt(idx) {
 
 function openCmdk(prefill) {
   if ($("app").hidden) return;
+  if ($("kidsLockOverlay") && !$("kidsLockOverlay").hidden) return;
   const sheet = $("cmdkSheet"), input = $("cmdkInput");
   if (!sheet || !input) return;
   cmdkState.items = cmdkBuildItems();
@@ -24359,6 +24415,7 @@ function scheduleKidsHeartbeat() {
 }
 function applyKidsStatus(st) {
   if (!st || typeof st !== "object") return;
+  const wasEnabled = !!kids.enabled;
   kids.configured = !!st.configured;
   kids.enabled = !!st.enabled;
   kids.daily_limit_min = Number(st.daily_limit_min) || 0;
@@ -24379,14 +24436,24 @@ function applyKidsStatus(st) {
     if (libTab === "local") renderLib();
     if (libTab === "favs") renderFavs();
   }
+  if (kids.enabled) clearSpotlightBridge();
+  else if (wasEnabled || !vault.loaded) loadVaultStatus(true);
+  else if (lib.data) syncSpotlightFromLib();
 }
 async function loadKidsStatus(quiet) {
   if (isGuest()) return;
+  let applied = false;
   try {
     const st = await call("GET", "api/kids/status");
-    if (st && st.ok !== false) applyKidsStatus(st);
+    if (st && st.ok !== false) {
+      applied = true;
+      applyKidsStatus(st);
+    }
   } catch (e) {
     if (!quiet && !(e instanceof SignedOut)) toast("读取儿童模式状态失败", true);
+  } finally {
+    kids.loaded = true;
+    if (!applied && !kids.enabled && vault.loaded && lib.data) syncSpotlightFromLib();
   }
 }
 function openKidsSheet() {
@@ -25120,7 +25187,8 @@ function renderPcQueuePanel() {
   }
   listEl.innerHTML = vis.map((it, idx) => {
     const active = idx === curIdx;
-    const thumb = it.art ? `<img src="${esc(it.art)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span>${idx + 1}</span>`;
+    const safeArt = safeSameOriginArt(it.art);
+    const thumb = safeArt ? `<img src="${esc(safeArt)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span>${idx + 1}</span>`;
     const meta = [active ? "正在播放" : "", it.subtitle || (it.duration > 0 ? clock(it.duration) : "")].filter(Boolean).join(" · ") || "点击播放";
     return `<div class="pcq-item${active ? " cur" : ""}" draggable="true" data-q-idx="${idx}" data-q-key="${esc(it.key)}">
       <button type="button" class="pcq-play" data-q-play="${idx}">
@@ -25582,7 +25650,7 @@ function syncSpotlightFromLib() {
     clearSpotlightBridge();
     return false;
   }
-  if (!vault.loaded || !lib.data) return false;
+  if (!kids.loaded || !vault.loaded || !lib.data) return false;
   const raw = [];
   for (const m of lib.data.movies || []) {
     if (!m || m.pending) continue;

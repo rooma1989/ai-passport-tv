@@ -1103,7 +1103,7 @@ def _delete_user(relay, user: dict, body: dict, caller, ip: str) -> dict:
     if getattr(relay, "cnplat", None) is not None:
         relay.cnplat.forget(user["id"])            # 他的优酷 / 腾讯视频会话与最近观看（cnplat.py）
     for attr in ("playlists", "bookmarks", "watchrules", "vault", "kids",
-                 "companion", "reminders", "libtags", "dvr", "kiosk"):
+                 "companion", "reminders", "libtags", "dvr", "kiosk", "clipper"):
         store = getattr(relay, attr, None)
         forget_fn = getattr(store, "forget", None) if store is not None else None
         if callable(forget_fn):
@@ -1113,13 +1113,27 @@ def _delete_user(relay, user: dict, body: dict, caller, ip: str) -> dict:
                 relay.log(f"总后台：清理用户 {user['id']} 的 {attr} 失败：{type(error).__name__}")
     pc_prog = getattr(relay, "pc_progress", None)
     if pc_prog is not None:
+        forget_user = getattr(pc_prog, "forget_user", None)
         forget_prefix = getattr(pc_prog, "forget_prefix", None)
-        if callable(forget_prefix):
+        if callable(forget_user):
+            try:
+                forget_user(user["id"])
+            except Exception as error:  # noqa: BLE001
+                relay.log(f"总后台：清理用户 {user['id']} 的观看进度失败：{type(error).__name__}")
+        elif callable(forget_prefix):
             try:
                 forget_prefix(user["id"], "")
             except Exception as error:  # noqa: BLE001
                 relay.log(f"总后台：清理用户 {user['id']} 的观看进度失败：{type(error).__name__}")
-    dismissed = getattr(relay, "_dismissed_continue", None) or getattr(relay, "dismissed_continue", None)
+    from . import home
+    try:
+        dismissed = (
+            getattr(relay, "_dismissed_continue", None)
+            or getattr(relay, "dismissed_continue", None)
+            or home._dismissed_store(relay)
+        )
+    except Exception:  # noqa: BLE001
+        dismissed = None
     if dismissed is not None:
         forget_fn = getattr(dismissed, "forget", None)
         if callable(forget_fn):

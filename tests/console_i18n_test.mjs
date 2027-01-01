@@ -202,6 +202,36 @@ assert.equal(navHomeText.nodeValue, "Library");
 i18n.applyLocale("zh", mockDoc);
 assert.equal(navHomeText.nodeValue, "片库");
 
+// ---- Live-DOM mutation guard on "en" -> "zh" (Track C #3) ----
+{
+  const liveText = makeText("播放");
+  const liveBtn = makeEl("button", { "aria-label": "播放", title: "播放" }, [liveText]);
+  const liveDoc = { documentElement: { lang: "zh-CN" }, body: makeEl("body", {}, [liveBtn]) };
+
+  i18n.applyLocale("en", liveDoc);
+  assert.equal(liveText.nodeValue, "Play");
+  assert.equal(liveBtn.getAttribute("aria-label"), "Play");
+  assert.equal(liveBtn.getAttribute("title"), "Play");
+
+  // Simulate playback state change mutating textNode and aria-label in-place while in "en"
+  liveText.nodeValue = "暂停";
+  liveBtn.setAttribute("aria-label", "暂停");
+  // Leave title untouched ("Play") to verify unmutated cached attributes still restore properly
+
+  i18n.applyLocale("zh", liveDoc);
+  assert.equal(liveText.nodeValue, "暂停", "must NOT clobber live mutated textNode '暂停' with stale '播放'");
+  assert.equal(liveBtn.getAttribute("aria-label"), "暂停", "must NOT clobber live mutated aria-label '暂停' with stale '播放'");
+  assert.equal(liveBtn.getAttribute("title"), "播放", "unmutated attribute 'Play' restores to '播放'");
+
+  // Because stale cache entries were evicted, subsequent "en" -> "zh" translates and restores "暂停" <-> "Pause"
+  i18n.applyLocale("en", liveDoc);
+  assert.equal(liveText.nodeValue, "Pause");
+  assert.equal(liveBtn.getAttribute("aria-label"), "Pause");
+  i18n.applyLocale("zh", liveDoc);
+  assert.equal(liveText.nodeValue, "暂停");
+  assert.equal(liveBtn.getAttribute("aria-label"), "暂停");
+}
+
 // ---- MutationObserver translates dynamically inserted nodes in "en" and disconnects on "zh" ----
 {
   let observerCb = null;

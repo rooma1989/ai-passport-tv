@@ -28,7 +28,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import vault as vault_mod
+from . import kids as kids_mod, vault as vault_mod
 
 PREFIX = "/api/playlists"
 MAX_PLAYLISTS = 50
@@ -134,6 +134,146 @@ def _owner_names(relay) -> dict[str, str]:
         if name:
             names[str(uid)] = name
     return names
+
+
+def _caller_uid(relay, caller) -> str:
+    if caller is not None and caller.user is not None:
+        return str(caller.user)
+    return "default"
+
+
+def _caller_hidden_hashes(handler, relay, caller) -> set[str]:
+    vault = getattr(relay, "vault", None)
+    if vault is None or caller is None:
+        return set()
+    all_fn = getattr(vault, "all_hidden_hashes", None)
+    if callable(all_fn):
+        uid = _caller_uid(relay, caller)
+        sid = handler._session_id() if hasattr(handler, "_session_id") else ""
+        try:
+            got = all_fn(exclude_unlocked_for=(uid, sid))
+            if isinstance(got, set):
+                return got
+            return {str(h) for h in (got or ()) if isinstance(h, str)}
+        except Exception:  # noqa: BLE001
+            return set()
+    return _all_vault_hidden_hashes(relay)
+
+
+def _caller_kids_context(relay, caller) -> tuple[set[str] | None, dict | None]:
+    kids_store = getattr(relay, "kids", None)
+    if kids_store is None or caller is None:
+        return None, None
+    uid = _caller_uid(relay, caller)
+    try:
+        kr = kids_store.restriction(uid)
+    except Exception:  # noqa: BLE001
+        return None, None
+    if not kr.get("enabled"):
+        return None, None
+    libtags = getattr(relay, "libtags", None)
+    utags = libtags.user_map(uid) if libtags is not None else None
+    return kr.get("allowed_tags") if kr.get("allowed_tags") is not None else set(), utags
+
+
+def _is_playlist_item_hidden(library, hidden_set: set[str], it: dict) -> bool:
+    if not hidden_set:
+        return False
+    key = str(it.get("key") or "").strip()
+    if key and vault_mod.is_library_item_hidden(library, hidden_set, key):
+        return True
+    it_title = str(it.get("title") or "").strip()
+    if it_title and vault_mod.is_library_item_hidden(None, hidden_set, {"title": it_title}):
+        return True
+    play_obj = it.get("play") if isinstance(it.get("play"), dict) else {}
+    play_id = str(play_obj.get("id") or "").strip()
+    if play_id and vault_mod.is_library_item_hidden(library, hidden_set, play_id):
+        return True
+    open_obj = it.get("open") if isinstance(it.get("open"), dict) else {}
+    for ofield in ("item", "show"):
+        oval = str(open_obj.get(ofield) or "").strip()
+        if oval:
+            cand = f"show:{oval}" if ofield == "show" else oval
+            if vault_mod.is_library_item_hidden(library, hidden_set, cand):
+                return True
+    url_val = str(it.get("url") or play_obj.get("url") or "").strip()
+    if url_val and vault_mod.is_library_item_hidden(None, hidden_set, url_val):
+        return True
+    return False
+
+
+def _is_playlist_item_kids_allowed(
+    library,
+    it: dict,
+    kids_tags: set[str] | None,
+    user_tags: dict | None,
+) -> bool:
+    if kids_tags is None:
+        return True
+    site = str(it.get("site") or "").strip().lower()
+    play_obj = it.get("play") if isinstance(it.get("play"), dict) else {}
+    pkind = str(play_obj.get("kind") or "").strip().lower()
+    if site in ("qq", "youku", "iqiyi", "mgtv", "web", "cast") or pkind in ("cast", "cnplat"):
+        return False
+    open_obj = it.get("open") if isinstance(it.get("open"), dict) else {}
+    if site == "library" or pkind == "library":
+        item_fn = getattr(library, "item", None) if library is not None else None
+        for raw_cand in (play_obj.get("id"), open_obj.get("item"), it.get("key")):
+            cand = vault_mod._strip_key_prefix(str(raw_cand or "").strip())
+            if not cand:
+                continue
+            if callable(item_fn):
+                try:
+                    found = item_fn(cand)
+                except Exception:  # noqa: BLE001
+                    found = None
+                if isinstance(found, dict):
+                    probe = found
+                    if not found.get("category") and callable(getattr(library, "_infer_category", None)):
+                        folder = str(found.get("folder") or str(found.get("path") or "").rpartition("/")[0])
+                        if library._infer_category(str(found.get("kind") or ""), None, folder) == "anime":
+                            probe = dict(found, category="anime")
+                    return kids_mod.kids_allows_item(library, probe, kids_tags, user_tags=user_tags)
+            base_id = cand.partition("-")[0]
+            if re.fullmatch(r"[0-9a-f]{12}", base_id):
+                show_probe = {
+                    "id": base_id,
+                    "show_id": base_id,
+                    "kind": "show",
+                    "title": str(it.get("title") or ""),
+                }
+                return kids_mod.kids_allows_item(library, show_probe, kids_tags, user_tags=user_tags)
+    return kids_mod.kids_allows_item(library, it, kids_tags, user_tags=user_tags)
+
+
+def _filter_playlist_items(
+    library,
+    raw_items: list,
+    *,
+    hidden_hashes: set[str] | None = None,
+    kids_tags: set[str] | None = None,
+    user_tags: dict | None = None,
+) -> list[dict]:
+    hidden_set = {
+        str(h).strip().lower()
+        for h in (hidden_hashes or ())
+        if isinstance(h, str) and h.strip()
+    }
+    if not hidden_set and kids_tags is None:
+        return [it for it in raw_items if isinstance(it, dict) and str(it.get("key") or "").strip()]
+    safe_items: list[dict] = []
+    for it in raw_items:
+        if not isinstance(it, dict):
+            continue
+        key = str(it.get("key") or "").strip()
+        if not key:
+            continue
+        if _is_playlist_item_hidden(library, hidden_set, it):
+            continue
+        if not _is_playlist_item_kids_allowed(library, it, kids_tags, user_tags):
+            continue
+        safe_items.append(it)
+    return safe_items
 
 
 # ---------------------------------------------------------------- 校验与规范化
@@ -541,10 +681,31 @@ class Playlists:
             return None
         return next((pl for pl in data["playlists"] if pl["id"] == pid), None)
 
-    def list_all(self, caller) -> dict:
+    def list_all(
+        self,
+        caller,
+        *,
+        hidden_hashes: set[str] | None = None,
+        kids_tags: set[str] | None = None,
+        user_tags: dict | None = None,
+    ) -> dict:
         data = self.store.load(caller.user)
         ordered = sorted(data["playlists"], key=lambda p: (-(p.get("updated_at") or 0), p["id"]))
-        return {"ok": True, "playlists": [_public_playlist(pl) for pl in ordered]}
+        library = getattr(self.relay, "library", None)
+        out = []
+        for pl in ordered:
+            filtered = dict(
+                pl,
+                items=_filter_playlist_items(
+                    library,
+                    pl.get("items") if isinstance(pl.get("items"), list) else [],
+                    hidden_hashes=hidden_hashes,
+                    kids_tags=kids_tags,
+                    user_tags=user_tags,
+                ),
+            )
+            out.append(_public_playlist(filtered))
+        return {"ok": True, "playlists": out}
 
     def list_shared(
         self,
@@ -552,12 +713,9 @@ class Playlists:
         *,
         hidden_hashes: set[str] | None = None,
         owner_names: dict[str, str] | None = None,
+        kids_tags: set[str] | None = None,
+        user_tags: dict | None = None,
     ) -> dict:
-        hidden_set = {
-            str(h).strip().lower()
-            for h in (hidden_hashes or ())
-            if isinstance(h, str) and h.strip()
-        }
         norm_names: dict[str, str] = {}
         if isinstance(owner_names, dict):
             for k, v in owner_names.items():
@@ -568,6 +726,7 @@ class Playlists:
                     norm_names[str(k)] = cleaned_name
         caller_uid = str(caller.user)
         collected: list[dict] = []
+        library = getattr(self.relay, "library", None)
 
         with self.store.lock:
             root = self.dir
@@ -607,25 +766,13 @@ class Playlists:
                     if not _PLAYLIST_ID_RE.match(pid):
                         continue
                     raw_items = pl.get("items") if isinstance(pl.get("items"), list) else []
-                    safe_items: list[dict] = []
-                    library = getattr(self.relay, "library", None)
-                    for it in raw_items:
-                        if not isinstance(it, dict):
-                            continue
-                        key = str(it.get("key") or "").strip()
-                        if not key:
-                            continue
-                        if hidden_set:
-                            if vault_mod.is_library_item_hidden(library, hidden_set, key):
-                                continue
-                            it_title = str(it.get("title") or "").strip()
-                            if it_title and vault_mod.is_library_item_hidden(None, hidden_set, {"title": it_title}):
-                                continue
-                            play_obj = it.get("play") if isinstance(it.get("play"), dict) else {}
-                            play_id = str(play_obj.get("id") or "").strip()
-                            if play_id and vault_mod.is_library_item_hidden(library, hidden_set, play_id):
-                                continue
-                        safe_items.append(it)
+                    safe_items = _filter_playlist_items(
+                        library,
+                        raw_items,
+                        hidden_hashes=hidden_hashes,
+                        kids_tags=kids_tags,
+                        user_tags=user_tags,
+                    )
                     cleaned = {
                         "id": pid,
                         "name": _clean_line(pl.get("name") or "", MAX_NAME_LEN) or pid,
@@ -835,7 +982,16 @@ class Playlists:
             return {"ok": False, "error": outcome["error"]}
         return {"ok": True, "playlist": outcome["playlist"]}
 
-    def export_one(self, caller, pl_id: str, fmt: str = "json") -> tuple[bool, dict | str, str, int]:
+    def export_one(
+        self,
+        caller,
+        pl_id: str,
+        fmt: str = "json",
+        *,
+        hidden_hashes: set[str] | None = None,
+        kids_tags: set[str] | None = None,
+        user_tags: dict | None = None,
+    ) -> tuple[bool, dict | str, str, int]:
         fmt_norm = str(fmt or "json").strip().lower()
         if fmt_norm not in ("json", "m3u"):
             return False, "不支持的导出格式", "", 400
@@ -845,9 +1001,20 @@ class Playlists:
         pl = self._find(data, pl_id)
         if pl is None:
             return False, "播放列表不存在", "", 404
+        library = getattr(self.relay, "library", None)
+        filtered = dict(
+            pl,
+            items=_filter_playlist_items(
+                library,
+                pl.get("items") if isinstance(pl.get("items"), list) else [],
+                hidden_hashes=hidden_hashes,
+                kids_tags=kids_tags,
+                user_tags=user_tags,
+            ),
+        )
         if fmt_norm == "m3u":
-            return True, export_m3u_text(pl), f"playlist-{pl_id}.m3u", 200
-        return True, export_json_payload(pl, now=self.clock()), f"playlist-{pl_id}.json", 200
+            return True, export_m3u_text(filtered), f"playlist-{pl_id}.m3u", 200
+        return True, export_json_payload(filtered, now=self.clock()), f"playlist-{pl_id}.json", 200
 
     def import_playlist(self, caller, body: dict) -> dict:
         fmt = str(body.get("format") or "auto").strip().lower()
@@ -1011,14 +1178,22 @@ def get(handler, relay, path: str) -> bool:
             return True
         hidden = _all_vault_hidden_hashes(relay)
         owners = _owner_names(relay)
-        handler._json(relay.playlists.list_shared(caller, hidden_hashes=hidden, owner_names=owners))
+        kids_tags, utags = _caller_kids_context(relay, caller)
+        handler._json(relay.playlists.list_shared(
+            caller, hidden_hashes=hidden, owner_names=owners,
+            kids_tags=kids_tags, user_tags=utags,
+        ))
         return True
     if path == PREFIX:
         caller = caller_of(handler, relay)
         if caller is None:
             handler._not_found()
             return True
-        handler._json(relay.playlists.list_all(caller))
+        hidden = _caller_hidden_hashes(handler, relay, caller)
+        kids_tags, utags = _caller_kids_context(relay, caller)
+        handler._json(relay.playlists.list_all(
+            caller, hidden_hashes=hidden, kids_tags=kids_tags, user_tags=utags,
+        ))
         return True
     if path == PREFIX + "/export":
         caller = caller_of(handler, relay)
@@ -1028,7 +1203,12 @@ def get(handler, relay, path: str) -> bool:
         qs = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
         pl_id = (qs.get("id") or [""])[0]
         fmt = (qs.get("format") or ["json"])[0]
-        ok, result, fname, status = relay.playlists.export_one(caller, pl_id, fmt)
+        hidden = _caller_hidden_hashes(handler, relay, caller)
+        kids_tags, utags = _caller_kids_context(relay, caller)
+        ok, result, fname, status = relay.playlists.export_one(
+            caller, pl_id, fmt,
+            hidden_hashes=hidden, kids_tags=kids_tags, user_tags=utags,
+        )
         if not ok:
             handler._json({"ok": False, "error": result}, status)
             return True

@@ -302,6 +302,53 @@ class DvrManagerUnitTests(unittest.TestCase):
         self.assertEqual(data["items"][0]["status"], "stopped")
         self.assertEqual(data["items"][0]["size"], 3)
 
+    def test_spawn_window_cancellation_delete_and_stop_races(self):
+        # 1. delete() during spawner window terminates proc, unlinks file, and returns 409
+        mgr_holder: list[dvr.DvrManager] = []
+        spawned_procs: list[FakeProc] = []
+
+        def delete_during_spawn(cmd, out_path):
+            proc = FakeProc(out_path, payload=b"partial")
+            spawned_procs.append(proc)
+            mgr = mgr_holder[0]
+            rec_id = out_path.stem
+            del_res, del_code = mgr.delete("u1", rec_id)
+            self.assertEqual(del_code, 200)
+            self.assertTrue(del_res["ok"])
+            return proc
+
+        mgr_del = self._make_manager(spawner=delete_during_spawn)
+        mgr_holder.append(mgr_del)
+        res, code = mgr_del.start("u1", channel_id="c1", channel_name="CCTV1", stream_url="http://127.0.0.1/1.m3u8")
+        self.assertEqual(code, 409)
+        self.assertFalse(res["ok"])
+        self.assertTrue(spawned_procs[0].terminated)
+        self.assertFalse(spawned_procs[0].out_path.exists())
+        self.assertEqual(mgr_del.list_all("u1")["items"], [])
+
+        # 2. stop() during spawner window terminates proc and returns 200 stopped item
+        stop_holder: list[dvr.DvrManager] = []
+        stop_procs: list[FakeProc] = []
+
+        def stop_during_spawn(cmd, out_path):
+            proc = FakeProc(out_path, payload=b"stoppedbytes")
+            stop_procs.append(proc)
+            mgr = stop_holder[0]
+            rec_id = out_path.stem
+            st_res, st_code = mgr.stop("u1", rec_id)
+            self.assertEqual(st_code, 200)
+            self.assertEqual(st_res["item"]["status"], "stopped")
+            return proc
+
+        mgr_stop = self._make_manager(spawner=stop_during_spawn)
+        stop_holder.append(mgr_stop)
+        res2, code2 = mgr_stop.start("u1", channel_id="c1", channel_name="CCTV1", stream_url="http://127.0.0.1/1.m3u8")
+        self.assertEqual(code2, 200)
+        self.assertTrue(res2["ok"])
+        self.assertEqual(res2["item"]["status"], "stopped")
+        self.assertTrue(stop_procs[0].terminated)
+        self.assertEqual(mgr_stop.list_all("u1")["active"], [])
+
 
 class CompanionClockUnitTests(unittest.TestCase):
     def setUp(self):

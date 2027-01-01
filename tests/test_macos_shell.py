@@ -15,6 +15,7 @@ MACOS_APP_DIR = ROOT / "macos" / "RooTVApp"
 BUILD_SH = MACOS_APP_DIR / "build.sh"
 RUN_SH = ROOT / "tools" / "run_macos_app.sh"
 CONTROL_SWIFT = MACOS_APP_DIR / "ControlClient.swift"
+MAIN_SWIFT = MACOS_APP_DIR / "main.swift"
 MAIN_WINDOW_SWIFT = MACOS_APP_DIR / "MainWindowController.swift"
 APP_DELEGATE_SWIFT = MACOS_APP_DIR / "AppDelegate.swift"
 CN_WINDOW_SWIFT = MACOS_APP_DIR / "CNPlatformWindowController.swift"
@@ -128,6 +129,101 @@ class HardeningContractTests(unittest.TestCase):
         self.assertIn("BV[0-9A-Za-z]{10}", app_src)
         self.assertIn("if trimmed.hasPrefix(itemIDPrefix)", spot_src)
         self.assertIn("#/lib/local?open=", spot_src)
+
+    def test_track_d_download_overwrite_and_webcontent_reload(self):
+        main_src = MAIN_WINDOW_SWIFT.read_text(encoding="utf-8")
+        dl_match = re.search(
+            r"extension MainWindowController: WKDownloadDelegate \{(.+)\Z",
+            main_src,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(dl_match, "WKDownloadDelegate extension missing")
+        dl_body = dl_match.group(1)
+        self.assertIn("FileManager.default.fileExists(atPath: dest.path)", dl_body)
+        remove_idx = dl_body.find("FileManager.default.removeItem(at: dest)")
+        complete_idx = dl_body.find("completionHandler(dest)")
+        self.assertGreater(remove_idx, -1, "removeItem(at: dest) missing in WKDownloadDelegate")
+        self.assertGreater(complete_idx, remove_idx, "removeItem(at: dest) must precede completionHandler(dest)")
+
+        term_match = re.search(
+            r"func webViewWebContentProcessDidTerminate\(_ webView: WKWebView\) \{(.+?)\n    \}",
+            main_src,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(term_match, "webViewWebContentProcessDidTerminate missing")
+        term_body = term_match.group(1)
+        self.assertIn("if hasLoadedConsole, let activeURL = webView.url, isSameOriginTVURL(activeURL)", term_body)
+        self.assertIn("consoleNavigation = webView.reload()", term_body)
+        self.assertIn("hasLoadedConsole = false", term_body)
+        self.assertNotIn("loadConsoleURL(", term_body)
+
+    def test_track_d_fullscreen_mini_pip_transitions_and_hotkey_menu_hints(self):
+        main_src = MAIN_WINDOW_SWIFT.read_text(encoding="utf-8")
+        cn_src = CN_WINDOW_SWIFT.read_text(encoding="utf-8")
+        app_src = APP_DELEGATE_SWIFT.read_text(encoding="utf-8")
+        entry_src = MAIN_SWIFT.read_text(encoding="utf-8")
+        build_src = BUILD_SH.read_text(encoding="utf-8")
+
+        # CNPlatformWindowController fullscreen transition guards
+        self.assertIn("func windowWillExitFullScreen(_ notification: Notification)", cn_src)
+        cn_will_enter = re.search(
+            r"func windowWillEnterFullScreen\(_ notification: Notification\) \{(.+?)\n    \}",
+            cn_src,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(cn_will_enter)
+        self.assertIn("isTransitioningFullScreen = true", cn_will_enter.group(1))
+        cn_set_pip = re.search(
+            r"private func setPipMode\([^\n]+\) \{(.+?)\n        if on \{",
+            cn_src,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(cn_set_pip)
+        self.assertIn("if animated && isTransitioningFullScreen { return }", cn_set_pip.group(1))
+        cn_did_exit = re.search(
+            r"if pendingPipAfterFullScreen \{(.+?)\n        \}",
+            cn_src,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(cn_did_exit)
+        self.assertIn("restoreTheaterAfterFullscreen = nil", cn_did_exit.group(1))
+
+        # MainWindowController exits Mini/PiP synchronously before fullscreen
+        mw_will_enter = re.search(
+            r"func windowWillEnterFullScreen\(_ notification: Notification\) \{(.+?)\n    \}",
+            main_src,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(mw_will_enter)
+        self.assertIn("setMiniFloatingMode(false, animate: false)", mw_will_enter.group(1))
+        self.assertIn("setNativePip(false, aspect: 16.0 / 9.0, animate: false)", mw_will_enter.group(1))
+        mw_fs_case = re.search(
+            r'case "fullscreen":(.+?)\n        case "pip":',
+            main_src,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(mw_fs_case)
+        self.assertIn("setMiniFloatingMode(false, animate: false)", mw_fs_case.group(1))
+        self.assertIn("setNativePip(false, aspect: 16.0 / 9.0, animate: false)", mw_fs_case.group(1))
+
+        # AppDelegate status menu dynamic hotkey hints & v0.5.10 version bump
+        sync_hk = re.search(
+            r"private func syncGlobalHotKeysMenu\(\) \{(.+?)\n    \}",
+            app_src,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(sync_hk)
+        self.assertIn("[.control, .option, .command]", sync_hk.group(1))
+        self.assertIn('nowPlayingToggleItem.keyEquivalent = "p"', sync_hk.group(1))
+        self.assertIn('bossKeyItem.keyEquivalent = "h"', sync_hk.group(1))
+        self.assertIn('nowPlayingToggleItem.keyEquivalent = ""', sync_hk.group(1))
+        self.assertNotIn("nowPlayingToggleItem.keyEquivalentModifierMask = [.command, .shift]", app_src)
+        self.assertNotIn("idleToggleHintItem.keyEquivalentModifierMask = [.command, .shift]", app_src)
+        self.assertNotIn("bossKeyItem.keyEquivalentModifierMask = [.command, .shift]", app_src)
+
+        self.assertIn('"0.5.10"', entry_src)
+        self.assertIn('VERSION="0.5.10"', build_src)
+        self.assertIn('NUMERIC_VERSION="0.5.10"', build_src)
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS only")

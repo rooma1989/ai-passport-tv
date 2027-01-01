@@ -223,7 +223,8 @@ def _hash_hit(hidden: set[str], value: str) -> bool:
 def is_library_item_hidden(library, hidden_hashes: set[str] | None, item_or_id) -> bool:
     """检查片库条目（或其 ID/key）是否命中保险箱隐藏哈希集合。
 
-    对于剧集（episode），同时解析其父剧集 show_id、剧名及豆瓣/TMDB 匹配标题。
+    对于剧集（episode）或剧集/分季 key（``s<show_id>`` / ``s<show_id>-<n>`` / ``show:<show_id>``），
+    同时解析父剧集 show_id、剧名、分集及豆瓣/TMDB 匹配标题。
     """
     if not hidden_hashes:
         return False
@@ -234,7 +235,7 @@ def is_library_item_hidden(library, hidden_hashes: set[str] | None, item_or_id) 
         raw = item_or_id.strip()
         if not raw:
             return False
-        if expand_item_hashes(raw) & hidden_hashes:
+        if (expand_item_hashes(raw) & hidden_hashes) or _hash_hit(hidden_hashes, raw):
             return True
         bare = _strip_key_prefix(raw)
         if library is not None and bare and callable(getattr(library, "item", None)):
@@ -245,6 +246,46 @@ def is_library_item_hidden(library, hidden_hashes: set[str] | None, item_or_id) 
             except Exception:  # noqa: BLE001
                 item = None
         if item is None:
+            base_id = bare.partition("-")[0] if bare else ""
+            if re.fullmatch(r"[0-9a-f]{12}", base_id):
+                if expand_item_hashes(base_id) & hidden_hashes:
+                    return True
+                if library is not None:
+                    meta_keys = [f"s{base_id}"]
+                    if bare != base_id:
+                        meta_keys.append(f"s{bare}")
+                    meta_obj = getattr(library, "meta", None)
+                    all_fn = getattr(meta_obj, "all", None) if meta_obj is not None else None
+                    if bare == base_id and callable(all_fn):
+                        try:
+                            all_entries = all_fn()
+                            if isinstance(all_entries, dict):
+                                prefix = f"s{base_id}-"
+                                for mk in all_entries:
+                                    if isinstance(mk, str) and mk.startswith(prefix) and mk not in meta_keys:
+                                        meta_keys.append(mk)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    for mkey in meta_keys:
+                        entry = _library_meta_entry(library, mkey)
+                        if isinstance(entry, dict) and entry.get("state") == "matched":
+                            for field in ("title", "original"):
+                                if _hash_hit(hidden_hashes, str(entry.get(field) or "")):
+                                    return True
+                    items_fn = getattr(library, "items", None)
+                    if callable(items_fn):
+                        try:
+                            all_items = items_fn() or ()
+                        except Exception:  # noqa: BLE001
+                            all_items = ()
+                        for ep in all_items:
+                            if not isinstance(ep, dict):
+                                continue
+                            ep_show_id = str(ep.get("show_id") or "").strip() or _library_show_key(
+                                library, str(ep.get("show") or "")
+                            )
+                            if ep_show_id == base_id and is_library_item_hidden(library, hidden_hashes, ep):
+                                return True
             return False
     else:
         return False

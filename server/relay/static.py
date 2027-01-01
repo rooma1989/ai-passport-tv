@@ -96,6 +96,18 @@ def choose(item: Static, request_headers) -> tuple[bytes, dict]:
     return item.data, headers
 
 
+_SKIP_304_HEADERS = frozenset({
+    "cache-control",
+    "referrer-policy",
+    "x-content-type-options",
+    "etag",
+    "vary",
+    "content-length",
+    "content-type",
+    "content-encoding",
+})
+
+
 def send(handler, item: Static, headers: dict | None = None) -> None:
     """回答一个静态文件（handler 是 web.py 的处理类，用它的 _send）。headers：Cache-Control、CSP 之类，原样带上。"""
     body, extra = choose(item, handler.headers)
@@ -107,11 +119,14 @@ def send(handler, item: Static, headers: dict | None = None) -> None:
             if name in extra:
                 handler.send_header(name, extra[name])
         src_headers = headers or {}
-        for name in ("Content-Security-Policy", "X-Frame-Options", "Service-Worker-Allowed",
-                     "Referrer-Policy", "X-Content-Type-Options"):
-            if name in src_headers:
-                handler.send_header(name, src_headers[name])
-        cache = src_headers.get("Cache-Control")
+        ci_headers = {str(k).lower(): v for k, v in src_headers.items()}
+        handler.send_header("Referrer-Policy", ci_headers.get("referrer-policy", "no-referrer"))
+        handler.send_header("X-Content-Type-Options", ci_headers.get("x-content-type-options", "nosniff"))
+        for name, value in src_headers.items():
+            if str(name).lower() in _SKIP_304_HEADERS:
+                continue
+            handler.send_header(name, value)
+        cache = ci_headers.get("cache-control")
         handler.send_header("Cache-Control", cache or "no-store")
         handler.end_headers()
         return

@@ -295,8 +295,83 @@ class WebhookUnitTests(unittest.TestCase):
         done.clear()
         self.assertTrue(store.dispatch_async("backup_done", "备份", "完成"))
         self.assertTrue(done.wait(timeout=3.0))
+        assert store._async_queue is not None
+        store._async_queue.join()
         self.assertEqual(len(sent), 2)
         self.assertEqual(sent[1][0], saved_url)
+
+    def test_dual_stack_ipv6_to_ipv4_fallback_and_bad_override_url(self):
+        attempts: list[tuple[str, int]] = []
+        wrapped_sni: list[str] = []
+
+        class _FakeRawSock:
+            def __init__(self):
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        class _FakeTLSContext:
+            def wrap_socket(self, sock, server_hostname=None):
+                wrapped_sni.append(server_hostname)
+                return ("tls", sock, server_hostname)
+
+        def fake_create_conn(addr, timeout=None, source_address=None):
+            attempts.append(addr)
+            if addr[0] == PUBLIC_IPV6:
+                raise OSError("Network is unreachable")
+            return _FakeRawSock()
+
+        conn = webhooks._PinnedHTTPSConnection(
+            "discord.example.com",
+            443,
+            pinned_ips=[PUBLIC_IPV6, PUBLIC_IP],
+            context=_FakeTLSContext(),
+        )
+        with unittest.mock.patch("socket.create_connection", side_effect=fake_create_conn):
+            conn.connect()
+        self.assertEqual(attempts, [(PUBLIC_IPV6, 443), (PUBLIC_IP, 443)])
+        self.assertEqual(wrapped_sni, ["discord.example.com"])
+
+        # All pinned IPs failing raises the last OSError
+        def all_fail(addr, timeout=None, source_address=None):
+            raise OSError(f"fail-{addr[0]}")
+
+        conn_fail = webhooks._PinnedHTTPSConnection(
+            "discord.example.com",
+            443,
+            pinned_ips=[PUBLIC_IPV6, PUBLIC_IP],
+            context=_FakeTLSContext(),
+        )
+        with unittest.mock.patch("socket.create_connection", side_effect=all_fail):
+            with self.assertRaises(OSError) as ctx:
+                conn_fail.connect()
+        self.assertIn(PUBLIC_IP, str(ctx.exception))
+
+        # Bad non-string override_url returns 400 BEFORE _record_status; empty override_url uses saved URL
+        sent_urls: list[str] = []
+        store = webhooks.WebhookStore(
+            self.state_dir,
+            clock=lambda: self.now,
+            sender=lambda u, _b, _h: sent_urls.append(u),
+            resolve_fn=self.resolve,
+        )
+        saved_url = "https://hooks.example.com/saved-secret"
+        store.save_config(enabled=True, provider="generic", url=saved_url)
+        before_raw = store.path.read_text(encoding="utf-8")
+
+        for bad_override in (123, ["https://hooks.example.com/x"], {"url": "x"}):
+            res, code = store.send_event("test", "T", "M", force=True, override_url=bad_override)  # type: ignore[arg-type]
+            self.assertEqual(code, 400)
+            self.assertFalse(res["ok"])
+        self.assertEqual(store.path.read_text(encoding="utf-8"), before_raw, "non-string override_url must not touch webhooks.json")
+
+        # Empty string override_url falls back to saved snap["url"]
+        ok_res, code = store.send_event("test", "T", "M", force=True, override_url="")
+        self.assertEqual(code, 200)
+        self.assertTrue(ok_res["ok"])
+        self.assertEqual(sent_urls, [saved_url])
+        self.assertEqual(store.get_config()["last_error"], "")
 
 
 class BackupM9UnitTests(unittest.TestCase):

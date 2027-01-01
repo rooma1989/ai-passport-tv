@@ -414,9 +414,12 @@
         }
       } else if (cached && Object.prototype.hasOwnProperty.call(cached, attr)) {
         const orig = cached[attr];
-        if (cur !== orig) {
+        const expected = translateText(orig, "en");
+        if (cur === expected && cur !== orig) {
           el.setAttribute(attr, orig);
           changed++;
+        } else if (cur !== expected && cur !== orig) {
+          delete cached[attr];
         }
       }
     }
@@ -449,9 +452,13 @@
     }
     if (origTextMap.has(node)) {
       const orig = origTextMap.get(node);
-      if (cur !== orig) {
+      const expected = translateText(orig, "en");
+      if (cur === expected && cur !== orig) {
         node.nodeValue = orig;
         return 1;
+      }
+      if (cur !== expected && cur !== orig) {
+        origTextMap.delete(node);
       }
     }
     return 0;

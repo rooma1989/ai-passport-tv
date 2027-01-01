@@ -137,7 +137,7 @@ def route(path: str, query: str, public: bool, options: Options) -> Route:
 def _relay(path: str, query: str, public: bool, options: Options) -> Route:
     """转给中转的页面端口；公开端口上先过一遍不许的路径。"""
     check = urllib.parse.unquote(path).lower()
-    if "/../" in check or check.endswith("/.."):
+    if "/../" in check or check.endswith("/..") or check == "/tv" or check.startswith("/tv/"):
         return Route("refuse")
     if check in ("/api/bind/register",) and (options.signup == "off" or (public and options.signup == "lan")):
         return Route("refuse")

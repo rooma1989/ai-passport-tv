@@ -687,6 +687,85 @@ class PlaylistsCloudTests(RelayHarness):
             out = pl_svc.list_shared(_Caller(), hidden_hashes=hidden)
             self.assertEqual([it["title"] for it in out["playlists"][0]["items"]], ["Public"])
 
+    def test_list_all_and_export_filter_vault_and_kids(self):
+        import tempfile
+        from server.relay import vault as vault_mod
+
+        class _Caller:
+            user = 1
+
+        class _Meta:
+            @staticmethod
+            def all():
+                return {
+                    "m1111222233334444": {"state": "matched", "genres": ["动画"]},
+                    "m5555666677778888": {"state": "matched", "genres": ["恐怖"]},
+                    "m99990000aaaabbbb": {"state": "matched", "genres": ["动画"]},
+                }
+
+        class _Lib:
+            meta = _Meta()
+
+            @staticmethod
+            def item(iid):
+                table = {
+                    "1111222233334444": {"id": "1111222233334444", "kind": "movie", "title": "KidsToon"},
+                    "5555666677778888": {"id": "5555666677778888", "kind": "movie", "title": "HorrorFilm"},
+                    "99990000aaaabbbb": {"id": "99990000aaaabbbb", "kind": "movie", "title": "VaultToon"},
+                }
+                return table.get(iid)
+
+        with tempfile.TemporaryDirectory() as td:
+            pl_svc = playlists.Playlists(type("_R", (), {"library": _Lib()})(), Path(td))
+            pid = pl_svc.create(_Caller(), {"name": "Mixed", "shared": True})["playlist"]["id"]
+            for iid, title in (
+                ("1111222233334444", "KidsToon"),
+                ("5555666677778888", "HorrorFilm"),
+                ("99990000aaaabbbb", "VaultToon"),
+            ):
+                pl_svc.add(_Caller(), {
+                    "id": pid,
+                    "item": {"key": f"library:{iid}", "site": "library", "title": title, "play": {"kind": "library", "id": iid}},
+                })
+            pl_svc.add(_Caller(), {
+                "id": pid,
+                "item": {"key": "web:secret_url", "site": "web", "title": "SecretWeb", "url": "https://example.com/secret.m3u8"},
+            })
+            pl_svc.add(_Caller(), {
+                "id": pid,
+                "item": {"key": "web:public_url", "site": "web", "title": "PublicWeb", "url": "https://example.com/public.m3u8"},
+            })
+
+            hidden = vault_mod.expand_item_hashes("lib:99990000aaaabbbb", "VaultToon") | vault_mod.expand_item_hashes(
+                "https://example.com/secret.m3u8", "SecretWeb"
+            )
+
+            # list_all filters hidden items without deleting from storage
+            listed_locked = pl_svc.list_all(_Caller(), hidden_hashes=hidden)["playlists"][0]
+            self.assertEqual([it["title"] for it in listed_locked["items"]], ["KidsToon", "HorrorFilm", "PublicWeb"])
+            listed_unlocked = pl_svc.list_all(_Caller())["playlists"][0]
+            self.assertEqual(len(listed_unlocked["items"]), 5)
+
+            # export_one (json & m3u) filters hidden items
+            ok_j, payload_j, _, _ = pl_svc.export_one(_Caller(), pid, "json", hidden_hashes=hidden)
+            self.assertTrue(ok_j)
+            self.assertEqual([it["title"] for it in payload_j["items"]], ["KidsToon", "HorrorFilm", "PublicWeb"])
+
+            ok_m, m3u_txt, _, _ = pl_svc.export_one(_Caller(), pid, "m3u", hidden_hashes=hidden)
+            self.assertTrue(ok_m)
+            self.assertNotIn("secret.m3u8", m3u_txt)
+            self.assertIn("public.m3u8", m3u_txt)
+
+            # Kids Mode filtering on list_all, list_shared, and export_one
+            kids_all = pl_svc.list_all(_Caller(), hidden_hashes=hidden, kids_tags={"动画"})["playlists"][0]
+            self.assertEqual([it["title"] for it in kids_all["items"]], ["KidsToon"])
+            kids_shared = pl_svc.list_shared(_Caller(), hidden_hashes=hidden, kids_tags={"动画"})["playlists"][0]
+            self.assertEqual([it["title"] for it in kids_shared["items"]], ["KidsToon"])
+            _, kids_exp_j, _, _ = pl_svc.export_one(_Caller(), pid, "json", hidden_hashes=hidden, kids_tags={"动画"})
+            self.assertEqual([it["title"] for it in kids_exp_j["items"]], ["KidsToon"])
+            _, kids_exp_m3u, _, _ = pl_svc.export_one(_Caller(), pid, "m3u", hidden_hashes=hidden, kids_tags={"动画"})
+            self.assertNotIn("public.m3u8", kids_exp_m3u)
+
 
 if __name__ == "__main__":
     unittest.main()

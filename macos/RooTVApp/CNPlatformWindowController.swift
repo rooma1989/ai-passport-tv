@@ -1378,6 +1378,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
     }
 
     private func setPipMode(_ on: Bool, animated: Bool = true, notifyState: Bool = true) {
+        if animated && isTransitioningFullScreen { return }
         guard let win = window, on != pipMode else { return }
         if on {
             if win.styleMask.contains(.fullScreen) {
@@ -1929,6 +1930,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
     // MARK: - NSWindowDelegate
 
     func windowWillEnterFullScreen(_ notification: Notification) {
+        isTransitioningFullScreen = true
         applyWindowLevel()
         if theaterMode && !isLoginMode {
             setTopBarHidden(true)
@@ -1941,12 +1943,17 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         syncFullscreenStateToJS(true)
     }
 
+    func windowWillExitFullScreen(_ notification: Notification) {
+        isTransitioningFullScreen = true
+    }
+
     func windowDidExitFullScreen(_ notification: Notification) {
         isTransitioningFullScreen = false
         applyWindowLevel()
         syncFullscreenStateToJS(false)
         if pendingPipAfterFullScreen {
             pendingPipAfterFullScreen = false
+            restoreTheaterAfterFullscreen = nil
             setPipMode(true)
             return
         }

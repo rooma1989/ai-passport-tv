@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Sequence
 from pathlib import Path
 
 PROVIDERS = ("generic", "discord", "telegram", "bark")
@@ -175,20 +176,48 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         raise urllib.error.HTTPError(req.full_url, code, "不允许 Webhook 重定向", headers, fp)
 
 
-class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    """HTTPS connection pinned to a pre-validated IP address with original TLS SNI."""
+def _normalize_pinned_ips(pinned_ips: Sequence[str] | str) -> tuple[str, ...]:
+    if isinstance(pinned_ips, str):
+        return (pinned_ips,) if pinned_ips else ()
+    return tuple(str(ip) for ip in pinned_ips if ip)
 
-    def __init__(self, host, port=None, *, pinned_ip: str = "", **kwargs):
-        self._pinned_ip = pinned_ip
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection pinned to pre-validated IP address(es) with original TLS SNI."""
+
+    def __init__(
+        self,
+        host,
+        port=None,
+        *,
+        pinned_ips: Sequence[str] | str = (),
+        pinned_ip: str = "",
+        **kwargs,
+    ):
+        ips = _normalize_pinned_ips(pinned_ips) if pinned_ips else _normalize_pinned_ips(pinned_ip)
+        self._pinned_ips = ips
+        self._pinned_ip = ips[0] if ips else ""
         super().__init__(host, port=port, **kwargs)
         self._orig_host = self.host
 
     def connect(self):
-        raw_sock = socket.create_connection(
-            (self._pinned_ip, self.port),
-            self.timeout,
-            self.source_address,
-        )
+        if not self._pinned_ips:
+            raise OSError("未提供已验证的目标 IP")
+        raw_sock = None
+        last_err: OSError | None = None
+        for ip in self._pinned_ips:
+            try:
+                raw_sock = socket.create_connection(
+                    (ip, self.port),
+                    self.timeout,
+                    self.source_address,
+                )
+                break
+            except OSError as err:
+                last_err = err
+        if raw_sock is None:
+            assert last_err is not None
+            raise last_err
         try:
             if self._tunnel_host:
                 self.sock = raw_sock
@@ -201,17 +230,19 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
 
 
 class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
-    """HTTPS handler connecting strictly to a validated global IP to stop DNS rebinding."""
+    """HTTPS handler connecting strictly to validated global IP(s) to stop DNS rebinding."""
 
-    def __init__(self, pinned_ip: str, context=None):
+    def __init__(self, pinned_ips: Sequence[str] | str, context=None):
         super().__init__(context=context)
-        self._pinned_ip = pinned_ip
+        ips = _normalize_pinned_ips(pinned_ips)
+        self._pinned_ips = ips
+        self._pinned_ip = ips[0] if ips else ""
 
     def https_open(self, req):
-        pinned_ip = self._pinned_ip
+        pinned_ips = self._pinned_ips
 
         def _factory(host, **kwargs):
-            return _PinnedHTTPSConnection(host, pinned_ip=pinned_ip, **kwargs)
+            return _PinnedHTTPSConnection(host, pinned_ips=pinned_ips, **kwargs)
 
         return self.do_open(_factory, req, context=self._context)
 
@@ -400,7 +431,9 @@ class WebhookStore:
             provider = snap["provider"]
 
         if force and override_url is not None:
-            url = override_url
+            if not isinstance(override_url, str):
+                return {"ok": False, "error": "Webhook URL 格式不正确"}, 400
+            url = override_url if override_url != "" else snap["url"]
         else:
             url = snap["url"]
 
@@ -409,7 +442,7 @@ class WebhookStore:
             self._record_status(tested=is_test, at=now, error=err)
             return {"ok": False, "error": err}, 400
 
-        # Re-validate immediately before dispatch and pin connection to a validated global IP.
+        # Re-validate immediately before dispatch and pin connection to validated global IP(s).
         ok, reason, ips = _resolve_global_ips(url, resolve_fn=self.resolve_fn)
         if not ok or not ips:
             self._record_status(tested=is_test, at=now, error=reason or "Webhook 地址解析失败")
@@ -432,7 +465,7 @@ class WebhookStore:
                 opener = urllib.request.build_opener(
                     urllib.request.ProxyHandler({}),
                     _NoRedirectHandler(),
-                    _PinnedHTTPSHandler(ips[0]),
+                    _PinnedHTTPSHandler(ips),
                 )
                 with opener.open(req, timeout=SEND_TIMEOUT_S) as resp:
                     resp.read(_MAX_RESP_BYTES)
@@ -455,6 +488,8 @@ class WebhookStore:
                 self.send_event(event, title, message)
             except Exception:  # noqa: BLE001
                 pass
+            finally:
+                q.task_done()
 
     def dispatch_async(self, event: str, title: str, message: str) -> bool:
         """Enqueue a webhook event non-blockingly. Never raises."""

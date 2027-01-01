@@ -68,8 +68,13 @@ class RouteTests(unittest.TestCase):
                             ("/tv/kiosk", ""), ("/tv/kiosk/1", ""), ("/tv/api/kiosk", ""),
                             ("/tv/api/kiosk/state", ""), ("/tv/api/dlna", ""), ("/tv/api/dlna/devices", ""),
                             ("/tv/api/local", ""), ("/tv/api/local/ping", ""),
-                            ("/tv/api/live/export-clean.m3u", "")):
+                            ("/tv/api/live/export-clean.m3u", ""),
+                            ("/tv/tv", ""), ("/tv/tv/", ""), ("/tv/tv/api/admin/webhooks", ""),
+                            ("/tv/%74v/api/admin/webhooks", ""), ("/TV/cast/tv/api/admin/webhooks", "")):
             self.assertEqual(front.route(path, query, True, OPTIONS).kind, "refuse", (path, query))
+        for nested in ("/tv/tv", "/tv/tv/", "/tv/tv/api/admin/webhooks", "/tv/%74%76/api/setup",
+                       "/TV/cast/tv", "/TV/cast/tv/api/admin/webhooks"):
+            self.assertEqual(front.route(nested, "", False, OPTIONS).kind, "refuse", nested)
         for path in ("/tv/", "/tv/api/state", "/TV/R/ABC", "/tv/console", "/TV/W", "/tv/listen/xingzhi/x"):
             self.assertEqual(front.route(path, "", True, OPTIONS).kind, "proxy", path)
 
@@ -247,6 +252,9 @@ class FrontServerTests(unittest.TestCase):
         for path in ("/tv/admin", "/tv/setup", "/tv/?k=secret", "/tv/api/admin/users"):
             self.assertEqual(self.call(self.public, "GET", path)[0].status, 404, path)
             self.assertEqual(self.call(self.lan, "GET", path)[0].status, 200, path)
+        for nested in ("/tv/tv/api/admin/webhooks", "/TV/cast/tv/api/admin/webhooks", "/tv/%74v/admin"):
+            self.assertEqual(self.call(self.public, "GET", nested)[0].status, 404, nested)
+            self.assertEqual(self.call(self.lan, "GET", nested)[0].status, 404, nested)
 
     def test_redirects_and_streams(self):
         response, _ = self.call(self.lan, "GET", "/")
@@ -289,9 +297,10 @@ class FrontServerTests(unittest.TestCase):
         item = relay_static.pack("text/javascript; charset=utf-8", b"console.log('hi');")
 
         class _FakeHandler:
-            headers = {"If-None-Match": item.etag}
-            status = None
-            sent = {}
+            def __init__(self):
+                self.headers = {"If-None-Match": item.etag}
+                self.status = None
+                self.sent = {}
 
             def send_response(self, code):
                 self.status = code
@@ -316,8 +325,18 @@ class FrontServerTests(unittest.TestCase):
         for key, val in sec_headers.items():
             self.assertEqual(h.sent.get(key), val, key)
 
+        # Default security headers + Set-Cookie preservation on 304 when caller omits Referrer-Policy/XCTO
+        h_cookie = _FakeHandler()
+        cookie_val = "tvs=sess123; HttpOnly; SameSite=Lax; Path=/tv/"
+        relay_static.send(h_cookie, item, {"Set-Cookie": cookie_val})
+        self.assertEqual(h_cookie.status, 304)
+        self.assertEqual(h_cookie.sent.get("Referrer-Policy"), "no-referrer")
+        self.assertEqual(h_cookie.sent.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(h_cookie.sent.get("Cache-Control"), "no-store")
+        self.assertEqual(h_cookie.sent.get("Set-Cookie"), cookie_val)
+
     def test_accountfeeds_drop_clears_pages_locks_and_bili_rec_idx(self):
-        from server.relay import accountfeeds
+        from server.relay import accountfeeds, clipper
         feeds = accountfeeds.Feeds(type("R", (), {"clock": time.time, "selfhost": None, "accounts": None,
                                                    "bili_accounts": None, "clients": {}, "log": lambda *_: None})(),
                                    Path(self.tmp.name) / "feeds", background=False)
@@ -329,6 +348,12 @@ class FrontServerTests(unittest.TestCase):
         feeds._page_locks[2] = threading.Lock()
         feeds._bili_rec_idx[1] = 3
         feeds._bili_rec_idx[2] = 4
+        feeds._history_more[1] = {"max": 10, "view_at": 100, "business": "archive"}
+        feeds._history_more[2] = {"max": 20, "view_at": 200, "business": "archive"}
+        feeds._updates_locks[1] = threading.Lock()
+        feeds._updates_locks[2] = threading.Lock()
+        feeds._reported[(1, "BV1xx411c7mD")] = (10.0, 50.0)
+        feeds._reported[(2, "BV1xx411c7mD")] = (10.0, 50.0)
         feeds._drop(1, "bili")
         self.assertNotIn(1, feeds._pages)
         self.assertNotIn((1, "popular"), feeds._pages)
@@ -338,6 +363,108 @@ class FrontServerTests(unittest.TestCase):
         self.assertIn(2, feeds._page_locks)
         self.assertNotIn(1, feeds._bili_rec_idx)
         self.assertIn(2, feeds._bili_rec_idx)
+        self.assertNotIn(1, feeds._history_more)
+        self.assertIn(2, feeds._history_more)
+        self.assertNotIn(1, feeds._updates_locks)
+        self.assertIn(2, feeds._updates_locks)
+        self.assertNotIn((1, "BV1xx411c7mD"), feeds._reported)
+        self.assertIn((2, "BV1xx411c7mD"), feeds._reported)
+
+        feeds._yt_page_locks[1] = threading.Lock()
+        feeds._yt_page_locks[2] = threading.Lock()
+        feeds._yt_hist_locks[1] = threading.Lock()
+        feeds._yt_hist_locks[2] = threading.Lock()
+        feeds._updates_locks[1] = threading.Lock()
+        feeds._drop(1, "yt")
+        self.assertNotIn(1, feeds._yt_page_locks)
+        self.assertIn(2, feeds._yt_page_locks)
+        self.assertNotIn(1, feeds._yt_hist_locks)
+        self.assertIn(2, feeds._yt_hist_locks)
+        self.assertNotIn(1, feeds._updates_locks)
+
+        # ClipManager.forget cleans matching int/str uid clips and leaves other users' clips
+        src_vid = Path(self.tmp.name) / "src.mp4"
+        src_vid.write_bytes(b"fakevideo")
+        cm = clipper.ClipManager(
+            Path(self.tmp.name) / "clipstate",
+            ffmpeg="/bin/echo",
+            runner=lambda _cmd, out: (out.write_bytes(b"clipbytes"), 0)[1],
+        )
+        c1, st1 = cm.create_clip("1", source_path=str(src_vid), start_sec=0, end_sec=3)
+        c2, st2 = cm.create_clip(2, source_path=str(src_vid), start_sec=0, end_sec=3)
+        self.assertEqual((st1, st2), (200, 200))
+        p1 = Path(cm._items[c1["id"]]["path"])
+        p2 = Path(cm._items[c2["id"]]["path"])
+        self.assertTrue(p1.is_file() and p2.is_file())
+        cm.forget(1)
+        self.assertIsNone(cm.get_clip("1", c1["id"]))
+        self.assertFalse(p1.exists())
+        self.assertIsNotNone(cm.get_clip(2, c2["id"]))
+        self.assertTrue(p2.is_file())
+
+    def test_admin_delete_user_cleans_clipper_pc_progress_and_dismissed_continue(self):
+        from server.relay import admin, clipper, home
+        from server.relay.tenants import Caller
+        from server.tenancy.accounts import Accounts
+
+        root = Path(self.tmp.name) / "deluser"
+        root.mkdir(parents=True, exist_ok=True)
+        accounts = Accounts(root / "tv.db", clock=time.time)
+        self.addCleanup(accounts.close)
+        admin_uid = accounts.create_user("Admin", "admin")
+        victim_uid = accounts.create_user("Bob", "user")
+
+        src_vid = root / "src.mp4"
+        src_vid.write_bytes(b"fakevideo")
+        cm = clipper.ClipManager(
+            root,
+            ffmpeg="/bin/echo",
+            runner=lambda _cmd, out: (out.write_bytes(b"clip"), 0)[1],
+        )
+        clip_info, _ = cm.create_clip(victim_uid, source_path=str(src_vid), start_sec=0, end_sec=2)
+        clip_path = Path(cm._items[clip_info["id"]]["path"])
+
+        pc_prog = home.PcProgress(root / "pc-progress.json")
+        pc_prog.put(victim_uid, "v:bilibili:BV1xx411c7mD", {"bvid": "BV1xx411c7mD", "position": 120, "duration": 600})
+
+        dismissed_calls: list[int] = []
+
+        class _FakeDismissed:
+            def forget(self, uid):
+                dismissed_calls.append(uid)
+
+        relay = type("R", (), {
+            "accounts": accounts,
+            "clock": time.time,
+            "devices_dir": root / "devices",
+            "_cache_lock": threading.Lock(),
+            "_users": {victim_uid: object()},
+            "_casts": {},
+            "_targets": {},
+            "_synced": {},
+            "_active_lock": threading.Lock(),
+            "_active": {},
+            "clipper": cm,
+            "pc_progress": pc_prog,
+            "_dismissed_continue": None,
+            "sync_devices": lambda *_, **__: None,
+            "log": lambda *_: None,
+        })()
+
+        with unittest.mock.patch.object(home, "_dismissed_store", return_value=_FakeDismissed()) as mock_ds:
+            ans = admin._delete_user(
+                relay,
+                accounts.user(victim_uid),
+                {"confirm": "Bob"},
+                Caller(user=admin_uid, role="admin"),
+                "127.0.0.1",
+            )
+        self.assertTrue(ans["ok"])
+        self.assertFalse(clip_path.exists())
+        self.assertIsNone(cm.get_clip(victim_uid, clip_info["id"]))
+        self.assertNotIn(victim_uid, pc_prog.users())
+        mock_ds.assert_called_once_with(relay)
+        self.assertEqual(dismissed_calls, [victim_uid])
 
     def test_restore_upload_is_streamed_with_its_own_limit(self):
         # A settings backup (server/selfhost/backup.py) is far bigger than any JSON body: passed

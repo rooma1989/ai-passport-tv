@@ -24,12 +24,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     private var statusItem: NSStatusItem?
     private let nowPlayingTitleItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let nowPlayingToggleItem = NSMenuItem(title: "暂停", action: #selector(togglePlayPause(_:)), keyEquivalent: "p")
+    private let nowPlayingToggleItem = NSMenuItem(title: "暂停", action: #selector(togglePlayPause(_:)), keyEquivalent: "")
     private let nowPlayingNextItem = NSMenuItem(title: "下一集", action: #selector(playNextEpisode(_:)), keyEquivalent: "")
     private let nowPlayingFocusItem = NSMenuItem(title: "前置播放窗口", action: #selector(focusPlayerWindow(_:)), keyEquivalent: "")
     private let nowPlayingSeparator = NSMenuItem.separator()
-    private let idleToggleHintItem = NSMenuItem(title: "播放 / 暂停", action: #selector(togglePlayPause(_:)), keyEquivalent: "p")
-    private let bossKeyItem = NSMenuItem(title: "隐藏 / 显示小鼠电视", action: #selector(toggleBossKey(_:)), keyEquivalent: "h")
+    private let idleToggleHintItem = NSMenuItem(title: "播放 / 暂停", action: #selector(togglePlayPause(_:)), keyEquivalent: "")
+    private let bossKeyItem = NSMenuItem(title: "隐藏 / 显示小鼠电视", action: #selector(toggleBossKey(_:)), keyEquivalent: "")
     private let statusHeaderItem = NSMenuItem(title: "小鼠电视 · 正在启动…", action: nil, keyEquivalent: "")
     private let statusProblemItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let menuModeNativeItem = NSMenuItem(title: "原生软件窗口", action: #selector(selectNativeLaunchMode(_:)), keyEquivalent: "")
@@ -489,7 +489,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         nowPlayingTitleItem.isHidden = true
         menu.addItem(nowPlayingTitleItem)
 
-        nowPlayingToggleItem.keyEquivalentModifierMask = [.command, .shift]
+        nowPlayingToggleItem.keyEquivalentModifierMask = []
         nowPlayingToggleItem.isHidden = true
         menu.addItem(nowPlayingToggleItem)
 
@@ -525,9 +525,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         trayQuickSubmenu.addItem(trayMiniModeItem)
         trayQuickItem.submenu = trayQuickSubmenu
         menu.addItem(trayQuickItem)
-        idleToggleHintItem.keyEquivalentModifierMask = [.command, .shift]
+        idleToggleHintItem.keyEquivalentModifierMask = []
         menu.addItem(idleToggleHintItem)
-        bossKeyItem.keyEquivalentModifierMask = [.command, .shift]
+        bossKeyItem.keyEquivalentModifierMask = []
         menu.addItem(bossKeyItem)
         menu.addItem(trayGlobalHotKeysItem)
         menu.addItem(withTitle: "在浏览器软件模式打开", action: #selector(openBrowserApp(_:)), keyEquivalent: "")
@@ -909,6 +909,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let state: NSControl.StateValue = globalHotKeysEnabled ? .on : .off
         menuGlobalHotKeysItem.state = state
         trayGlobalHotKeysItem.state = state
+        if globalHotKeysEnabled {
+            let modifiers: NSEvent.ModifierFlags = [.control, .option, .command]
+            nowPlayingToggleItem.keyEquivalent = "p"
+            nowPlayingToggleItem.keyEquivalentModifierMask = modifiers
+            idleToggleHintItem.keyEquivalent = "p"
+            idleToggleHintItem.keyEquivalentModifierMask = modifiers
+            bossKeyItem.keyEquivalent = "h"
+            bossKeyItem.keyEquivalentModifierMask = modifiers
+        } else {
+            nowPlayingToggleItem.keyEquivalent = ""
+            nowPlayingToggleItem.keyEquivalentModifierMask = []
+            idleToggleHintItem.keyEquivalent = ""
+            idleToggleHintItem.keyEquivalentModifierMask = []
+            bossKeyItem.keyEquivalent = ""
+            bossKeyItem.keyEquivalentModifierMask = []
+        }
     }
 
     @objc private func toggleGlobalHotKeys(_ sender: Any?) {
@@ -1028,7 +1044,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     // MARK: - Actions
 
     @objc private func showAbout(_ sender: Any?) {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.5.10"
         let options: [NSApplication.AboutPanelOptionKey: Any] = [
             .applicationName: "小鼠电视 RooTV",
             .applicationVersion: version
