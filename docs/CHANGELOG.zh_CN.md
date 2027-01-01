@@ -6,6 +6,10 @@
 
 ## 未发布
 
+## v0.5.12
+
+- **国内视频剧场窗新增「选集」侧边抽屉**（`macos/RooTVApp/CNPlatformWindowController.swift`、`MainWindowController.swift`、`server/relay/assets/console.js`、`tests/test_macos_shell.py`）。在优酷/腾讯视频/爱奇艺/芒果 TV 内置纯净剧场窗顶栏新增「选集」按钮（支持快捷键 `E`）及暗色侧滑抽屉，无需切回完整网页即可直接选集。支持实时 DOM 与页面初始数据双通道识别（兼容 `.rootv-theater-hide` 隐藏节点）、优先原地点击切换并带同源链接兜底（`__rootvCNSelectEpisode`）、`Esc` 优先关闭抽屉、画中画/登录/关窗自动收起，并打通 `console.js` → `MainWindowController` 的预加载 `episodes` 透传与同源校验。
+
 ## v0.5.11
 
 - **修复启动黑屏（`console.js` 顶层 TDZ 崩溃）**（`server/relay/assets/console.js`、`tests/console_boot_tdz_test.mjs`）。将顶层同步执行的 `applySubStyle(...)` 与 `applySubPosStroke(...)` 初始化调用移至 `console.js` 末尾 `boot()` 之前（所有顶层 `const` 如 `SUB_COLORS`、`SUB_BGS`、`SUB_POS_LIST`、`SUB_STROKE_LIST` 初始化完成后），彻底修复 `ReferenceError: Cannot access 'SUB_COLORS' before initialization` 中断脚本启动、导致 `#app` 与 `#login` 保持隐藏而黑屏的问题。新增全文件启动冒烟测试 `tests/console_boot_tdz_test.mjs`，基于真实 `console.html` ID/类名校验完整执行 `console.js`，覆盖默认与自定义字幕偏好，防止此类启动崩溃再次合入。

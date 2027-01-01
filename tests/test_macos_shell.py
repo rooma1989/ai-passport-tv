@@ -227,6 +227,26 @@ class HardeningContractTests(unittest.TestCase):
         self.assertIn(f'VERSION="{__version__}"', build_src)
         self.assertIn(f'NUMERIC_VERSION="{__version__}"', build_src)
 
+    def test_cn_player_episode_drawer_contract(self):
+        cn_src = (ROOT / "macos" / "RooTVApp" / "CNPlatformWindowController.swift").read_text(encoding="utf-8")
+        main_src = (ROOT / "macos" / "RooTVApp" / "MainWindowController.swift").read_text(encoding="utf-8")
+        console_src = (ROOT / "server" / "relay" / "assets" / "console.js").read_text(encoding="utf-8")
+
+        for token in (
+            "struct CNEpisodeItem",
+            "episodesButton",
+            '"选集"',
+            "episodeDrawerView",
+            "__rootvCNCollectEpisodes",
+            "__rootvCNSelectEpisode",
+            "toggle_episodes",
+        ):
+            self.assertIn(token, cn_src)
+        self.assertIn('body["episodes"]', main_src)
+        self.assertIn("episodes: parsedEpisodes", main_src)
+        self.assertIn('action: "openCNPlayer",\n        site: payload.site,', console_src)
+        self.assertIn("episodes: Array.isArray(item.episodes)", console_src)
+
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS only")
 class MacOSShellBuildTests(unittest.TestCase):

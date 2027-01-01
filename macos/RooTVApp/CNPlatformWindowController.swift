@@ -1,6 +1,27 @@
 import Cocoa
 import WebKit
 
+struct CNEpisodeItem {
+    let label: String
+    let title: String
+    let url: String
+    let vip: Bool
+    let tag: String
+    let current: Bool
+    let domIndex: Int
+}
+
+private final class CNFlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+private final class CNBackdropView: NSView {
+    var onClick: (() -> Void)?
+    override func mouseDown(with event: NSEvent) {
+        onClick?()
+    }
+}
+
 private final class CNWeakScriptHandler: NSObject, WKScriptMessageHandler {
     weak var delegate: WKScriptMessageHandler?
     init(_ delegate: WKScriptMessageHandler) {
@@ -50,6 +71,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
     private let siteBadge = NSTextField(labelWithString: "腾讯视频")
     private let titleLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
+    private let episodesButton = NSButton(title: "选集", target: nil, action: nil)
     private let nextEpButton = NSButton(title: "下一集", target: nil, action: nil)
     private let danmakuButton = NSButton(title: "弹幕", target: nil, action: nil)
     private let speedButton = NSButton(title: "1×", target: nil, action: nil)
@@ -59,6 +81,21 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
     private let theaterButton = NSButton(title: "完整网页", target: nil, action: nil)
     private let syncButton = NSButton(title: "同步登录", target: nil, action: nil)
     private let favButton = NSButton(title: "收藏到 RooTV", target: nil, action: nil)
+
+    private let episodeBackdropView = CNBackdropView()
+    private let episodeDrawerView = NSView()
+    private let episodeTitleLabel = NSTextField(labelWithString: "选集")
+    private let episodeCountLabel = NSTextField(labelWithString: "")
+    private let episodeRefreshButton = NSButton(title: "↻", target: nil, action: nil)
+    private let episodeCloseButton = NSButton(title: "×", target: nil, action: nil)
+    private let episodeScrollView = NSScrollView()
+    private let episodeListContainer = CNFlippedView()
+    private var episodeDrawerTrailingConstraint: NSLayoutConstraint?
+    private var isEpisodeDrawerOpen: Bool = false
+    private var isLoadingEpisodes: Bool = false
+    private var seedEpisodes: [CNEpisodeItem] = []
+    private var domEpisodes: [CNEpisodeItem] = []
+    private var episodeFetchWorkItems: [DispatchWorkItem] = []
 
     private var currentSite: String = "qq"
     private var isLoginMode: Bool = false
@@ -138,7 +175,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
 
     private static let playbackSpeedCycle: [Double] = [1.0, 1.25, 1.5, 2.0, 0.75]
 
-    private static let mediaBridgeScript = """
+    private static let mediaBridgeScript = #"""
     (function() {
       var pipEl = null;
       var inPip = false;
@@ -239,6 +276,395 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
           emitTelemetry(false);
         }, 120);
       }
+      window.__rootvCNEpisodeNodes = [];
+      function normalizeEpUrl(raw) {
+        if (!raw) return "";
+        try {
+          var u = new URL(String(raw), location.href);
+          if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+          return u.href;
+        } catch (_) {
+          return "";
+        }
+      }
+      function extractYoukuVid(raw) {
+        var s = String(raw || "");
+        var m = s.match(/id_(X[A-Za-z0-9=_-]{6,})/i);
+        if (m) return m[1];
+        if (/^X[A-Za-z0-9=_-]{6,}$/.test(s)) return s;
+        return "";
+      }
+      function isEpisodeNoise(text) {
+        var t = String(text || "").trim();
+        if (!t) return true;
+        return /^(查看全部|展开全部|展开|收起|全部剧集|选集|正片|讨论|详情|简介|更多|陪看\d*|花絮|精彩看点|周边视频|抢先看|会员抢先)$/.test(t);
+      }
+      function extractEpBadge(el, rawText) {
+        var combined = String(rawText || "");
+        var vip = false;
+        var tag = "";
+        if (el && el.querySelectorAll) {
+          var badges = el.querySelectorAll("[class*='badge'], [class*='corner'], [class*='mark'], [class*='tag'], [class*='vip'], [class*='icon-text'], sup, i");
+          for (var i = 0; i < badges.length; i++) {
+            var bt = (badges[i].textContent || "").trim();
+            if (!bt || bt.length > 8) continue;
+            if (/vip|会员/i.test(bt)) { vip = true; if (!tag) tag = "VIP"; }
+            else if (/预告/.test(bt) && !tag) { tag = "预告"; }
+            else if (/限免/.test(bt) && !tag) { tag = "限免"; }
+            else if (/付费|点映|超前/.test(bt)) { vip = true; if (!tag) tag = bt; }
+          }
+        }
+        if (/VIP|会员/i.test(combined)) { vip = true; if (!tag) tag = "VIP"; }
+        else if (/预告/.test(combined) && !tag) { tag = "预告"; }
+        else if (/限免/.test(combined) && !tag) { tag = "限免"; }
+        else if (/付费|超前点播|点映/.test(combined)) { vip = true; if (!tag) tag = "付费"; }
+        return { vip: vip, tag: tag };
+      }
+      function cleanEpLabel(raw) {
+        var t = String(raw || "")
+          .replace(/\bVIP\b/gi, "")
+          .replace(/会员|预告|限免|付费|超前点播|点映|正片|独播/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        return t;
+      }
+      function isElDisplayed(el) {
+        if (!el || !el.isConnected) return false;
+        try {
+          var st = window.getComputedStyle(el);
+          if (st && st.display === "none") return false;
+        } catch (_) {}
+        return true;
+      }
+      function findHeadingSection(titles) {
+        var nodes = document.querySelectorAll("h1, h2, h3, h4, h5, div, span, p");
+        for (var i = 0; i < nodes.length; i++) {
+          var n = nodes[i];
+          if (!isElDisplayed(n)) continue;
+          if (n.children && n.children.length > 2) continue;
+          var txt = (n.textContent || "").trim();
+          if (!txt || txt.length > 10) continue;
+          var hit = false;
+          for (var j = 0; j < titles.length; j++) {
+            if (txt === titles[j]) { hit = true; break; }
+          }
+          if (!hit) continue;
+          var p = n.parentElement;
+          for (var step = 0; step < 5 && p && p !== document.body; step++) {
+            var count = p.querySelectorAll("a, button, li, [class*='item'], [class*='episode'], [class*='anthology']").length;
+            if (count >= 2 && count <= 400) return p;
+            p = p.parentElement;
+          }
+        }
+        return null;
+      }
+      function isCurrentMarker(el, url) {
+        if (url && location.href) {
+          var curPath = location.pathname;
+          try {
+            var u = new URL(url, location.href);
+            if (u.pathname === curPath && u.pathname.length > 6) return true;
+          } catch (_) {}
+        }
+        if (!el) return false;
+        var cls = (typeof el.className === "string" ? el.className : "").toLowerCase();
+        if (/(^|\s|[-_])(active|current|selected|playing|on|cur|checked)(\s|[-_]|$)/.test(cls)) return true;
+        if (el.getAttribute && (el.getAttribute("aria-current") === "true" || el.getAttribute("aria-selected") === "true")) return true;
+        if (el.querySelector && el.querySelector("[class*='playing'], [class*='wave'], [class*='equalizer'], .icon-play-active")) return true;
+        return false;
+      }
+      function collectFromNodes(nodeList, opts) {
+        opts = opts || {};
+        var out = [];
+        var seen = new Set();
+        var lastNum = 0;
+        for (var i = 0; i < nodeList.length; i++) {
+          if (out.length >= 200) break;
+          var el = nodeList[i];
+          if (!isElDisplayed(el)) continue;
+          var anchor = (el.tagName === "A") ? el : (el.querySelector ? el.querySelector("a[href]") : null);
+          var rawHref = anchor ? (anchor.getAttribute("href") || anchor.href || "") : "";
+          var url = normalizeEpUrl(rawHref);
+          if (opts.urlFilter && url && !opts.urlFilter(url)) continue;
+          if (opts.requireUrl && !url) continue;
+          var rawText = (el.getAttribute && (el.getAttribute("data-title") || el.getAttribute("aria-label") || el.getAttribute("title"))) || "";
+          var visibleText = (el.innerText || el.textContent || "").trim();
+          var pickText = visibleText || rawText;
+          if (isEpisodeNoise(pickText) && !isCurrentMarker(el, url)) continue;
+          var badge = extractEpBadge(el, visibleText + " " + rawText);
+          var label = cleanEpLabel(visibleText) || cleanEpLabel(rawText);
+          var title = cleanEpLabel(rawText) || label;
+          if (!label) {
+            if (isCurrentMarker(el, url)) {
+              var hasSvg = !!(el.querySelector && el.querySelector("svg, canvas, img, [class*='icon'], [class*='wave'], [class*='play']"));
+              if (hasSvg && lastNum > 0) {
+                label = String(lastNum + 1);
+                title = "第" + label + "集";
+              } else if (hasSvg) {
+                label = String(out.length + 1);
+                title = "第" + label + "集";
+              }
+            }
+          }
+          if (!label || isEpisodeNoise(label)) continue;
+          if (opts.maxLabelLen && label.length > opts.maxLabelLen) continue;
+          if (opts.labelPattern && !opts.labelPattern.test(label)) continue;
+          var numMatch = label.match(/^0*(\d{1,4})$/);
+          if (!numMatch) numMatch = label.match(/^第\s*0*(\d{1,4})\s*[集话期]/);
+          if (numMatch) {
+            var nVal = parseInt(numMatch[1], 10);
+            if (nVal > 0 && nVal < 5000) lastNum = nVal;
+          }
+          var dedupeKey = url ? ("u:" + url.split("?")[0].split("#")[0]) : ("l:" + label);
+          if (seen.has(dedupeKey)) continue;
+          seen.add(dedupeKey);
+          var domIdx = window.__rootvCNEpisodeNodes.length;
+          window.__rootvCNEpisodeNodes.push(anchor || el);
+          out.push({
+            label: label.length > 24 ? label.slice(0, 24) : label,
+            title: title || label,
+            url: url,
+            vip: !!badge.vip,
+            tag: badge.tag || "",
+            current: isCurrentMarker(el, url),
+            domIndex: domIdx
+          });
+        }
+        return out;
+      }
+      function collectYoukuFromInitialData() {
+        var root = window.__INITIAL_DATA__;
+        if (!root || typeof root !== "object") return [];
+        var visited = typeof WeakSet === "function" ? new WeakSet() : null;
+        var queue = [root];
+        var steps = 0;
+        var best = [];
+        while (queue.length && steps < 3500) {
+          var cur = queue.shift();
+          steps++;
+          if (!cur || typeof cur !== "object") continue;
+          if (visited) {
+            if (visited.has(cur)) continue;
+            visited.add(cur);
+          }
+          if (Array.isArray(cur)) {
+            if (cur.length >= 2 && cur.length <= 300) {
+              var cand = [];
+              var cSeen = new Set();
+              for (var i = 0; i < cur.length; i++) {
+                var item = cur[i];
+                if (!item || typeof item !== "object") continue;
+                var rawVal = (item.action && item.action.value) || item.videoId || item.vid || "";
+                var vid = extractYoukuVid(rawVal);
+                if (!vid) continue;
+                var rawT = item.stage || item.showSeq || item.title || item.displayName || item.subtitle || "";
+                if (!rawT && item.data && typeof item.data === "object") {
+                  rawT = item.data.stage || item.data.title || item.data.subtitle || "";
+                }
+                var label = cleanEpLabel(String(rawT || ""));
+                if (!label || isEpisodeNoise(label)) continue;
+                var u = "https://v.youku.com/v_show/id_" + vid + ".html";
+                if (cSeen.has(vid)) continue;
+                cSeen.add(vid);
+                var badgeText = String(item.mark || item.cornerText || item.tag || "");
+                var vip = /vip|会员|付费|点映/i.test(badgeText) || !!item.isVip;
+                var tag = vip ? (badgeText || "VIP") : (/预告/.test(badgeText) ? "预告" : "");
+                cand.push({
+                  label: label.length > 24 ? label.slice(0, 24) : label,
+                  title: String(item.title || item.displayName || ("第" + label + "集")),
+                  url: u,
+                  vip: vip,
+                  tag: tag.slice(0, 6),
+                  current: location.href.indexOf(vid) !== -1,
+                  domIndex: -1
+                });
+              }
+              if (cand.length > best.length) best = cand;
+            }
+            for (var ai = 0; ai < Math.min(cur.length, 40); ai++) {
+              if (cur[ai] && typeof cur[ai] === "object") queue.push(cur[ai]);
+            }
+          } else {
+            var keys = Object.keys(cur);
+            for (var ki = 0; ki < Math.min(keys.length, 40); ki++) {
+              var k = keys[ki];
+              if (k === "parent" || k === "owner" || k === "window" || k === "document") continue;
+              var val = cur[k];
+              if (val && typeof val === "object") queue.push(val);
+            }
+          }
+        }
+        return best;
+      }
+      function collectQQFromState(cid) {
+        var roots = [window.__PINIA__, window.__INITIAL_STATE__];
+        var visited = typeof WeakSet === "function" ? new WeakSet() : null;
+        var best = [];
+        for (var r = 0; r < roots.length; r++) {
+          var root = roots[r];
+          if (!root || typeof root !== "object") continue;
+          var queue = [root];
+          var steps = 0;
+          while (queue.length && steps < 3000) {
+            var cur = queue.shift();
+            steps++;
+            if (!cur || typeof cur !== "object") continue;
+            if (visited) {
+              if (visited.has(cur)) continue;
+              visited.add(cur);
+            }
+            if (Array.isArray(cur)) {
+              if (cur.length >= 2 && cur.length <= 300) {
+                var cand = [];
+                var cSeen = new Set();
+                for (var i = 0; i < cur.length; i++) {
+                  var it = cur[i];
+                  if (!it || typeof it !== "object") continue;
+                  var vid = typeof it.vid === "string" ? it.vid.trim() : "";
+                  if (!vid || !/^[A-Za-z0-9_-]{6,32}$/.test(vid)) continue;
+                  var rawT = String(it.title || it.union_title || it.play_title || "").trim();
+                  var label = cleanEpLabel(rawT);
+                  if (!label || isEpisodeNoise(label)) continue;
+                  if (cSeen.has(vid)) continue;
+                  cSeen.add(vid);
+                  var url = cid ? ("https://v.qq.com/x/cover/" + cid + "/" + vid + ".html") : "";
+                  cand.push({
+                    label: label.length > 24 ? label.slice(0, 24) : label,
+                    title: rawT || label,
+                    url: url,
+                    vip: !!(it.is_vip || it.vip || it.pay_status === 6),
+                    tag: (it.is_trailer ? "预告" : (it.is_vip ? "VIP" : "")),
+                    current: location.href.indexOf(vid) !== -1,
+                    domIndex: -1
+                  });
+                }
+                if (cand.length > best.length) best = cand;
+              }
+              for (var ai = 0; ai < Math.min(cur.length, 40); ai++) {
+                if (cur[ai] && typeof cur[ai] === "object") queue.push(cur[ai]);
+              }
+            } else {
+              var keys = Object.keys(cur);
+              for (var ki = 0; ki < Math.min(keys.length, 40); ki++) {
+                var val = cur[keys[ki]];
+                if (val && typeof val === "object") queue.push(val);
+              }
+            }
+          }
+        }
+        return best;
+      }
+      window.__rootvCNCollectEpisodes = function(site) {
+        window.__rootvCNEpisodeNodes = [];
+        var eps = [];
+        try {
+          if (site === "youku") {
+            var domList = [];
+            var containers = document.querySelectorAll('[class*="anthology"], [class*="episode"]');
+            for (var ci = 0; ci < containers.length; ci++) {
+              var c = containers[ci];
+              if (!isElDisplayed(c)) continue;
+              var items = c.querySelectorAll('a[href*="/v_show/"], a[href*="/v_nextstage/"], [class*="pic-text-item"], [class*="box-item"], [class*="item"], button, li');
+              var got = collectFromNodes(items, { maxLabelLen: 30 });
+              if (got.length > domList.length) domList = got;
+            }
+            if (domList.length < 2) {
+              var sec = findHeadingSection(["选集", "剧集", "全部剧集"]);
+              if (sec) {
+                var sItems = sec.querySelectorAll('a[href*="/v_show/"], a[href*="/v_nextstage/"], [class*="item"], button, li');
+                var sGot = collectFromNodes(sItems, { maxLabelLen: 30 });
+                if (sGot.length > domList.length) domList = sGot;
+              }
+            }
+            var dataList = collectYoukuFromInitialData();
+            if (domList.length >= 2) {
+              eps = domList.slice();
+              if (dataList.length > domList.length) {
+                var seenKeys = new Set();
+                for (var di = 0; di < eps.length; di++) {
+                  var dv = extractYoukuVid(eps[di].url);
+                  seenKeys.add(dv ? ("v:" + dv) : ("l:" + eps[di].label));
+                }
+                for (var xi = 0; xi < dataList.length; xi++) {
+                  var x = dataList[xi];
+                  var xv = extractYoukuVid(x.url);
+                  var xk = xv ? ("v:" + xv) : ("l:" + x.label);
+                  if (!seenKeys.has(xk) && eps.length < 200) {
+                    seenKeys.add(xk);
+                    eps.push(x);
+                  }
+                }
+              }
+            } else {
+              eps = dataList;
+            }
+          } else if (site === "qq") {
+            var cidMatch = location.pathname.match(/\/x\/cover\/([A-Za-z0-9_-]+)/);
+            var cid = cidMatch ? cidMatch[1] : "";
+            var qqNodes = document.querySelectorAll('.playlist-item, [class*="episode-item"], [class*="episode_item"], [data-vid], a[href*="/x/cover/"]');
+            eps = collectFromNodes(qqNodes, {
+              maxLabelLen: 30,
+              urlFilter: cid ? function(u) { return u.indexOf("/x/cover/" + cid) !== -1; } : null
+            });
+            if (eps.length < 2) {
+              eps = collectQQFromState(cid);
+            }
+          } else if (site === "iqiyi") {
+            var iqNodes = document.querySelectorAll('.qy-episode-num a, .qy-episode-txt a, [class*="episode"] a[href*="/v_"], [data-pb-list*="episode"] a, [class*="album-list"] a[href*="/v_"]');
+            eps = collectFromNodes(iqNodes, { maxLabelLen: 30 });
+            if (eps.length < 2) {
+              var iqSec = findHeadingSection(["选集", "剧集"]);
+              if (iqSec) {
+                eps = collectFromNodes(iqSec.querySelectorAll('a[href*="/v_"], li, button'), { maxLabelLen: 30 });
+              }
+            }
+          } else if (site === "mgtv") {
+            var clipMatch = location.pathname.match(/\/b\/(\d+)\//);
+            var clipId = clipMatch ? clipMatch[1] : "";
+            var mgSel = clipId ? ('a[href*="/b/' + clipId + '/"]') : '[class*="episode"] a[href*="/b/"], [class*="playlist"] a[href*="/b/"]';
+            eps = collectFromNodes(document.querySelectorAll(mgSel), {
+              maxLabelLen: 30,
+              urlFilter: clipId ? function(u) { return u.indexOf("/b/" + clipId + "/") !== -1; } : null
+            });
+          }
+          if (eps.length < 2) {
+            var fbSec = findHeadingSection(["选集", "剧集", "全部剧集", "正片"]);
+            if (fbSec) {
+              var fbGot = collectFromNodes(fbSec.querySelectorAll("a, button, li, [class*='item']"), {
+                maxLabelLen: 24,
+                labelPattern: /^(\d{1,4}|第?\d{1,4}[集话期]|EP?\d{1,4}|\d{4}-\d{2}-\d{2})$/i
+              });
+              if (fbGot.length > eps.length) eps = fbGot;
+            }
+          }
+        } catch (_) {}
+        return { ok: true, episodes: eps.slice(0, 200) };
+      };
+      window.__rootvCNSelectEpisode = function(domIndex, fallbackUrl) {
+        try {
+          if (typeof domIndex === "number" && domIndex >= 0) {
+            var el = window.__rootvCNEpisodeNodes && window.__rootvCNEpisodeNodes[domIndex];
+            if (el && el.isConnected) {
+              var beforeHref = location.href;
+              var v0 = getActiveVideo();
+              var beforeSrc = v0 ? (v0.currentSrc || v0.src || "") : "";
+              el.click();
+              var safeFb = normalizeEpUrl(fallbackUrl);
+              if (safeFb && safeFb !== beforeHref) {
+                setTimeout(function() {
+                  var v1 = getActiveVideo();
+                  var afterSrc = v1 ? (v1.currentSrc || v1.src || "") : "";
+                  if (location.href === beforeHref && afterSrc === beforeSrc) {
+                    location.href = safeFb;
+                  }
+                }, 550);
+              }
+              return { ok: true, method: "dom" };
+            }
+          }
+        } catch (_) {}
+        return { ok: false, method: "url" };
+      };
       window.__rootvCNPreferredRate = null;
       window.__rootvCNEmitTelemetry = function() { emitTelemetry(true); };
       function isVisibleClickable(el) {
@@ -588,16 +1014,19 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
       } catch (_) {}
       document.addEventListener("keydown", function(e) {
         if (e.key === "Escape") {
-          if (inPip) {
-            setPipState(false, pipEl);
-            send({ action: "pip", on: false });
-          } else if (inFs) {
-            send({ action: "fullscreen", on: false });
-          }
+          send({ action: "escape" });
+          return;
+        }
+        if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+        var t = e.target;
+        var tag = (t && t.tagName) ? t.tagName.toUpperCase() : "";
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable)) return;
+        if (e.key === "e" || e.key === "E") {
+          send({ action: "toggle_episodes" });
         }
       }, true);
     })();
-    """
+    """#
 
     init() {
         let config = WKWebViewConfiguration()
@@ -697,6 +1126,15 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         statusLabel.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        episodesButton.bezelStyle = .rounded
+        episodesButton.font = .systemFont(ofSize: 12, weight: .medium)
+        episodesButton.target = self
+        episodesButton.action = #selector(handleEpisodesToggle)
+        episodesButton.toolTip = "打开选集列表（快捷键 E）"
+        episodesButton.setContentHuggingPriority(.required, for: .horizontal)
+        episodesButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        episodesButton.translatesAutoresizingMaskIntoConstraints = false
 
         nextEpButton.bezelStyle = .rounded
         nextEpButton.font = .systemFont(ofSize: 12, weight: .medium)
@@ -801,12 +1239,75 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         pipOverlayBar.addSubview(pipRestoreButton)
         pipOverlayBar.addSubview(pipCloseButton)
 
+        // Slide-over episode drawer (hidden by default)
+        episodeBackdropView.wantsLayer = true
+        episodeBackdropView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.32).cgColor
+        episodeBackdropView.isHidden = true
+        episodeBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        episodeBackdropView.onClick = { [weak self] in
+            self?.setEpisodeDrawerOpen(false)
+        }
+
+        episodeDrawerView.wantsLayer = true
+        episodeDrawerView.layer?.backgroundColor = NSColor(srgbRed: 18.0 / 255.0, green: 19.0 / 255.0, blue: 24.0 / 255.0, alpha: 0.97).cgColor
+        episodeDrawerView.isHidden = true
+        episodeDrawerView.translatesAutoresizingMaskIntoConstraints = false
+
+        let drawerBorder = NSView()
+        drawerBorder.wantsLayer = true
+        drawerBorder.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.12).cgColor
+        drawerBorder.translatesAutoresizingMaskIntoConstraints = false
+
+        let drawerHeader = NSView()
+        drawerHeader.translatesAutoresizingMaskIntoConstraints = false
+
+        let drawerHeaderSep = NSView()
+        drawerHeaderSep.wantsLayer = true
+        drawerHeaderSep.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.08).cgColor
+        drawerHeaderSep.translatesAutoresizingMaskIntoConstraints = false
+
+        episodeTitleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
+        episodeTitleLabel.textColor = .labelColor
+        episodeTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        episodeCountLabel.font = .systemFont(ofSize: 12, weight: .regular)
+        episodeCountLabel.textColor = .secondaryLabelColor
+        episodeCountLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        configureNavButton(episodeRefreshButton, title: "↻", action: #selector(handleEpisodesRefresh))
+        episodeRefreshButton.font = .systemFont(ofSize: 14, weight: .semibold)
+        episodeRefreshButton.toolTip = "重新识别选集"
+
+        configureNavButton(episodeCloseButton, title: "×", action: #selector(handleEpisodesClose))
+        episodeCloseButton.font = .systemFont(ofSize: 17, weight: .semibold)
+        episodeCloseButton.toolTip = "关闭选集"
+
+        drawerHeader.addSubview(episodeTitleLabel)
+        drawerHeader.addSubview(episodeCountLabel)
+        drawerHeader.addSubview(episodeRefreshButton)
+        drawerHeader.addSubview(episodeCloseButton)
+
+        episodeScrollView.drawsBackground = false
+        episodeScrollView.hasVerticalScroller = true
+        episodeScrollView.hasHorizontalScroller = false
+        episodeScrollView.autohidesScrollers = true
+        episodeScrollView.borderType = .noBorder
+        episodeScrollView.translatesAutoresizingMaskIntoConstraints = false
+        episodeScrollView.documentView = episodeListContainer
+
+        episodeDrawerView.addSubview(drawerBorder)
+        episodeDrawerView.addSubview(drawerHeader)
+        episodeDrawerView.addSubview(drawerHeaderSep)
+        episodeDrawerView.addSubview(episodeScrollView)
+
         contentView.addSubview(bar)
         contentView.addSubview(sep)
         contentView.addSubview(webView)
+        contentView.addSubview(episodeBackdropView)
+        contentView.addSubview(episodeDrawerView)
         contentView.addSubview(pipOverlayBar)
 
-        for v in [backButton, forwardButton, reloadButton, siteBadge, titleLabel, statusLabel, nextEpButton, danmakuButton, speedButton, volumeSlider, pinButton, pipButton, theaterButton, favButton, syncButton] {
+        for v in [backButton, forwardButton, reloadButton, siteBadge, titleLabel, statusLabel, episodesButton, nextEpButton, danmakuButton, speedButton, volumeSlider, pinButton, pipButton, theaterButton, favButton, syncButton] {
             bar.addSubview(v)
         }
 
@@ -814,12 +1315,14 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         siteBadgeLeadingConstraint = badgeLead
         let reloadLead = reloadButton.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 76)
         reloadButtonLeadingConstraint = reloadLead
-        let statusTrailQuick = statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: nextEpButton.leadingAnchor, constant: -10)
+        let statusTrailQuick = statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: episodesButton.leadingAnchor, constant: -10)
         statusTrailingToQuickConstraint = statusTrailQuick
         let statusTrailPin = statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: pinButton.leadingAnchor, constant: -10)
         statusTrailingToPinConstraint = statusTrailPin
         let barHeight = bar.heightAnchor.constraint(equalToConstant: 44)
         barHeightConstraint = barHeight
+        let drawerTrail = episodeDrawerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: 320)
+        episodeDrawerTrailingConstraint = drawerTrail
 
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: contentView.topAnchor),
@@ -903,6 +1406,55 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
 
             nextEpButton.trailingAnchor.constraint(equalTo: danmakuButton.leadingAnchor, constant: -6),
             nextEpButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+
+            episodesButton.trailingAnchor.constraint(equalTo: nextEpButton.leadingAnchor, constant: -6),
+            episodesButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+
+            episodeBackdropView.topAnchor.constraint(equalTo: sep.bottomAnchor),
+            episodeBackdropView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            episodeBackdropView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            episodeBackdropView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+
+            episodeDrawerView.topAnchor.constraint(equalTo: sep.bottomAnchor),
+            episodeDrawerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            episodeDrawerView.widthAnchor.constraint(equalToConstant: 320),
+            drawerTrail,
+
+            drawerBorder.topAnchor.constraint(equalTo: episodeDrawerView.topAnchor),
+            drawerBorder.bottomAnchor.constraint(equalTo: episodeDrawerView.bottomAnchor),
+            drawerBorder.leadingAnchor.constraint(equalTo: episodeDrawerView.leadingAnchor),
+            drawerBorder.widthAnchor.constraint(equalToConstant: 1),
+
+            drawerHeader.topAnchor.constraint(equalTo: episodeDrawerView.topAnchor),
+            drawerHeader.leadingAnchor.constraint(equalTo: episodeDrawerView.leadingAnchor),
+            drawerHeader.trailingAnchor.constraint(equalTo: episodeDrawerView.trailingAnchor),
+            drawerHeader.heightAnchor.constraint(equalToConstant: 44),
+
+            drawerHeaderSep.topAnchor.constraint(equalTo: drawerHeader.bottomAnchor),
+            drawerHeaderSep.leadingAnchor.constraint(equalTo: episodeDrawerView.leadingAnchor),
+            drawerHeaderSep.trailingAnchor.constraint(equalTo: episodeDrawerView.trailingAnchor),
+            drawerHeaderSep.heightAnchor.constraint(equalToConstant: 1),
+
+            episodeTitleLabel.leadingAnchor.constraint(equalTo: drawerHeader.leadingAnchor, constant: 14),
+            episodeTitleLabel.centerYAnchor.constraint(equalTo: drawerHeader.centerYAnchor),
+
+            episodeCountLabel.leadingAnchor.constraint(equalTo: episodeTitleLabel.trailingAnchor, constant: 8),
+            episodeCountLabel.centerYAnchor.constraint(equalTo: drawerHeader.centerYAnchor),
+
+            episodeCloseButton.trailingAnchor.constraint(equalTo: drawerHeader.trailingAnchor, constant: -10),
+            episodeCloseButton.centerYAnchor.constraint(equalTo: drawerHeader.centerYAnchor),
+            episodeCloseButton.widthAnchor.constraint(equalToConstant: 26),
+            episodeCloseButton.heightAnchor.constraint(equalToConstant: 26),
+
+            episodeRefreshButton.trailingAnchor.constraint(equalTo: episodeCloseButton.leadingAnchor, constant: -4),
+            episodeRefreshButton.centerYAnchor.constraint(equalTo: drawerHeader.centerYAnchor),
+            episodeRefreshButton.widthAnchor.constraint(equalToConstant: 26),
+            episodeRefreshButton.heightAnchor.constraint(equalToConstant: 26),
+
+            episodeScrollView.topAnchor.constraint(equalTo: drawerHeaderSep.bottomAnchor),
+            episodeScrollView.leadingAnchor.constraint(equalTo: episodeDrawerView.leadingAnchor),
+            episodeScrollView.trailingAnchor.constraint(equalTo: episodeDrawerView.trailingAnchor),
+            episodeScrollView.bottomAnchor.constraint(equalTo: episodeDrawerView.bottomAnchor),
         ])
     }
 
@@ -919,7 +1471,7 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
 
     // MARK: - Public API
 
-    func open(site: String, url: URL, title: String, isLogin: Bool) {
+    func open(site: String, url: URL, title: String, isLogin: Bool, episodes: [CNEpisodeItem] = []) {
         guard let suffix = Self.domainSuffix[site],
               let host = url.host?.lowercased(),
               host == suffix || host.hasSuffix("." + suffix) else {
@@ -953,6 +1505,11 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         isLoginMode = isLogin
         let isWatchPage = Self.isWatchURL(site: site, url: url)
         theaterMode = !isLogin && isWatchPage
+        seedEpisodes = isLogin ? [] : episodes
+        domEpisodes = []
+        isLoadingEpisodes = false
+        setEpisodeDrawerOpen(false, animated: false)
+        updateEpisodesButtonUI()
         lastSyncedLoggedIn = nil
         let label = Self.siteLabels[site] ?? site
         let displayTitle = title.isEmpty ? label : title
@@ -1015,6 +1572,8 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         earlyTheaterWorkItem = nil
         statusResetWorkItem?.cancel()
         statusResetWorkItem = nil
+        for item in episodeFetchWorkItems { item.cancel() }
+        episodeFetchWorkItems.removeAll()
     }
 
     private func cancelDelayedCacheCleanup() {
@@ -1107,16 +1666,315 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
 
     private func updateQuickControlsVisibility() {
         let showQuick = !isLoginMode && !pipMode
+        episodesButton.isHidden = !showQuick
         nextEpButton.isHidden = !showQuick
         danmakuButton.isHidden = !showQuick
         speedButton.isHidden = !showQuick
         volumeSlider.isHidden = !showQuick
+        if !showQuick && isEpisodeDrawerOpen {
+            setEpisodeDrawerOpen(false, animated: false)
+        }
         if showQuick {
             statusTrailingToPinConstraint?.isActive = false
             statusTrailingToQuickConstraint?.isActive = true
         } else {
             statusTrailingToQuickConstraint?.isActive = false
             statusTrailingToPinConstraint?.isActive = true
+        }
+    }
+
+    private func effectiveEpisodes() -> [CNEpisodeItem] {
+        let base = domEpisodes.isEmpty ? seedEpisodes : domEpisodes
+        guard !base.isEmpty else { return [] }
+        let curURL = webView.url?.absoluteString ?? lastRequestedURL?.absoluteString ?? ""
+        let curPath = webView.url?.path ?? lastRequestedURL?.path ?? ""
+        let hasMarked = base.contains { $0.current }
+        if hasMarked || curURL.isEmpty { return base }
+        return base.map { ep in
+            var matched = false
+            if !ep.url.isEmpty, let epURL = URL(string: ep.url) {
+                if epURL.path == curPath && curPath.count > 6 {
+                    matched = true
+                } else if curURL.contains(epURL.lastPathComponent) && epURL.lastPathComponent.count > 6 {
+                    matched = true
+                }
+            }
+            guard matched else { return ep }
+            return CNEpisodeItem(
+                label: ep.label,
+                title: ep.title,
+                url: ep.url,
+                vip: ep.vip,
+                tag: ep.tag,
+                current: true,
+                domIndex: ep.domIndex
+            )
+        }
+    }
+
+    private func updateEpisodesButtonUI() {
+        let accent = NSColor(srgbRed: 1.0, green: 0.45, blue: 0.25, alpha: 1.0)
+        episodesButton.contentTintColor = isEpisodeDrawerOpen ? accent : nil
+        let count = effectiveEpisodes().count
+        if count > 0 {
+            episodesButton.toolTip = "选集列表（共 \(count) 集，快捷键 E）"
+            episodeCountLabel.stringValue = "共 \(count) 集"
+        } else if isLoadingEpisodes {
+            episodesButton.toolTip = "正在识别选集（快捷键 E）"
+            episodeCountLabel.stringValue = "识别中…"
+        } else {
+            episodesButton.toolTip = "打开选集列表（快捷键 E）"
+            episodeCountLabel.stringValue = ""
+        }
+    }
+
+    private func setEpisodeDrawerOpen(_ open: Bool, animated: Bool = true) {
+        if open && (isLoginMode || pipMode) { return }
+        isEpisodeDrawerOpen = open
+        updateEpisodesButtonUI()
+        let drawerWidth: CGFloat = 320
+        if open {
+            episodeBackdropView.isHidden = false
+            episodeDrawerView.isHidden = false
+            renderEpisodeDrawer()
+            if domEpisodes.isEmpty {
+                refreshEpisodesFromWebView(force: false)
+            }
+            window?.contentView?.layoutSubtreeIfNeeded()
+            if animated {
+                episodeDrawerTrailingConstraint?.constant = drawerWidth
+                window?.contentView?.layoutSubtreeIfNeeded()
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.2
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    self.episodeDrawerTrailingConstraint?.animator().constant = 0
+                }
+            } else {
+                episodeDrawerTrailingConstraint?.constant = 0
+            }
+        } else {
+            if animated && !episodeDrawerView.isHidden {
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.16
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                    self.episodeDrawerTrailingConstraint?.animator().constant = drawerWidth
+                }, completionHandler: { [weak self] in
+                    guard let self = self, !self.isEpisodeDrawerOpen else { return }
+                    self.episodeBackdropView.isHidden = true
+                    self.episodeDrawerView.isHidden = true
+                })
+            } else {
+                episodeDrawerTrailingConstraint?.constant = drawerWidth
+                episodeBackdropView.isHidden = true
+                episodeDrawerView.isHidden = true
+            }
+        }
+    }
+
+    private func scheduleEpisodeExtractions(generation: Int) {
+        for item in episodeFetchWorkItems { item.cancel() }
+        episodeFetchWorkItems.removeAll()
+        for delay in [0.6, 2.0] {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self = self,
+                      self.loadGeneration == generation,
+                      !self.isLoginMode,
+                      self.window?.isVisible == true else {
+                    return
+                }
+                self.refreshEpisodesFromWebView(force: false)
+            }
+            episodeFetchWorkItems.append(work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
+    private func refreshEpisodesFromWebView(force: Bool) {
+        guard !isLoginMode, let suffix = Self.domainSuffix[currentSite] else { return }
+        if isLoadingEpisodes && !force { return }
+        isLoadingEpisodes = true
+        updateEpisodesButtonUI()
+        if isEpisodeDrawerOpen && effectiveEpisodes().isEmpty {
+            renderEpisodeDrawer()
+        }
+        let gen = loadGeneration
+        let site = currentSite
+        let js = "window.__rootvCNCollectEpisodes ? window.__rootvCNCollectEpisodes(\"\(site)\") : { ok: false, episodes: [] };"
+        webView.evaluateJavaScript(js) { [weak self] result, _ in
+            guard let self = self, self.loadGeneration == gen else { return }
+            self.isLoadingEpisodes = false
+            var parsed: [CNEpisodeItem] = []
+            if let dict = result as? [String: Any],
+               let arr = dict["episodes"] as? [[String: Any]] {
+                for raw in arr.prefix(200) {
+                    let label = ((raw["label"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let title = ((raw["title"] as? String) ?? label).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !label.isEmpty else { continue }
+                    var safeURL = ""
+                    if let urlStr = raw["url"] as? String,
+                       !urlStr.isEmpty,
+                       let u = URL(string: urlStr),
+                       let scheme = u.scheme?.lowercased(),
+                       scheme == "http" || scheme == "https",
+                       let host = u.host?.lowercased(),
+                       host == suffix || host.hasSuffix("." + suffix) {
+                        safeURL = u.absoluteString
+                    }
+                    let vip = (raw["vip"] as? Bool) ?? false
+                    let tag = ((raw["tag"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let current = (raw["current"] as? Bool) ?? false
+                    let domIndex = (raw["domIndex"] as? Int) ?? -1
+                    parsed.append(CNEpisodeItem(
+                        label: label,
+                        title: title.isEmpty ? label : title,
+                        url: safeURL,
+                        vip: vip,
+                        tag: tag,
+                        current: current,
+                        domIndex: domIndex
+                    ))
+                }
+            }
+            if !parsed.isEmpty || force {
+                self.domEpisodes = parsed
+            }
+            self.updateEpisodesButtonUI()
+            if self.isEpisodeDrawerOpen {
+                self.renderEpisodeDrawer()
+            }
+        }
+    }
+
+    private func renderEpisodeDrawer() {
+        let items = effectiveEpisodes()
+        let width: CGFloat = 320
+        for sub in episodeListContainer.subviews { sub.removeFromSuperview() }
+        updateEpisodesButtonUI()
+
+        if isLoadingEpisodes && items.isEmpty {
+            let hint = NSTextField(labelWithString: "正在获取选集列表…")
+            hint.font = .systemFont(ofSize: 13)
+            hint.textColor = .secondaryLabelColor
+            hint.alignment = .center
+            hint.frame = NSRect(x: 16, y: 36, width: width - 32, height: 22)
+            episodeListContainer.addSubview(hint)
+            episodeListContainer.frame = NSRect(x: 0, y: 0, width: width, height: 120)
+            return
+        }
+
+        if items.isEmpty {
+            let hint = NSTextField(labelWithString: "当前页面暂未识别到选集")
+            hint.font = .systemFont(ofSize: 13)
+            hint.textColor = .secondaryLabelColor
+            hint.alignment = .center
+            hint.frame = NSRect(x: 16, y: 32, width: width - 32, height: 22)
+            episodeListContainer.addSubview(hint)
+
+            let retryBtn = NSButton(title: "重新识别", target: self, action: #selector(handleEpisodesRefresh))
+            retryBtn.bezelStyle = .rounded
+            retryBtn.font = .systemFont(ofSize: 12, weight: .medium)
+            retryBtn.frame = NSRect(x: (width - 104) / 2, y: 68, width: 104, height: 28)
+            episodeListContainer.addSubview(retryBtn)
+
+            let fullBtn = NSButton(title: "切到完整网页选集", target: self, action: #selector(handleEpisodesFallbackFullPage))
+            fullBtn.bezelStyle = .rounded
+            fullBtn.font = .systemFont(ofSize: 12, weight: .medium)
+            fullBtn.frame = NSRect(x: (width - 136) / 2, y: 106, width: 136, height: 28)
+            episodeListContainer.addSubview(fullBtn)
+
+            episodeListContainer.frame = NSRect(x: 0, y: 0, width: width, height: 160)
+            return
+        }
+
+        let shortCount = items.filter { $0.label.count <= 6 }.count
+        let useGrid = Double(shortCount) >= Double(items.count) * 0.6
+        let pad: CGFloat = 14
+        let gap: CGFloat = 8
+        let tileH: CGFloat = 36
+        let accent = NSColor(srgbRed: 1.0, green: 0.45, blue: 0.25, alpha: 1.0)
+        let gold = NSColor(srgbRed: 0.96, green: 0.78, blue: 0.36, alpha: 1.0)
+        var currentFrame: NSRect?
+
+        if useGrid {
+            let cols = 5
+            let innerW = width - pad * 2
+            let tileW = floor((innerW - gap * CGFloat(cols - 1)) / CGFloat(cols))
+            for (idx, ep) in items.enumerated() {
+                let row = idx / cols
+                let col = idx % cols
+                let x = pad + CGFloat(col) * (tileW + gap)
+                let y = pad + CGFloat(row) * (tileH + gap)
+                let btn = NSButton(frame: NSRect(x: x, y: y, width: tileW, height: tileH))
+                btn.isBordered = false
+                btn.wantsLayer = true
+                btn.layer?.cornerRadius = 7
+                btn.layer?.masksToBounds = true
+                btn.layer?.backgroundColor = (ep.current ? accent : NSColor.white.withAlphaComponent(0.08)).cgColor
+                if ep.vip && !ep.current {
+                    btn.layer?.borderWidth = 0.75
+                    btn.layer?.borderColor = gold.withAlphaComponent(0.42).cgColor
+                }
+                let text = ep.label
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 12.5, weight: ep.current ? .semibold : .medium),
+                    .foregroundColor: ep.current ? NSColor.white : NSColor.white.withAlphaComponent(0.92),
+                ]
+                btn.attributedTitle = NSAttributedString(string: text, attributes: attrs)
+                if !ep.tag.isEmpty {
+                    let badge = NSTextField(labelWithString: ep.tag == "VIP" ? "VIP" : ep.tag)
+                    badge.font = .systemFont(ofSize: 7.5, weight: .bold)
+                    badge.textColor = ep.current ? NSColor.white.withAlphaComponent(0.92) : gold
+                    badge.alignment = .right
+                    badge.frame = NSRect(x: 2, y: 1, width: tileW - 5, height: 10)
+                    btn.addSubview(badge)
+                }
+                btn.toolTip = ep.title + (ep.tag.isEmpty ? "" : " · \(ep.tag)")
+                btn.tag = idx
+                btn.target = self
+                btn.action = #selector(handleEpisodeTileClick(_:))
+                episodeListContainer.addSubview(btn)
+                if ep.current { currentFrame = btn.frame }
+            }
+            let rows = (items.count + cols - 1) / cols
+            let totalH = max(episodeScrollView.contentSize.height, pad * 2 + CGFloat(rows) * tileH + CGFloat(max(0, rows - 1)) * gap)
+            episodeListContainer.frame = NSRect(x: 0, y: 0, width: width, height: totalH)
+        } else {
+            let itemW = width - pad * 2
+            for (idx, ep) in items.enumerated() {
+                let y = pad + CGFloat(idx) * (tileH + gap)
+                let btn = NSButton(frame: NSRect(x: pad, y: y, width: itemW, height: tileH))
+                btn.isBordered = false
+                btn.alignment = .left
+                btn.wantsLayer = true
+                btn.layer?.cornerRadius = 7
+                btn.layer?.masksToBounds = true
+                btn.layer?.backgroundColor = (ep.current ? accent : NSColor.white.withAlphaComponent(0.08)).cgColor
+                let displayTitle = ep.tag.isEmpty ? ep.title : "[\(ep.tag)] \(ep.title)"
+                let pStyle = NSMutableParagraphStyle()
+                pStyle.lineBreakMode = .byTruncatingTail
+                pStyle.headIndent = 10
+                pStyle.firstLineHeadIndent = 10
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 12.5, weight: ep.current ? .semibold : .regular),
+                    .foregroundColor: ep.current ? NSColor.white : NSColor.white.withAlphaComponent(0.92),
+                    .paragraphStyle: pStyle,
+                ]
+                btn.attributedTitle = NSAttributedString(string: displayTitle, attributes: attrs)
+                btn.toolTip = displayTitle
+                btn.tag = idx
+                btn.target = self
+                btn.action = #selector(handleEpisodeTileClick(_:))
+                episodeListContainer.addSubview(btn)
+                if ep.current { currentFrame = btn.frame }
+            }
+            let totalH = max(episodeScrollView.contentSize.height, pad * 2 + CGFloat(items.count) * tileH + CGFloat(max(0, items.count - 1)) * gap)
+            episodeListContainer.frame = NSRect(x: 0, y: 0, width: width, height: totalH)
+        }
+
+        if let targetFrame = currentFrame {
+            DispatchQueue.main.async { [weak self] in
+                self?.episodeListContainer.scrollToVisible(targetFrame.insetBy(dx: 0, dy: -24))
+            }
         }
     }
 
@@ -1732,6 +2590,79 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         startLoad(url, generation: loadGeneration)
     }
 
+    @objc private func handleEpisodesToggle() {
+        setEpisodeDrawerOpen(!isEpisodeDrawerOpen)
+    }
+
+    @objc private func handleEpisodesClose() {
+        setEpisodeDrawerOpen(false)
+    }
+
+    @objc private func handleEpisodesRefresh() {
+        refreshEpisodesFromWebView(force: true)
+    }
+
+    @objc private func handleEpisodesFallbackFullPage() {
+        setEpisodeDrawerOpen(false)
+        if theaterMode {
+            theaterMode = false
+            setBaseStatus("完整网页模式 · 可查看选集/评论/登录")
+            applyTheaterMode()
+        }
+    }
+
+    @objc private func handleEpisodeTileClick(_ sender: NSButton) {
+        let items = effectiveEpisodes()
+        let idx = sender.tag
+        guard idx >= 0 && idx < items.count else { return }
+        let ep = items[idx]
+        setEpisodeDrawerOpen(false)
+        showTemporaryStatus("正在切换到 \(ep.label)")
+
+        let validatedURL: URL? = {
+            guard !ep.url.isEmpty,
+                  let suffix = Self.domainSuffix[currentSite],
+                  let u = URL(string: ep.url),
+                  let scheme = u.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https",
+                  let host = u.host?.lowercased(),
+                  host == suffix || host.hasSuffix("." + suffix) else {
+                return nil
+            }
+            return u
+        }()
+
+        if ep.domIndex >= 0 {
+            let fbJSON: String = {
+                guard let u = validatedURL,
+                      let data = try? JSONSerialization.data(withJSONObject: [u.absoluteString]),
+                      let arr = String(data: data, encoding: .utf8),
+                      arr.count >= 2 else {
+                    return "\"\""
+                }
+                return String(arr.dropFirst().dropLast())
+            }()
+            let js = "window.__rootvCNSelectEpisode ? window.__rootvCNSelectEpisode(\(ep.domIndex), \(fbJSON)) : { ok: false };"
+            webView.evaluateJavaScript(js) { [weak self] result, _ in
+                guard let self = self else { return }
+                let ok = (result as? [String: Any])?["ok"] as? Bool ?? false
+                if !ok, let targetURL = validatedURL {
+                    self.lastRequestedURL = targetURL
+                    self.loadGeneration += 1
+                    self.startLoad(targetURL, generation: self.loadGeneration)
+                } else {
+                    self.scheduleEpisodeExtractions(generation: self.loadGeneration)
+                }
+            }
+        } else if let targetURL = validatedURL {
+            lastRequestedURL = targetURL
+            loadGeneration += 1
+            startLoad(targetURL, generation: loadGeneration)
+        } else {
+            showTemporaryStatus("未找到该集的播放链接")
+        }
+    }
+
     @objc private func handleNextEpClick() {
         dispatchMediaExec(cmd: "next_episode", jsPayload: [:])
     }
@@ -1810,6 +2741,17 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             return
         }
         switch action {
+        case "toggle_episodes":
+            guard !isLoginMode, !pipMode, window?.isVisible == true else { return }
+            setEpisodeDrawerOpen(!isEpisodeDrawerOpen)
+        case "escape":
+            if isEpisodeDrawerOpen {
+                setEpisodeDrawerOpen(false)
+            } else if pipMode {
+                setPipMode(false)
+            } else if window?.styleMask.contains(.fullScreen) == true {
+                setNativeFullscreen(false)
+            }
         case "pip":
             let want = (body["on"] as? Bool) ?? !pipMode
             setPipMode(want)
@@ -2006,6 +2948,10 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
             }
         }
         theaterMode = false
+        seedEpisodes = []
+        domEpisodes = []
+        isLoadingEpisodes = false
+        setEpisodeDrawerOpen(false, animated: false)
         if !isCurrentlyFullScreen {
             isTransitioningFullScreen = false
         }
@@ -2115,6 +3061,9 @@ final class CNPlatformWindowController: NSWindowController, NSWindowDelegate, WK
         )
         if !isLoginMode && abs(preferredPlaybackRate - 1.0) > 0.01 {
             dispatchMediaExec(cmd: "rate", jsPayload: ["rate": preferredPlaybackRate])
+        }
+        if !isLoginMode && Self.isWatchURL(site: currentSite, url: url) {
+            scheduleEpisodeExtractions(generation: loadGeneration)
         }
         syncCookies(for: currentSite)
     }

@@ -17261,7 +17261,17 @@ async function playCNItem(item, epIndex, mode) {
       cn.player = { active: true, site: payload.site, title: payload.title, url: payload.url, pip: false, pinned: false, art: payload.art || "" };
       renderMini();
       window.webkit.messageHandlers.rootvWindow.postMessage({
-        action: "openCNPlayer", site: payload.site, url: payload.url, title: payload.title,
+        action: "openCNPlayer",
+        site: payload.site,
+        url: payload.url,
+        title: payload.title,
+        episodes: Array.isArray(item.episodes)
+          ? item.episodes.slice(0, 200).map((ep) => ({
+              title: String(ep.title || ""),
+              url: String(ep.url || ""),
+              vip: !!ep.vip,
+            }))
+          : [],
       });
       toast(`已在内置播放器打开${cnPlatLabel(payload.site)}：「${shortText(payload.title, 20)}」`);
       return;

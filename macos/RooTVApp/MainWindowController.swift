@@ -780,7 +780,32 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
                 return
             }
             let title = (body["title"] as? String) ?? ""
-            openCNWindow(site: site, url: targetURL, title: title, isLogin: false)
+            var parsedEpisodes: [CNEpisodeItem] = []
+            if let rawEpisodes = body["episodes"] as? [[String: Any]] {
+                for raw in rawEpisodes.prefix(200) {
+                    let epTitle = ((raw["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let epRawURL = ((raw["url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !epTitle.isEmpty,
+                          let epURL = URL(string: epRawURL),
+                          let epScheme = epURL.scheme?.lowercased(),
+                          epScheme == "http" || epScheme == "https",
+                          let epHost = epURL.host?.lowercased(),
+                          epHost == suffix || epHost.hasSuffix("." + suffix) else {
+                        continue
+                    }
+                    let vip = (raw["vip"] as? Bool) ?? false
+                    parsedEpisodes.append(CNEpisodeItem(
+                        label: epTitle,
+                        title: epTitle,
+                        url: epURL.absoluteString,
+                        vip: vip,
+                        tag: vip ? "VIP" : "",
+                        current: false,
+                        domIndex: -1
+                    ))
+                }
+            }
+            openCNWindow(site: site, url: targetURL, title: title, isLogin: false, episodes: parsedEpisodes)
         case "openCNLogin":
             guard let site = body["site"] as? String,
                   let loginURLString = Self.cnLoginURL[site],
@@ -1300,8 +1325,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         }
     }
 
-    private func openCNWindow(site: String, url: URL, title: String, isLogin: Bool) {
-        ensureCNWindowController().open(site: site, url: url, title: title, isLogin: isLogin)
+    private func openCNWindow(site: String, url: URL, title: String, isLogin: Bool, episodes: [CNEpisodeItem] = []) {
+        ensureCNWindowController().open(site: site, url: url, title: title, isLogin: isLogin, episodes: episodes)
     }
 
     private func deliverCNSession(site: String, loggedIn: Bool, netscape: String) {

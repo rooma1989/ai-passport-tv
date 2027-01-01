@@ -1044,7 +1044,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     // MARK: - Actions
 
     @objc private func showAbout(_ sender: Any?) {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.5.11"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.5.12"
         let options: [NSApplication.AboutPanelOptionKey: Any] = [
             .applicationName: "小鼠电视 RooTV",
             .applicationVersion: version

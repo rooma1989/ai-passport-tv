@@ -6,6 +6,10 @@
 
 ## Unreleased
 
+## v0.5.12
+
+- **Added episode selector drawer to CN platform theater window** (`macos/RooTVApp/CNPlatformWindowController.swift`, `MainWindowController.swift`, `server/relay/assets/console.js`, `tests/test_macos_shell.py`). Added a top-bar episode button (shortcut `E`) and a dark slide-over episode drawer inside `CNPlatformWindowController` so viewers can switch directly between episodes while remaining in Pure Theater Mode. Implemented live DOM and SSR state extraction (`__rootvCNCollectEpisodes`) across Youku, Tencent Video, iQIYI, and MangoTV (without filtering out `.rootv-theater-hide` hidden elements), SPA-friendly node clicking with fallback URL loading (`__rootvCNSelectEpisode`), `Escape`-first drawer dismissal, automatic PiP/login/close cleanup, and forwarding of validated same-site `episodes` payloads from `console.js` through `MainWindowController`.
+
 ## v0.5.11
 
 - **Fixed black screen on launch caused by top-level TDZ crash in `console.js`** (`server/relay/assets/console.js`, `tests/console_boot_tdz_test.mjs`). Deferred the top-level `applySubStyle(...)` and `applySubPosStroke(...)` initialization calls to run right before `boot()` at the end of `console.js`, after `SUB_COLORS`, `SUB_BGS`, `SUB_POS_LIST`, and `SUB_STROKE_LIST` are initialized, preventing `ReferenceError: Cannot access 'SUB_COLORS' before initialization` from aborting script startup before `boot()` reveals `#app` or `#login`. Added a full-file Node VM boot smoke test (`tests/console_boot_tdz_test.mjs`) that validates real `console.html` IDs/classes and asserts zero uncaught TDZ or DOM errors across both default and custom subtitle preferences.
